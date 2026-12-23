@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import math
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
 
 import numpy as np
-import pandas as pd
 
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.calculations import (
@@ -32,6 +34,8 @@ from nse_quant.core.models import (
     OptionType,
 )
 from nse_quant.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 FEATURE_HISTORY_REQUIREMENTS: dict[str, int] = {
     "realized_vol": 21,
@@ -95,35 +99,52 @@ def classify_intraday_shape(
     )
 
 
-def positioning(snapshot: ChainSnapshot):
-    call_oi = sum(q.oi or 0 for q in snapshot.quotes if q.instrument.option_type == OptionType.CE)
-    put_oi = sum(q.oi or 0 for q in snapshot.quotes if q.instrument.option_type == OptionType.PE)
+def positioning(
+    snapshot: ChainSnapshot,
+) -> tuple[int, int, float | None, float | None]:
+    call_oi_by_strike: dict[float, int] = defaultdict(int)
+    put_oi_by_strike: dict[float, int] = defaultdict(int)
+    call_oi = 0
+    put_oi = 0
+
+    for q in snapshot.quotes:
+        if q.instrument.expiry != snapshot.expiry:
+            continue
+        oi = q.oi or 0
+        if q.instrument.option_type == OptionType.CE:
+            call_oi += oi
+            call_oi_by_strike[q.instrument.strike] += oi
+        elif q.instrument.option_type == OptionType.PE:
+            put_oi += oi
+            put_oi_by_strike[q.instrument.strike] += oi
+
     pcr = put_oi / call_oi if call_oi else None
-    pain = []
-    for k in sorted({q.instrument.strike for q in snapshot.quotes}):
-        loss = sum(
-            (
-                max(0, k - q.instrument.strike)
-                if q.instrument.option_type == OptionType.CE
-                else max(0, q.instrument.strike - k)
-            )
-            * (q.oi or 0)
-            for q in snapshot.quotes
-        )
-        pain.append((loss, k))
-    return call_oi, put_oi, pcr, (min(pain)[1] if pain else None)
+    strikes = sorted(set(call_oi_by_strike) | set(put_oi_by_strike))
+    if not strikes:
+        return call_oi, put_oi, pcr, None
+
+    call_items = list(call_oi_by_strike.items())
+    put_items = list(put_oi_by_strike.items())
+    best_loss: float | None = None
+    max_pain: float | None = None
+    for k in strikes:
+        loss = sum((k - s) * oi for s, oi in call_items if k > s) + sum((s - k) * oi for s, oi in put_items if s > k)
+        if best_loss is None or loss < best_loss:
+            best_loss = loss
+            max_pain = k
+
+    return call_oi, put_oi, pcr, max_pain
 
 
 def liquidity_score(snapshot: ChainSnapshot) -> float:
-    scores = []
-    for q in snapshot.quotes:
-        spread = q.spread_pct
-        scores.append(
-            0.45 * (1 if spread is None else max(0, 1 - spread / 0.05))
-            + 0.35 * min((q.oi or 0) / 100000, 1)
-            + 0.2 * min((q.volume or 0) / 5000, 1)
-        )
-    return float(np.mean(scores)) if scores else 0
+    scores = [
+        0.45 * (1.0 if q.spread_pct is None else max(0.0, 1.0 - q.spread_pct / 0.05))
+        + 0.35 * min((q.oi or 0) / 100000, 1.0)
+        + 0.20 * min((q.volume or 0) / 5000, 1.0)
+        for q in snapshot.quotes
+        if q.instrument.expiry == snapshot.expiry
+    ]
+    return float(sum(scores) / len(scores)) if scores else 0.0
 
 
 def build_features(
@@ -134,27 +155,33 @@ def build_features(
 ) -> MarketFeatures:
     now = now or snapshot.ts
     rate = settings.analytics.risk_free_rate
-    enriched = [enrich_quote(q, snapshot.spot, snapshot.expiry, now, rate) for q in snapshot.quotes]
+    selected_quotes = [q for q in snapshot.quotes if q.instrument.expiry == snapshot.expiry]
+    enriched = [enrich_quote(q, snapshot.spot, snapshot.expiry, now, rate) for q in selected_quotes]
     atm = snapshot.atm_strike()
-    # ATM IV uses only quotes on the snapshot's own expiry: enrich_quote prices
-    # every quote against snapshot.expiry, so other-expiry IVs are not comparable.
-    atm_q = [q for q in enriched if q.instrument.strike == atm and q.instrument.expiry == snapshot.expiry]
-    # Average the valid call/put IVs per strike. A dict keyed only by strike would
-    # let the last quote (e.g. a put priced below intrinsic, iv=None) overwrite a
-    # valid call IV, which is what made ATM IV None after 83e8a58.
-    ivs_by_strike: dict[float, list[float]] = {}
-    for q in atm_q:
-        if q.iv is not None and np.isfinite(q.iv) and q.iv > 0:
-            ivs_by_strike.setdefault(q.instrument.strike, []).append(float(q.iv))
-    iv_by_strike: dict[float, float | None] = {
-        strike: float(np.mean(values)) for strike, values in ivs_by_strike.items()
-    }
+
+    # Average valid call/put IVs at the ATM strike so a single failed solve
+    # cannot overwrite a valid quote on the other side.
+    atm_ivs = [
+        float(q.iv)
+        for q in enriched
+        if q.instrument.strike == atm and q.iv is not None and math.isfinite(q.iv) and q.iv > 0
+    ]
+    iv_by_strike: dict[float, float | None] = {atm: sum(atm_ivs) / len(atm_ivs)} if atm_ivs else {}
     atm_iv = canonical_atm_iv(
         iv_by_strike=iv_by_strike,
         spot=snapshot.spot,
     )
+    if atm_iv is None:
+        logger.debug(
+            "ATM IV unavailable underlying=%s expiry=%s atm=%s",
+            snapshot.underlying,
+            snapshot.expiry.isoformat(),
+            atm,
+        )
+
     call_oi, put_oi, pcr, max_pain = positioning(snapshot)
-    rv = realized_volatility(close_history)
+    closes = list(close_history)
+    rv = realized_volatility(closes)
     if rv is not None and rv <= 0:
         rv = None
     spread = atm_iv - rv if atm_iv is not None and rv is not None else None
@@ -166,14 +193,20 @@ def build_features(
         c = calls[atm].mid or calls[atm].ltp
         p = puts[atm].mid or puts[atm].ltp
         straddle = c + p if c and p else None
+    if straddle is None:
+        logger.debug(
+            "ATM straddle unavailable underlying=%s expiry=%s atm=%s",
+            snapshot.underlying,
+            snapshot.expiry.isoformat(),
+            atm,
+        )
     emp = straddle * 0.85 if straddle else None
-    closes = list(close_history)
-    close_series = pd.Series(closes, dtype=float)
+
     fast_window = settings.analytics.sma20_window
     slow_window = settings.analytics.sma50_window
-    fast = float(close_series.tail(fast_window).mean()) if len(closes) >= fast_window else None
-    slow = float(close_series.tail(slow_window).mean()) if len(closes) >= slow_window else None
-    momentum = (closes[-1] / closes[-6] - 1) if len(closes) >= 6 and closes[-6] > 0 else None
+    fast = float(sum(closes[-fast_window:]) / fast_window) if len(closes) >= fast_window else None
+    slow = float(sum(closes[-slow_window:]) / slow_window) if len(closes) >= slow_window else None
+    momentum = (closes[-1] / closes[-6] - 1.0) if len(closes) >= 6 and closes[-6] > 0 else None
 
     iv_analytics = build_iv_analytics(atm_iv, iv_history)
 
@@ -213,7 +246,6 @@ def build_iv_analytics(
 
     lo = float(values.min())
     hi = float(values.max())
-
     rank = canonical_iv_rank(current_iv=current_iv, history=values)
 
     return IVAnalytics(

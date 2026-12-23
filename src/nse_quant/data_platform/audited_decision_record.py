@@ -8,11 +8,11 @@ from docs/CURRENT_NATIVE_STATUS.md.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from nse_quant.data_platform.json_codec import sha256_canonical
 
 
 class DecisionRecord(BaseModel):
@@ -28,14 +28,6 @@ class AuditedDecision(BaseModel):
     recorded: bool
     reason: str
     decision_eligibility_asserted: bool = False
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
 def audit_decision(
@@ -58,14 +50,13 @@ def audit_decision(
             reason="UNSUPPORTED_STAGE",
         )
 
-    fingerprint = _sha(
-        _canonical(
-            [
-                record.stage,
-                record.inputs,
-                record.outcome,
-            ]
-        )
+    fingerprint = sha256_canonical(
+        [
+            record.stage,
+            record.inputs,
+            record.outcome,
+        ],
+        ensure_ascii=True,
     )
     return AuditedDecision(
         stage=record.stage,

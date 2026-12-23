@@ -7,10 +7,10 @@ artifact with independently verified lineage.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any
+
+import structlog
 
 from nse_quant.data_platform import (
     medallion_evidence_registry,
@@ -19,6 +19,13 @@ from nse_quant.data_platform import (
     research_gold_black76_store,
 )
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_utf8_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     COMMAND as MULTI_TIMEFRAME_COMMAND,
@@ -33,6 +40,8 @@ from nse_quant.data_platform.medallion_spot_features_gold import (
     read_spot_features_gold,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot
+
+logger = structlog.get_logger(__name__)
 
 VERSION = "medallion-decision-context@1"
 COMMAND = "medallion.publish_decision_context@1"
@@ -58,18 +67,6 @@ class DecisionContextRejected(ValueError):
     """A point-in-time context cannot be verified or atomically published."""
 
 
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
 def _validate_freshness_assessment(
     assessment: object,
     member_build_ids: dict[str, str],
@@ -86,8 +83,8 @@ def _validate_freshness_assessment(
         not isinstance(policy, dict)
         or not isinstance(families, dict)
         or set(families) != set(MEMBER_KEYS)
-        or not _pin(policy_hash)
-        or _sha(_canonical(policy)) != policy_hash
+        or not is_sha256_hex(policy_hash)
+        or sha256_hex(canonical_utf8_bytes(policy)) != policy_hash
         or policy.get("policy_id") != assessment.get("policy_id")
         or policy.get("policy_version") != assessment.get("policy_version")
         or policy.get("mode") != mode
@@ -319,10 +316,7 @@ def _verify_research_gold_job(
         recorded_at,
         *event_clocks[2:],
     ]
-    if any(
-        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
-        for value in clocks
-    ):
+    if any(not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None for value in clocks):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_CLOCK_INVALID")
     normalized = [value.astimezone(UTC) for value in clocks]
     if normalized != sorted(normalized) or any(value > knowledge_cutoff for value in normalized):
@@ -373,9 +367,8 @@ def _native_research_gold_option_chain_member(
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PINS_INVALID")
     source_snapshot_clock = _clock(source_pins.get("source_as_of"), "NATIVE_OPTION_SOURCE_AS_OF")
-    if (
-        source_snapshot_ts is not None
-        and source_snapshot_clock != _clock(source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF")
+    if source_snapshot_ts is not None and source_snapshot_clock != _clock(
+        source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF"
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_SOURCE_AS_OF_MISMATCH")
     market_clock = _clock(pins.get("snapshot_ts"), "NATIVE_OPTION_VALUATION_AS_OF")
@@ -401,7 +394,6 @@ def _native_research_gold_option_chain_member(
         or analytics.get("kernel") != document["policy"].get("kernel")
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORDS_INVALID")
-
     snapshot_pins = source_pins.get("snapshots")
     if not isinstance(snapshot_pins, list) or not snapshot_pins:
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SNAPSHOTS_MISSING")
@@ -458,13 +450,12 @@ def _native_research_gold_option_chain_member(
             or source_label != pin.get("source_label")
             or snapshot_underlying != symbol
             or str(expiry_value) != pin.get("expiry")
-            or _clock(snapshot_clock_value, "NATIVE_OPTION_SILVER_SNAPSHOT_TS")
-            != source_snapshot_clock
+            or _clock(snapshot_clock_value, "NATIVE_OPTION_SILVER_SNAPSHOT_TS") != source_snapshot_clock
             or silver_job != silver_job_id
             or publication_asserted is not False
             or decision_eligibility_asserted is not False
             or not isinstance(source_payload, (bytes, bytearray))
-            or _sha(bytes(source_payload)) != snapshot_id
+            or sha256_hex(bytes(source_payload)) != snapshot_id
             or _clock(snapshot_recorded_at, "NATIVE_OPTION_SILVER_SNAPSHOT_RECORDED_AT") > knowledge_cutoff
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISMATCH")
@@ -475,8 +466,7 @@ def _native_research_gold_option_chain_member(
         if (
             decoded_snapshot.get("underlying") != symbol
             or decoded_snapshot.get("expiry") != pin.get("expiry")
-            or _clock(decoded_snapshot.get("ts"), "NATIVE_OPTION_SOURCE_PAYLOAD_TS")
-            != source_snapshot_clock
+            or _clock(decoded_snapshot.get("ts"), "NATIVE_OPTION_SOURCE_PAYLOAD_TS") != source_snapshot_clock
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PAYLOAD_MISMATCH")
         quote_rows = conn.execute(
@@ -559,7 +549,7 @@ def _native_research_gold_option_chain_member(
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_MISSING")
         (
             parent_job_id,
-            receipt_job_id,
+            _receipt_job_id,
             lineage_sha256,
             source_snapshot_count,
             source_observation_count,
@@ -567,7 +557,7 @@ def _native_research_gold_option_chain_member(
             receipt_publication,
             receipt_eligibility,
         ) = receipt_rows[0]
-        expected_source_observation_count = sum(len(pin["instrument_tokens"]) for pin in snapshot_pins)
+        expected_source_observation_count = sum(len(item["instrument_tokens"]) for item in snapshot_pins)
         if (
             type(source_snapshot_count) is not int
             or source_snapshot_count < len(snapshot_pins)
@@ -603,7 +593,7 @@ def _native_research_gold_option_chain_member(
             job_id=silver_job_id,
             expected_command="medallion.normalize_native_option_chain@2",
             knowledge_cutoff=knowledge_cutoff,
-            expected_scope="sha256:" + _sha(capture_session_id.encode()),
+            expected_scope="sha256:" + sha256_hex(capture_session_id.encode()),
             expected_config_hash=lineage_sha256,
         )
         _verify_job(
@@ -616,7 +606,6 @@ def _native_research_gold_option_chain_member(
             if type(token) is not int or token <= 0 or token in token_to_pin:
                 raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_TOKEN_DUPLICATE")
             token_to_pin[token] = pin
-
     seen_tokens: set[int] = set()
     for record in records:
         if not isinstance(record, dict):
@@ -641,16 +630,13 @@ def _native_research_gold_option_chain_member(
             or record.get("strike") != token_quote["strike"]
             or record.get("option_type") != token_quote["option_type"]
             or record.get("expiry") != token_quote["expiry"]
-            or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT")
-            != token_quote["received_at"]
+            or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT") != token_quote["received_at"]
             or expected_source_time is None
-            or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME")
-            != expected_source_time
+            or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") != expected_source_time
             or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") > market_clock
             or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT") > market_clock
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_QUOTE_AFTER_AS_OF")
-
     gold_job_id = artifact_receipt["job_id"]
     _verify_research_gold_job(
         conn,
@@ -671,8 +657,8 @@ def _native_research_gold_option_chain_member(
         "reference_pins": pins,
         "decision_eligibility_asserted": False,
     }
-    source_manifest = _sha(
-        _canonical(
+    source_manifest = sha256_hex(
+        canonical_utf8_bytes(
             {
                 "artifact_id": artifact_id,
                 "artifact_sha256": artifact_receipt["artifact_sha256"],
@@ -714,7 +700,7 @@ def _option_chain_member(
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
     """Resolve one exact immutable native Research Gold option-chain artifact."""
-    if not _pin(feature_revision_id):
+    if not is_sha256_hex(feature_revision_id):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_BUILD_ID_INVALID")
     schedule_table = conn.execute(
         """
@@ -741,7 +727,7 @@ def _option_chain_member(
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
     if schedule:
         source_snapshot_ts, expected_sha256 = schedule[0]
-        if not isinstance(source_snapshot_ts, datetime) or not _pin(str(expected_sha256)):
+        if not isinstance(source_snapshot_ts, datetime) or not is_sha256_hex(str(expected_sha256)):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
         return _native_research_gold_option_chain_member(
             conn,
@@ -752,8 +738,6 @@ def _option_chain_member(
             market_as_of=market_as_of,
             knowledge_cutoff=knowledge_cutoff,
         )
-    # Immutable artifacts remain addressable by ID after schedule rotation.
-    # This is the only schedule-independent resolution path.
     if research_gold_black76_store.research_gold_black76_artifact_exists_owner(
         conn,
         artifact_id=feature_revision_id,
@@ -828,8 +812,8 @@ def _gold_member(
             'SELECT published_at FROM "gold"."vrp_builds" WHERE build_id=?',
             [build_id],
         ).fetchone()
-        manifest = _sha(
-            _canonical(
+        manifest = sha256_hex(
+            canonical_utf8_bytes(
                 {
                     "iv30_observation_id": record["iv30_observation_id"],
                     "iv30_surface_sha256": record["iv30_surface_sha256"],
@@ -874,8 +858,8 @@ def _gold_member(
         or not identity_valid
         or (payload.get("instrument_token") is not None and payload.get("instrument_token") != instrument_token)
         or eligible is not False
-        or not _pin(record.get("payload_sha256"))
-        or not _pin(manifest)
+        or not is_sha256_hex(record.get("payload_sha256"))
+        or not is_sha256_hex(manifest)
         or not isinstance(source_pins, (list, dict))
         or not isinstance(job_id, str)
         or not isinstance(version, str)
@@ -961,7 +945,7 @@ def publish(
     if (
         not isinstance(member_build_ids, dict)
         or set(member_build_ids) != set(MEMBER_KEYS)
-        or any(not _pin(value) for value in member_build_ids.values())
+        or any(not is_sha256_hex(value) for value in member_build_ids.values())
         or len(set(member_build_ids.values())) != len(MEMBER_KEYS)
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_EXACT_MEMBER_PINS_REQUIRED")
@@ -970,7 +954,6 @@ def publish(
     if require_freshness_assessment and freshness_assessment is None:
         raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_ASSESSMENT_REQUIRED")
     _validate_freshness_assessment(freshness_assessment, member_build_ids)
-
     initialize(conn)
     members: dict[str, Any] = {}
     for family in MEMBER_KEYS:
@@ -1001,7 +984,7 @@ def publish(
         if evidence_policy is not None
         else None
     )
-    member_manifest = _canonical(
+    member_manifest = canonical_utf8_bytes(
         {
             family: {
                 "build_id": member["build_id"],
@@ -1017,8 +1000,8 @@ def publish(
             for family, member in members.items()
         }
     )
-    member_manifest_sha = _sha(member_manifest)
-    payload_doc = {
+    member_manifest_sha = sha256_hex(member_manifest)
+    payload_doc: dict[str, Any] = {
         "version": VERSION,
         "symbol": symbol,
         "instrument": f"NSE:{symbol}",
@@ -1049,10 +1032,10 @@ def publish(
         payload_doc["freshness_assessment"] = freshness_assessment
     if bundle_evidence is not None:
         payload_doc["evidence"] = bundle_evidence
-    payload = _canonical(payload_doc)
-    payload_sha = _sha(payload)
-    bundle_id = _sha(
-        _canonical(
+    payload = canonical_utf8_bytes(payload_doc)
+    payload_sha = sha256_hex(payload)
+    bundle_id = sha256_hex(
+        canonical_utf8_bytes(
             [
                 VERSION,
                 symbol,
@@ -1073,13 +1056,17 @@ def publish(
         if existing[0] != payload_sha:
             raise DecisionContextRejected("DECISION_CONTEXT_IMMUTABLE_BUNDLE_CONFLICT")
         read(conn, bundle_id=bundle_id)
+        logger.info(
+            "decision_context_bundle_already_published",
+            symbol=symbol,
+            bundle_id=bundle_id,
+        )
         return {
             "status": "ALREADY_PUBLISHED",
             "bundle_id": bundle_id,
             "payload_sha256": payload_sha,
             "decision_eligibility_asserted": False,
         }
-
     head = conn.execute(
         """
         SELECT publication_seq,market_as_of,knowledge_cutoff
@@ -1090,6 +1077,12 @@ def publish(
     if head is not None and (
         market < _clock(head[1], "HEAD_MARKET_AS_OF") or knowledge < _clock(head[2], "HEAD_KNOWLEDGE_CUTOFF")
     ):
+        logger.warning(
+            "decision_context_rollback_rejected",
+            symbol=symbol,
+            market_as_of=market.isoformat(),
+            head_market_as_of=str(head[1]),
+        )
         raise DecisionContextRejected("DECISION_CONTEXT_PUBLICATION_WOULD_ROLL_BACK_HEAD")
     sequence = int(head[0]) + 1 if head is not None else 1
     published_at = datetime.now(UTC)
@@ -1151,6 +1144,13 @@ def publish(
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+    logger.info(
+        "decision_context_bundle_published",
+        symbol=symbol,
+        bundle_id=bundle_id,
+        publication_seq=sequence,
+        job_id=job_id,
+    )
     return {
         "status": "PUBLISHED",
         "bundle_id": bundle_id,
@@ -1164,7 +1164,7 @@ def publish(
 
 def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
     """Read one exact context bundle and verify its immutable publication record."""
-    if not _pin(bundle_id):
+    if not is_sha256_hex(bundle_id):
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_ID_INVALID")
     row = conn.execute(
         """
@@ -1200,22 +1200,22 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         version != VERSION
         or publication is not True
         or eligible is not False
-        or _sha(members_raw) != manifest
-        or _sha(payload) != payload_sha
+        or sha256_hex(members_raw) != manifest
+        or sha256_hex(payload) != payload_sha
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_INTEGRITY_FAILURE")
     try:
-        members = json.loads(members_raw)
-        document = json.loads(payload)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        members = loads(members_raw)
+        document = loads(payload)
+    except (UnicodeDecodeError, JSONDecodeError) as exc:
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_PAYLOAD_INVALID") from exc
     if (
         not isinstance(members, dict)
         or not isinstance(document, dict)
         or not isinstance(document.get("members"), dict)
         or any(not isinstance(document["members"].get(family), dict) for family in MEMBER_KEYS)
-        or _canonical(members) != members_raw
-        or _canonical(document) != payload
+        or canonical_utf8_bytes(members) != members_raw
+        or canonical_utf8_bytes(document) != payload
         or set(members) != set(MEMBER_KEYS)
         or document.get("version") != VERSION
         or document.get("symbol") != symbol
@@ -1224,11 +1224,14 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         or document.get("knowledge_cutoff") != _clock(knowledge, "KNOWLEDGE_CUTOFF").isoformat()
         or document.get("feature_set_version") != feature_set
         or document.get("member_manifest_sha256") != manifest
-        or (document.get("freshness_assessment") is not None and (
-            not isinstance(document.get("freshness_assessment"), dict)
-            or document["freshness_assessment"].get("decision_eligibility_asserted") is not False
-            or not _pin(document["freshness_assessment"].get("policy_sha256"))
-        ))
+        or (
+            document.get("freshness_assessment") is not None
+            and (
+                not isinstance(document.get("freshness_assessment"), dict)
+                or document["freshness_assessment"].get("decision_eligibility_asserted") is not False
+                or not is_sha256_hex(document["freshness_assessment"].get("policy_sha256"))
+            )
+        )
         or document.get("publication_asserted") is not True
         or document.get("decision_eligibility_asserted") is not False
         or set(document.get("members", {})) != set(MEMBER_KEYS)
@@ -1256,11 +1259,12 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         }
         for family in MEMBER_KEYS
     }
-    if _canonical(payload_manifest) != members_raw:
+    if canonical_utf8_bytes(payload_manifest) != members_raw:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_MANIFEST_MISMATCH")
-    _validate_freshness_assessment(document.get("freshness_assessment"), {
-        family: str(members[family].get("build_id")) for family in MEMBER_KEYS
-    })
+    _validate_freshness_assessment(
+        document.get("freshness_assessment"),
+        {family: str(members[family].get("build_id")) for family in MEMBER_KEYS},
+    )
     if document.get("evidence") is not None:
         try:
             medallion_evidence_registry.verify_bundle_evidence(
@@ -1268,8 +1272,8 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
             )
         except medallion_evidence_registry.EvidenceRegistryRejected as exc:
             raise DecisionContextRejected("DECISION_CONTEXT_EVIDENCE_REGISTRY_INVALID") from exc
-    expected_id = _sha(
-        _canonical(
+    expected_id = sha256_hex(
+        canonical_utf8_bytes(
             [
                 VERSION,
                 symbol,
@@ -1381,11 +1385,7 @@ def replay(
     document = stored["payload"]
     member_build_ids = {family: str(document["members"][family]["build_id"]) for family in MEMBER_KEYS}
     evidence_document = document.get("evidence")
-    evidence_policy = (
-        evidence_document.get("policy_snapshot")
-        if isinstance(evidence_document, dict)
-        else None
-    )
+    evidence_policy = evidence_document.get("policy_snapshot") if isinstance(evidence_document, dict) else None
     if isinstance(evidence_policy, dict) and isinstance(evidence_document, dict):
         policy_impact = evidence_document.get("policy_impact")
         if isinstance(policy_impact, dict):
@@ -1393,7 +1393,6 @@ def replay(
             if isinstance(strategy_config, dict):
                 evidence_policy = {**evidence_policy, "strategy_config": strategy_config}
         else:
-            # Exact replay of pre-impact bundles must preserve their original payload.
             evidence_policy = {**evidence_policy, "policy_impact_enabled": False}
     result = publish(
         conn,
@@ -1437,13 +1436,20 @@ def verify_member(
     knowledge = _clock(knowledge_cutoff, "COVERAGE_KNOWLEDGE_CUTOFF")
     if family == "option_chain":
         member = _option_chain_member(
-            conn, feature_revision_id=build_id, symbol=symbol,
-            market_as_of=market, knowledge_cutoff=knowledge,
+            conn,
+            feature_revision_id=build_id,
+            symbol=symbol,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
         )
     elif family in MEMBER_KEYS:
         member = _gold_member(
-            conn, family=family, build_id=build_id, symbol=symbol,
-            instrument_token=instrument_token, market_as_of=market,
+            conn,
+            family=family,
+            build_id=build_id,
+            symbol=symbol,
+            instrument_token=instrument_token,
+            market_as_of=market,
             knowledge_cutoff=knowledge,
         )
     else:
@@ -1457,9 +1463,7 @@ def verify_member(
         if isinstance(features, dict):
             for timeframe, item in features.items():
                 if isinstance(timeframe, str) and isinstance(item, dict) and item.get("latest_bucket_end") is not None:
-                    timeframe_market_as_of[timeframe] = _iso(
-                        item["latest_bucket_end"], "MULTI_TIMEFRAME_BUCKET_END"
-                    )
+                    timeframe_market_as_of[timeframe] = _iso(item["latest_bucket_end"], "MULTI_TIMEFRAME_BUCKET_END")
     return {
         "family": family,
         "build_id": build_id,

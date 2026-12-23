@@ -139,9 +139,9 @@ def retrieve_gold_feature(
         JOIN {observations} o
         ON o.feature_revision_id = s.feature_revision_id
         WHERE s.recorded_at <= ?
-        AND json_valid(CAST(s.feature_context AS VARCHAR))
-        AND json_extract_string(CAST(s.feature_context AS VARCHAR), '$.feature.underlying') = ?
-        AND json_extract_string(CAST(s.feature_context AS VARCHAR), '$.version') = ?
+        AND json_valid(TRY(decode(s.feature_context)))
+        AND json_extract_string(TRY(decode(s.feature_context)), '$.feature.underlying') = ?
+        AND json_extract_string(TRY(decode(s.feature_context)), '$.version') = ?
         LIMIT 100
         """,
         [as_of, underlying, FEATURE_SET],

@@ -153,10 +153,10 @@ def read_latest_market_state_snapshot(
         raise ValueError("max_age_seconds must be finite and positive")
 
     pointer_path = root / "latest.json"
-    pointer: Any
+    pointer: Any = None
     for attempt in range(5):
         try:
-            pointer = json_codec.loads(pointer_path.read_bytes())
+            pointer = json_codec.loads(pointer_path.read_text(encoding="utf-8"))
             break
         except FileNotFoundError as exc:
             raise MarketStateSnapshotError("latest_snapshot_pointer_missing") from exc

@@ -8,17 +8,24 @@ authority. POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
+
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
-from nse_quant.data_platform.native_strategy_input_coverage import Rejected
-from nse_quant.data_platform.native_strategy_requirements import (
-    STRATEGY,
+from nse_quant.data_platform.dedicated_medallion_store import DedicatedMedallionStoreSpec
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_hex,
 )
+from nse_quant.data_platform.native_strategy_input_coverage import Rejected
+from nse_quant.data_platform.native_strategy_requirements import STRATEGY
+
+logger = structlog.get_logger(__name__)
 
 VERSION = "native-audited-decision-reconciliation-silver-recording@1"
 COMMAND = "record.native_audited_decision_reconciliation@1"
@@ -30,9 +37,6 @@ DOMAIN = (
     "audited_decision_reconciliation_observations",
     "audited_decision_reconciliation_attempts",
 )
-TABLES = {("silver", name) for name in DOMAIN} | {
-    ("medallion_audit", name) for name in ("schema_versions", "dataset_contracts", "jobs", "job_events")
-}
 CONTRACT = DatasetContract(
     "silver.native_audited_decision_reconciliation_observations",
     "1",
@@ -59,59 +63,26 @@ DEFINITION = (
     "POINT_IN_TIME_DECISION remains rejected",
     "no eligibility, execution authority, healing, backfill, or adoption",
 )
+STORE_SPEC = DedicatedMedallionStoreSpec(
+    schema="silver",
+    domain=DOMAIN,
+    contract=CONTRACT,
+    definition=DEFINITION,
+    error_prefix="RECONCILIATION_SILVER",
+)
+TABLES = STORE_SPEC.tables
 
 
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _table(target: Any, name: str) -> str:
-    return f"silver.{name}"
-
-
-def _owned(target: Any, *, complete: bool) -> None:
-    paths = target.execute("SELECT path FROM duckdb_databases() WHERE database_name=current_database()").fetchall()
-    if len(paths) != 1 or not paths[0][0]:
-        raise Rejected("FILE_BACKED_RECONCILIATION_SILVER_REQUIRED")
-    rows = target.execute(
-        "SELECT table_schema,table_name,table_type FROM information_schema.tables "
-        "WHERE table_catalog=current_database() LIMIT 9"
-    ).fetchall()
-    known = {(schema, table) for schema, table, _kind in rows}
-    if known - TABLES or any(kind != "BASE TABLE" for _schema, _table, kind in rows) or (complete and known != TABLES):
-        raise Rejected("DEDICATED_RECONCILIATION_SILVER_REQUIRED")
+def _schema(target: Any) -> None:
+    STORE_SPEC.verify_schema(target)
 
 
 def initialize_audited_decision_reconciliation_silver(target: Any) -> None:
     """Initialize an explicitly empty dedicated reconciliation Silver target."""
-    _owned(target, complete=False)
-    if target.execute(
-        "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() LIMIT 1"
-    ).fetchone():
-        raise Rejected("EMPTY_RECONCILIATION_SILVER_INITIALIZATION_REQUIRED")
-
-    AuditLedger(target).initialize()
-    versions, sets, observations, attempts = (_table(target, n) for n in DOMAIN)
-    target.execute("BEGIN TRANSACTION")
-    try:
-        target.execute("CREATE SCHEMA silver")
-        target.execute(f"CREATE TABLE {versions} (version INTEGER PRIMARY KEY,definition BLOB NOT NULL)")
-        target.execute(f"INSERT INTO {versions} VALUES (1,?)", [_canonical(DEFINITION)])
-        target.execute(
+    sets, observations, attempts = (STORE_SPEC.table(i) for i in (1, 2, 3))
+    STORE_SPEC.initialize_with_ddl(
+        target,
+        sets_ddl=(
             f"CREATE TABLE {sets} ("
             "revision_id VARCHAR PRIMARY KEY,"
             "run_id VARCHAR NOT NULL,"
@@ -120,8 +91,8 @@ def initialize_audited_decision_reconciliation_silver(target: Any) -> None:
             "context BLOB NOT NULL,"
             "first_job_id VARCHAR NOT NULL,"
             "recorded_at TIMESTAMPTZ NOT NULL)"
-        )
-        target.execute(
+        ),
+        observations_ddl=(
             f"CREATE TABLE {observations} ("
             "revision_id VARCHAR NOT NULL,"
             "ordinal INTEGER NOT NULL,"
@@ -131,36 +102,11 @@ def initialize_audited_decision_reconciliation_silver(target: Any) -> None:
             "recorded_at TIMESTAMPTZ NOT NULL,"
             "PRIMARY KEY(revision_id,ordinal),"
             "UNIQUE(revision_id,run_id))"
-        )
-        target.execute(
+        ),
+        attempts_ddl=(
             f"CREATE TABLE {attempts} (job_id VARCHAR PRIMARY KEY,run_id VARCHAR NOT NULL,revision_id VARCHAR NOT NULL)"
-        )
-        target.execute("COMMIT")
-    except BaseException:
-        target.execute("ROLLBACK")
-        raise
-    AuditLedger(target).register_contract(CONTRACT)
-
-
-def _schema(target: Any) -> None:
-    _owned(target, complete=True)
-    versions = _table(target, DOMAIN[0])
-    contracts = "medallion_audit.dataset_contracts"
-    audit = "medallion_audit.schema_versions"
-    if target.execute(
-        f"SELECT version,CASE WHEN octet_length(definition)<=32768 THEN definition END FROM {versions} LIMIT 2"
-    ).fetchall() != [(1, _canonical(DEFINITION))]:
-        raise Rejected("RECONCILIATION_SILVER_DEFINITION_DRIFT")
-    if target.execute(
-        "SELECT CASE WHEN length(fingerprint)<=64 THEN fingerprint END,"
-        "CASE WHEN octet_length(encode(contract_json))<=32768 "
-        f"THEN contract_json END FROM {contracts} "
-        "WHERE dataset_name=? AND contract_version='1'",
-        [CONTRACT.name],
-    ).fetchall() != [(CONTRACT.fingerprint, CONTRACT.canonical_json())]:
-        raise Rejected("RECONCILIATION_SILVER_CONTRACT_DRIFT")
-    if target.execute(f"SELECT version FROM {audit} LIMIT 2").fetchall() != [(1,)]:
-        raise Rejected("RECONCILIATION_SILVER_AUDIT_SCHEMA_DRIFT")
+        ),
+    )
 
 
 def _validate_reconciliation(reconciliation: dict[str, Any]) -> None:
@@ -194,16 +140,16 @@ def _validate_reconciliation(reconciliation: dict[str, Any]) -> None:
 def reconciliation_context(reconciliation: dict[str, Any]) -> str:
     """Return the exact context hash for a reconciliation document."""
     _validate_reconciliation(reconciliation)
-    return _sha(_canonical(reconciliation))
+    return sha256_hex(canonical_utf8_bytes(reconciliation))
 
 
 def _revision(context: bytes, record: bytes) -> str:
-    return _sha(
-        _canonical(
+    return sha256_hex(
+        canonical_utf8_bytes(
             [
-                _sha(_canonical(DEFINITION)),
-                _sha(context),
-                _sha(record),
+                sha256_hex(canonical_utf8_bytes(DEFINITION)),
+                sha256_hex(context),
+                sha256_hex(record),
             ]
         )
     )
@@ -219,26 +165,21 @@ def record_audited_decision_reconciliation(
 ) -> dict[str, Any]:
     """Record one immutable decision-run coverage reconciliation."""
     _validate_reconciliation(reconciliation)
-    if not _pin(expected_context_sha256):
+    if not is_sha256_hex(expected_context_sha256):
         raise Rejected("EXACT_EXPECTED_CONTEXT_PIN_REQUIRED")
     if type(actor_id) is not str or not actor_id:
         raise Rejected("EXACT_ACTOR_REQUIRED")
     if type(code_revision) is not str or not code_revision:
         raise Rejected("EXACT_CODE_REVISION_REQUIRED")
-
-    context = _canonical(reconciliation)
-    if _sha(context) != expected_context_sha256:
+    context = canonical_utf8_bytes(reconciliation)
+    if sha256_hex(context) != expected_context_sha256:
         raise Rejected("REVIEWED_RECONCILIATION_CONTEXT_CHANGED")
     if len(context) > MAX_CONTEXT_BYTES:
         raise Rejected("RECONCILIATION_CONTEXT_BYTE_BOUND")
-
     run_id = reconciliation["run_id"]
-    _schema(target)
-    sets = _table(target, DOMAIN[1])
-    observations = _table(target, DOMAIN[2])
-    attempts = _table(target, DOMAIN[3])
+    STORE_SPEC.verify_schema(target)
+    sets, observations, attempts = (STORE_SPEC.table(i) for i in (1, 2, 3))
     jobs = "medallion_audit.jobs"
-
     for table, field, value in (
         (sets, "run_id", run_id),
         (attempts, "run_id", run_id),
@@ -247,13 +188,12 @@ def record_audited_decision_reconciliation(
     ):
         if target.execute(f'SELECT 1 FROM {table} WHERE "{field}"=? LIMIT 1', [value]).fetchone():
             raise Rejected("RECONCILIATION_FIRST_WRITE_OR_ORPHAN_OBLIGATION")
-
-    record = _canonical(reconciliation)
+    record = canonical_utf8_bytes(reconciliation)
     if not 0 < len(record) <= MAX_RECORD_BYTES:
         raise Rejected("RECONCILIATION_RECORD_BYTE_BOUND")
     revision = _revision(context, record)
     ledger = AuditLedger(target)
-    config = _sha(_canonical([DEFINITION, expected_context_sha256]))
+    config = sha256_hex(canonical_utf8_bytes([DEFINITION, expected_context_sha256]))
     job = ledger.plan_job(
         command_name=COMMAND,
         actor_id=actor_id,
@@ -264,6 +204,7 @@ def record_audited_decision_reconciliation(
     with ledger.execution(job):
         target.execute("BEGIN TRANSACTION")
         try:
+            now_utc = datetime.now(UTC)
             target.execute(
                 f"INSERT INTO {sets} VALUES (?,?,?,?,?,?,?)",
                 [
@@ -273,7 +214,7 @@ def record_audited_decision_reconciliation(
                     reconciliation["coverage_recording_fingerprint"],
                     context,
                     job,
-                    datetime.now(UTC),
+                    now_utc,
                 ],
             )
             target.execute(
@@ -284,7 +225,7 @@ def record_audited_decision_reconciliation(
                     run_id,
                     run_id + ":reconciliation",
                     record,
-                    datetime.now(UTC),
+                    now_utc,
                 ],
             )
             target.execute(
@@ -295,21 +236,26 @@ def record_audited_decision_reconciliation(
         except BaseException:
             target.execute("ROLLBACK")
             raise
-
+    fingerprint = _recording_fingerprint(target, revision)
+    logger.info(
+        "audited_decision_reconciliation_recorded",
+        run_id=run_id,
+        revision_id=revision,
+        job_id=job,
+    )
     return {
         "revision_id": revision,
-        "recording_fingerprint": _recording_fingerprint(target, revision),
+        "recording_fingerprint": fingerprint,
         "job_id": job,
         "decision_eligibility_asserted": False,
     }
 
 
 def _recording_fingerprint(target: Any, revision_id: str) -> str:
-    if not _pin(revision_id):
+    if not is_sha256_hex(revision_id):
         raise Rejected("EXACT_RECONCILIATION_REVISION_REQUIRED")
-    _schema(target)
-    sets = _table(target, DOMAIN[1])
-    observations = _table(target, DOMAIN[2])
+    STORE_SPEC.verify_schema(target)
+    sets, observations = (STORE_SPEC.table(i) for i in (1, 2))
     row = target.execute(
         f"SELECT context FROM {sets} WHERE revision_id=? LIMIT 2",
         [revision_id],
@@ -323,12 +269,12 @@ def _recording_fingerprint(target: Any, revision_id: str) -> str:
     ).fetchall()
     if len(records) != 1:
         raise Rejected("RECONCILIATION_RECORD_COVERAGE_MISMATCH")
-    return _sha(
-        _canonical(
+    return sha256_hex(
+        canonical_utf8_bytes(
             [
-                _sha(_canonical(DEFINITION)),
-                _sha(context),
-                _sha(bytes(records[0][0])),
+                sha256_hex(canonical_utf8_bytes(DEFINITION)),
+                sha256_hex(context),
+                sha256_hex(bytes(records[0][0])),
             ]
         )
     )
@@ -344,14 +290,12 @@ def replay_audited_decision_reconciliation(
     """Exactly replay a persisted decision-run coverage reconciliation."""
     if type(run_id) is not str or not run_id:
         raise Rejected("EXACT_RUN_ID_REQUIRED")
-    if not _pin(expected_revision_id):
+    if not is_sha256_hex(expected_revision_id):
         raise Rejected("EXACT_REVISION_PIN_REQUIRED")
-    if not _pin(expected_recording_fingerprint):
+    if not is_sha256_hex(expected_recording_fingerprint):
         raise Rejected("EXACT_RECORDING_FINGERPRINT_REQUIRED")
-
-    _schema(target)
-    sets = _table(target, DOMAIN[1])
-    observations = _table(target, DOMAIN[2])
+    STORE_SPEC.verify_schema(target)
+    sets, observations = (STORE_SPEC.table(i) for i in (1, 2))
     row = target.execute(
         f"SELECT revision_id,context FROM {sets} WHERE run_id=? LIMIT 2",
         [run_id],
@@ -364,7 +308,6 @@ def replay_audited_decision_reconciliation(
     actual = _recording_fingerprint(target, revision_id)
     if actual != expected_recording_fingerprint:
         raise Rejected("RECONCILIATION_RECORDING_FINGERPRINT_CHANGED")
-
     records = target.execute(
         f"SELECT record_bytes FROM {observations} WHERE revision_id=? AND run_id=? LIMIT 2",
         [revision_id, run_id],
@@ -372,14 +315,14 @@ def replay_audited_decision_reconciliation(
     if len(records) != 1:
         raise Rejected("RECONCILIATION_RECORD_COVERAGE_MISMATCH")
     record = bytes(records[0][0])
-    if _sha(_canonical(json.loads(record.decode("utf-8")))) != _sha(record):
+    decoded = loads(record)
+    if sha256_hex(canonical_utf8_bytes(decoded)) != sha256_hex(record):
         raise Rejected("RECONCILIATION_RECORD_MALFORMED")
     if _revision(bytes(context_bytes), record) != revision_id:
         raise Rejected("RECONCILIATION_REVISION_MISMATCH")
-
     return {
         "run_id": run_id,
         "replayed": True,
-        "reconciliation": json.loads(record.decode("utf-8")),
+        "reconciliation": decoded,
         "decision_eligibility_asserted": False,
     }

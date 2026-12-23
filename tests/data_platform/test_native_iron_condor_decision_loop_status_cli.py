@@ -11,6 +11,7 @@ import pytest
 from nse_quant.data_platform.audited_decision_reconciliation_silver import (
     initialize_audited_decision_reconciliation_silver,
     reconciliation_context,
+    record_audited_decision_reconciliation,
 )
 from nse_quant.data_platform.native_authoritative_identity_time_boundary import (
     VERSION as BOUNDARY_VERSION,
@@ -20,9 +21,33 @@ from nse_quant.data_platform.native_iron_condor_decision_loop_status_cli import 
 )
 from nse_quant.data_platform.native_iron_condor_decision_reconciliation_boundary import (
     build_reconciliation_with_authoritative_boundary,
-    record_reconciliation_with_authoritative_boundary,
+)
+from nse_quant.data_platform.native_strategy_coverage_evidence_links import (
+    coverage_evidence_links_context,
 )
 from nse_quant.data_platform.native_strategy_requirements import STRATEGY
+
+
+def _coverage() -> dict[str, object]:
+    return {
+        "revision_id": "a" * 64,
+        "recording_fingerprint": "b" * 64,
+        "covered": ["market_session"],
+        "unlinked": [],
+        "missing": [],
+        "evidence_refs": {
+            "market_session": (
+                "silver://market_session?revision_id="
+                + "a" * 64
+                + "&recording_fingerprint="
+                + "b" * 64
+                + "&row_count=1"
+            )
+        },
+        "complete": False,
+        "point_in_time_decision": False,
+        "decision_eligibility_asserted": False,
+    }
 
 
 def _reconciliation() -> dict[str, object]:
@@ -32,15 +57,7 @@ def _reconciliation() -> dict[str, object]:
         "run_id": "status-run-1",
         "coverage_revision_id": "a" * 64,
         "coverage_recording_fingerprint": "b" * 64,
-        "coverage": {
-            "revision_id": "a" * 64,
-            "recording_fingerprint": "b" * 64,
-            "covered": ["market_session"],
-            "unlinked": [],
-            "missing": [],
-            "evidence_refs": {},
-            "complete": False,
-        },
+        "coverage": _coverage(),
         "stages": [
             {
                 "stage": "strategy",
@@ -94,11 +111,11 @@ def prepared(tmp_path: Path):
             reconciliation,
             boundary,
         )
+        extended["coverage_evidence_links_context"] = coverage_evidence_links_context(_coverage())
         context = reconciliation_context(extended)
-        recorded = record_reconciliation_with_authoritative_boundary(
+        recorded = record_audited_decision_reconciliation(
             target,
-            reconciliation=reconciliation,
-            boundary=boundary,
+            reconciliation=extended,
             expected_context_sha256=context,
             actor_id="researcher",
             code_revision="a" * 40,
@@ -128,6 +145,7 @@ def test_status_cli_replays_reconciliation(prepared, capsys) -> None:
     output = json.loads(capsys.readouterr().out)
     assert output["replayed"] is True
     assert output["authoritative_boundary"]["run_id"] == "status-run-1"
+    assert output["coverage_evidence_links_context"]
     assert output["decision_eligibility_asserted"] is False
 
 

@@ -9,17 +9,24 @@ adoption, or execution authority. POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
+
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
-from nse_quant.data_platform.native_strategy_input_coverage import Rejected
-from nse_quant.data_platform.native_strategy_requirements import (
-    STRATEGY,
+from nse_quant.data_platform.dedicated_medallion_store import DedicatedMedallionStoreSpec
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_hex,
 )
+from nse_quant.data_platform.native_strategy_input_coverage import Rejected
+from nse_quant.data_platform.native_strategy_requirements import STRATEGY
+
+logger = structlog.get_logger(__name__)
 
 VERSION = "native-iron-condor-decision-gold@1"
 COMMAND = "publish.native_iron_condor_decision_gold@1"
@@ -30,9 +37,6 @@ DOMAIN = (
     "decision_gold_observations",
     "decision_gold_attempts",
 )
-TABLES = {("gold", name) for name in DOMAIN} | {
-    ("medallion_audit", name) for name in ("schema_versions", "dataset_contracts", "jobs", "job_events")
-}
 CONTRACT = DatasetContract(
     "gold.native_iron_condor_decision_observations",
     "1",
@@ -52,69 +56,31 @@ CONTRACT = DatasetContract(
     ),
     "native_iron_condor_decision_gold",
 )
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _table(target: Any, name: str) -> str:
-    return f"gold.{name}"
-
-
-def _owned(target: Any, *, complete: bool) -> None:
-    paths = target.execute("SELECT path FROM duckdb_databases() WHERE database_name=current_database()").fetchall()
-    if len(paths) != 1 or not paths[0][0]:
-        raise Rejected("FILE_BACKED_DECISION_GOLD_REQUIRED")
-    rows = target.execute(
-        "SELECT table_schema,table_name,table_type FROM information_schema.tables "
-        "WHERE table_catalog=current_database() LIMIT 9"
-    ).fetchall()
-    known = {(schema, table) for schema, table, _kind in rows}
-    if known - TABLES or any(kind != "BASE TABLE" for _s, _t, kind in rows) or (complete and known != TABLES):
-        raise Rejected("DEDICATED_DECISION_GOLD_REQUIRED")
+DEFINITION = (VERSION, COMMAND, CONTRACT.canonical_json())
+STORE_SPEC = DedicatedMedallionStoreSpec(
+    schema="gold",
+    domain=DOMAIN,
+    contract=CONTRACT,
+    definition=DEFINITION,
+    error_prefix="DECISION_GOLD",
+)
+TABLES = STORE_SPEC.tables
 
 
 def initialize_decision_gold(target: Any) -> None:
     """Initialize an explicitly empty dedicated decision Gold target."""
-    _owned(target, complete=False)
-    if target.execute(
-        "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() LIMIT 1"
-    ).fetchone():
-        raise Rejected("EMPTY_DECISION_GOLD_INITIALIZATION_REQUIRED")
-    AuditLedger(target).initialize()
-    versions, sets, observations, attempts = (_table(target, n) for n in DOMAIN)
-    target.execute("BEGIN TRANSACTION")
-    try:
-        target.execute("CREATE SCHEMA gold")
-        target.execute(f"CREATE TABLE {versions} (version INTEGER PRIMARY KEY,definition BLOB NOT NULL)")
-        target.execute(
-            f"INSERT INTO {versions} VALUES (1,?)",
-            [_canonical((VERSION, COMMAND, CONTRACT.canonical_json()))],
-        )
-        target.execute(
+    sets, observations, attempts = (STORE_SPEC.table(i) for i in (1, 2, 3))
+    STORE_SPEC.initialize_with_ddl(
+        target,
+        sets_ddl=(
             f"CREATE TABLE {sets} ("
             "revision_id VARCHAR PRIMARY KEY,"
             "run_id VARCHAR NOT NULL,"
             "context BLOB NOT NULL,"
             "first_job_id VARCHAR NOT NULL,"
             "recorded_at TIMESTAMPTZ NOT NULL)"
-        )
-        target.execute(
+        ),
+        observations_ddl=(
             f"CREATE TABLE {observations} ("
             "build_id VARCHAR NOT NULL,"
             "ordinal INTEGER NOT NULL,"
@@ -127,25 +93,11 @@ def initialize_decision_gold(target: Any) -> None:
             "feature_version VARCHAR NOT NULL,"
             "PRIMARY KEY(build_id,ordinal),"
             "UNIQUE(build_id,run_id))"
-        )
-        target.execute(
+        ),
+        attempts_ddl=(
             f"CREATE TABLE {attempts} (job_id VARCHAR PRIMARY KEY,run_id VARCHAR NOT NULL,revision_id VARCHAR NOT NULL)"
-        )
-        target.execute("COMMIT")
-    except BaseException:
-        target.execute("ROLLBACK")
-        raise
-    AuditLedger(target).register_contract(CONTRACT)
-
-
-def _schema(target: Any) -> None:
-    _owned(target, complete=True)
-    versions = _table(target, DOMAIN[0])
-    expected = _canonical((VERSION, COMMAND, CONTRACT.canonical_json()))
-    if target.execute(
-        f"SELECT version,CASE WHEN octet_length(definition)<=32768 THEN definition END FROM {versions} LIMIT 2"
-    ).fetchall() != [(1, expected)]:
-        raise Rejected("DECISION_GOLD_DEFINITION_DRIFT")
+        ),
+    )
 
 
 def _validate_gold(document: dict[str, Any]) -> None:
@@ -177,7 +129,7 @@ def _validate_gold(document: dict[str, Any]) -> None:
         if field.endswith("_context"):
             if type(value) is not str or not value:
                 raise Rejected(f"DECISION_GOLD_{field.upper()}_REQUIRED")
-        elif not _pin(value):
+        elif not is_sha256_hex(value):
             raise Rejected(f"DECISION_GOLD_{field.upper()}_INVALID")
     stages = document.get("stages")
     if type(stages) is not list or len(stages) != 2:
@@ -189,22 +141,22 @@ def _validate_gold(document: dict[str, Any]) -> None:
             raise Rejected("DECISION_GOLD_STAGE_REPLAY_INCOMPLETE")
         if stage.get("decision_eligibility_asserted") is not False:
             raise Rejected("DECISION_GOLD_STAGE_ELIGIBILITY_FORBIDDEN")
-        if not _pin(stage.get("revision_id")) or not _pin(stage.get("recording_fingerprint")):
+        if not is_sha256_hex(stage.get("revision_id")) or not is_sha256_hex(stage.get("recording_fingerprint")):
             raise Rejected("DECISION_GOLD_STAGE_EVIDENCE_INVALID")
 
 
 def gold_context(document: dict[str, Any]) -> str:
     """Return the exact context hash for a Gold decision document."""
     _validate_gold(document)
-    return _sha(_canonical(document))
+    return sha256_hex(canonical_utf8_bytes(document))
 
 
 def _revision(context: bytes) -> str:
-    return _sha(
-        _canonical(
+    return sha256_hex(
+        canonical_utf8_bytes(
             [
-                _sha(_canonical((VERSION, COMMAND, CONTRACT.canonical_json()))),
-                _sha(context),
+                sha256_hex(canonical_utf8_bytes(DEFINITION)),
+                sha256_hex(context),
             ]
         )
     )
@@ -220,22 +172,20 @@ def publish_decision_gold(
 ) -> dict[str, Any]:
     """Publish one immutable Gold decision candidate."""
     _validate_gold(document)
-    if not _pin(expected_context_sha256):
+    if not is_sha256_hex(expected_context_sha256):
         raise Rejected("EXACT_EXPECTED_CONTEXT_PIN_REQUIRED")
     if type(actor_id) is not str or not actor_id:
         raise Rejected("EXACT_ACTOR_REQUIRED")
     if type(code_revision) is not str or not code_revision:
         raise Rejected("EXACT_CODE_REVISION_REQUIRED")
-    context = _canonical(document)
-    if _sha(context) != expected_context_sha256:
+    context = canonical_utf8_bytes(document)
+    if sha256_hex(context) != expected_context_sha256:
         raise Rejected("REVIEWED_DECISION_GOLD_CONTEXT_CHANGED")
     if not 0 < len(context) <= MAX_DOCUMENT_BYTES:
         raise Rejected("DECISION_GOLD_BYTE_BOUND")
     run_id = document["run_id"]
-    _schema(target)
-    sets = _table(target, DOMAIN[1])
-    observations = _table(target, DOMAIN[2])
-    attempts = _table(target, DOMAIN[3])
+    STORE_SPEC.verify_schema(target, check_contract_and_audit=False)
+    sets, observations, attempts = (STORE_SPEC.table(i) for i in (1, 2, 3))
     for table, field, value in (
         (sets, "run_id", run_id),
         (attempts, "run_id", run_id),
@@ -250,14 +200,15 @@ def publish_decision_gold(
         actor_id=actor_id,
         code_revision=code_revision,
         scope_ref="sha256:" + run_id,
-        config_hash=_sha(_canonical([expected_context_sha256])),
+        config_hash=sha256_hex(canonical_utf8_bytes([expected_context_sha256])),
     )
     with ledger.execution(job):
         target.execute("BEGIN TRANSACTION")
         try:
+            now_utc = datetime.now(UTC)
             target.execute(
                 f"INSERT INTO {sets} VALUES (?,?,?,?,?)",
-                [revision, run_id, context, job, datetime.now(UTC)],
+                [revision, run_id, context, job, now_utc],
             )
             target.execute(
                 f"INSERT INTO {observations} VALUES (?,?,?,?,?,?,?,?,?)",
@@ -267,9 +218,9 @@ def publish_decision_gold(
                     run_id,
                     run_id + ":decision_gold",
                     context,
-                    datetime.now(UTC),
-                    datetime.now(UTC),
-                    datetime.now(UTC),
+                    now_utc,
+                    now_utc,
+                    now_utc,
                     VERSION,
                 ],
             )
@@ -281,9 +232,15 @@ def publish_decision_gold(
         except BaseException:
             target.execute("ROLLBACK")
             raise
+    logger.info(
+        "native_iron_condor_decision_gold_published",
+        run_id=run_id,
+        revision_id=revision,
+        job_id=job,
+    )
     return {
         "revision_id": revision,
-        "recording_fingerprint": _sha(context),
+        "recording_fingerprint": sha256_hex(context),
         "job_id": job,
         "decision_eligibility_asserted": False,
     }
@@ -299,19 +256,21 @@ def replay_decision_gold(
     """Exactly replay a persisted Gold decision candidate."""
     if type(run_id) is not str or not run_id:
         raise Rejected("EXACT_RUN_ID_REQUIRED")
-    if not _pin(expected_revision_id) or not _pin(expected_recording_fingerprint):
+    if not is_sha256_hex(expected_revision_id) or not is_sha256_hex(expected_recording_fingerprint):
         raise Rejected("EXACT_GOLD_PIN_REQUIRED")
-    _schema(target)
-    sets = _table(target, DOMAIN[1])
-    observations = _table(target, DOMAIN[2])
-    row = target.execute(f"SELECT revision_id,context FROM {sets} WHERE run_id=? LIMIT 2", [run_id]).fetchall()
+    STORE_SPEC.verify_schema(target, check_contract_and_audit=False)
+    sets, observations = (STORE_SPEC.table(i) for i in (1, 2))
+    row = target.execute(
+        f"SELECT revision_id,context FROM {sets} WHERE run_id=? LIMIT 2",
+        [run_id],
+    ).fetchall()
     if len(row) != 1:
         raise Rejected("DECISION_GOLD_EXACT_SET_REQUIRED")
     revision_id, context_bytes = row[0]
     if revision_id != expected_revision_id:
         raise Rejected("DECISION_GOLD_REVISION_MISMATCH")
     context = bytes(context_bytes)
-    if _sha(context) != expected_recording_fingerprint:
+    if sha256_hex(context) != expected_recording_fingerprint:
         raise Rejected("DECISION_GOLD_FINGERPRINT_CHANGED")
     records = target.execute(
         f"SELECT record_bytes FROM {observations} WHERE build_id=? AND run_id=? LIMIT 2",
@@ -319,7 +278,7 @@ def replay_decision_gold(
     ).fetchall()
     if len(records) != 1 or bytes(records[0][0]) != context:
         raise Rejected("DECISION_GOLD_RECORD_MISMATCH")
-    document = json.loads(context.decode("utf-8"))
+    document = loads(context)
     _validate_gold(document)
     return {
         "run_id": run_id,

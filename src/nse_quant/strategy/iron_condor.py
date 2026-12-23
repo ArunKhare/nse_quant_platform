@@ -5,6 +5,8 @@ Emits proposals only; never submits, modifies, or cancels orders.
 
 from __future__ import annotations
 
+import logging
+import math
 from datetime import UTC
 from typing import Any
 
@@ -21,7 +23,15 @@ from nse_quant.core.settings import IronCondorProfileSettings, RiskSettings, get
 from nse_quant.strategy.gates import GateEvaluator
 from nse_quant.strategy.iron_condor_evidence import validate_expected_shortfall_evidence
 
+logger = logging.getLogger(__name__)
 QUOTE_SCOPE_VERSION = "selected_expiry_quotes_v1"
+
+
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 class IronCondorMonitor:
@@ -46,8 +56,16 @@ class IronCondorMonitor:
         iv_history_count: int | None = None,
     ) -> tuple[TradeProposal | None, list[GateResult]]:
         if not snapshot.quotes:
+            logger.debug("Iron condor skipped empty snapshot underlying=%s", snapshot.underlying)
             return None, []
         if features.expiry != snapshot.expiry or features.underlying != snapshot.underlying:
+            logger.warning(
+                "Iron condor feature/snapshot mismatch snapshot=%s:%s features=%s:%s",
+                snapshot.underlying,
+                snapshot.expiry.isoformat(),
+                features.underlying,
+                features.expiry.isoformat(),
+            )
             return None, [
                 GateResult(
                     gate="selected_expiry_inputs",
@@ -68,6 +86,12 @@ class IronCondorMonitor:
         ]
         ignored_quote_count = len(snapshot.quotes) - len(scoped_quotes)
         if not scoped_quotes:
+            logger.warning(
+                "Iron condor missing selected-expiry quotes underlying=%s expiry=%s ignored=%d",
+                snapshot.underlying,
+                snapshot.expiry.isoformat(),
+                ignored_quote_count,
+            )
             return None, [
                 GateResult(
                     gate="selected_expiry_quotes",
@@ -81,6 +105,8 @@ class IronCondorMonitor:
                 )
             ]
         snapshot = snapshot.model_copy(update={"quotes": scoped_quotes})
+        if snapshot.ts.tzinfo is None or snapshot.ts.utcoffset() is None:
+            raise ValueError("snapshot.ts must be timezone-aware")
         snapshot_date = snapshot.ts.astimezone(UTC).date()
         if snapshot_date >= snapshot.expiry:
             return None, [
@@ -110,12 +136,20 @@ class IronCondorMonitor:
         put_quotes = [quote for quote in snapshot.quotes if quote.instrument.option_type == OptionType.PE]
         call_quotes = [quote for quote in snapshot.quotes if quote.instrument.option_type == OptionType.CE]
         short_put_quote = self._select_delta_quote(
-            put_quotes, minimum=self.config.short_delta_min, maximum=self.config.short_delta_max,
-            option_type=OptionType.PE, direction=-1, reference_strike=snapshot.spot,
+            put_quotes,
+            minimum=self.config.short_delta_min,
+            maximum=self.config.short_delta_max,
+            option_type=OptionType.PE,
+            direction=-1,
+            reference_strike=snapshot.spot,
         )
         short_call_quote = self._select_delta_quote(
-            call_quotes, minimum=self.config.short_delta_min, maximum=self.config.short_delta_max,
-            option_type=OptionType.CE, direction=1, reference_strike=snapshot.spot,
+            call_quotes,
+            minimum=self.config.short_delta_min,
+            maximum=self.config.short_delta_max,
+            option_type=OptionType.CE,
+            direction=1,
+            reference_strike=snapshot.spot,
         )
         if short_put_quote is None or short_call_quote is None:
             return None, [
@@ -132,12 +166,20 @@ class IronCondorMonitor:
         short_put_strike = short_put_quote.instrument.strike
         short_call_strike = short_call_quote.instrument.strike
         long_put_quote = self._select_delta_quote(
-            put_quotes, minimum=self.config.long_delta_min, maximum=self.config.long_delta_max,
-            option_type=OptionType.PE, direction=-1, reference_strike=short_put_strike,
+            put_quotes,
+            minimum=self.config.long_delta_min,
+            maximum=self.config.long_delta_max,
+            option_type=OptionType.PE,
+            direction=-1,
+            reference_strike=short_put_strike,
         )
         long_call_quote = self._select_delta_quote(
-            call_quotes, minimum=self.config.long_delta_min, maximum=self.config.long_delta_max,
-            option_type=OptionType.CE, direction=1, reference_strike=short_call_strike,
+            call_quotes,
+            minimum=self.config.long_delta_min,
+            maximum=self.config.long_delta_max,
+            option_type=OptionType.CE,
+            direction=1,
+            reference_strike=short_call_strike,
         )
         if long_put_quote is None or long_call_quote is None:
             return None, [
@@ -177,20 +219,21 @@ class IronCondorMonitor:
         if put_width != call_width:
             tail_side = es_details.get("tail_side")
             wider_side = "PUT" if put_width > call_width else "CALL"
-            justified = (
-                es_passed
-                and es_details.get("asymmetric_wing_justified") is True
-                and tail_side == wider_side
-            )
+            justified = es_passed and es_details.get("asymmetric_wing_justified") is True and tail_side == wider_side
             if not justified:
+                logger.info(
+                    "Iron condor rejected asymmetric wings underlying=%s put_w=%s call_w=%s reason=%s",
+                    snapshot.underlying,
+                    put_width,
+                    call_width,
+                    "wider_protective_wing_must_match_passing_measured_tail_risk" if es_passed else es_reason,
+                )
                 return None, [
                     GateResult(
                         gate="asymmetric_wing_justification",
                         passed=False,
                         reason=(
-                            "wider_protective_wing_must_match_passing_measured_tail_risk"
-                            if es_passed
-                            else es_reason
+                            "wider_protective_wing_must_match_passing_measured_tail_risk" if es_passed else es_reason
                         ),
                         details={
                             "put_width": put_width,
@@ -217,6 +260,13 @@ class IronCondorMonitor:
             required_legs=required_legs,
         )
         if not self.gates.all_passed(gates):
+            failed_gates = [gate.gate for gate in gates if not gate.passed]
+            logger.info(
+                "Iron condor rejected by gates underlying=%s expiry=%s failed=%s",
+                snapshot.underlying,
+                snapshot.expiry.isoformat(),
+                failed_gates,
+            )
             return None, gates
         legs = [
             self._leg(quote_lookup, OptionType.PE, long_put_strike, OrderSide.BUY),
@@ -264,12 +314,18 @@ class IronCondorMonitor:
             )
         )
 
+        short_put_delta = abs(_finite_float(short_put_quote.delta) or 0.0)
+        short_call_delta = abs(_finite_float(short_call_quote.delta) or 0.0)
+        long_put_delta = abs(_finite_float(long_put_quote.delta) or 0.0)
+        long_call_delta = abs(_finite_float(long_call_quote.delta) or 0.0)
+
         proposal = TradeProposal(
             strategy=self.strategy_name,
             underlying=snapshot.underlying,
             expiry=snapshot.expiry,
-            thesis="Range-bound NIFTY assumption supported by IV rank, IV-RV spread, and available \
-                expected-move estimate.",
+            thesis=(
+                "Range-bound NIFTY assumption supported by IV rank, IV-RV spread, and available expected-move estimate."
+            ),
             legs=valid_legs,
             entry_limit_price=credit,
             target_price=credit * (1.0 - self.exit_settings.profit_target_pct / 100.0),
@@ -286,10 +342,10 @@ class IronCondorMonitor:
                 "days_to_expiry": days_to_expiry,
                 "put_width_points": put_width,
                 "call_width_points": call_width,
-                "short_put_abs_delta": abs(short_put_quote.delta),
-                "short_call_abs_delta": abs(short_call_quote.delta),
-                "long_put_abs_delta": abs(long_put_quote.delta),
-                "long_call_abs_delta": abs(long_call_quote.delta),
+                "short_put_abs_delta": short_put_delta,
+                "short_call_abs_delta": short_call_delta,
+                "long_put_abs_delta": long_put_delta,
+                "long_call_abs_delta": long_call_delta,
                 "expected_shortfall": expected_shortfall,
                 "exit_policy": {
                     "profit_target_pct": self.exit_settings.profit_target_pct,
@@ -301,13 +357,12 @@ class IronCondorMonitor:
                 "ignored_quote_count": ignored_quote_count,
             },
         )
-        gates.append(
-            GateResult(
-                gate="minimum_credit",
-                passed=True,
-                reason=f"credit={credit:.2f}",
-                details={"credit": credit, "min_credit": self.config.min_credit},
-            )
+        logger.info(
+            "Iron condor proposal emitted underlying=%s expiry=%s credit=%.2f dte=%d",
+            snapshot.underlying,
+            snapshot.expiry.isoformat(),
+            credit,
+            days_to_expiry,
         )
         return proposal, gates
 
@@ -321,7 +376,7 @@ class IronCondorMonitor:
         quote = quote_lookup.get((option_type.value, strike))
         if quote is None:
             return None
-        entry_price = quote.mid or quote.ltp
+        entry_price = _finite_float(quote.mid) or _finite_float(quote.ltp)
         if entry_price is None or entry_price <= 0:
             return None
         return Leg(instrument=quote.instrument, side=side, lots=1, entry_price=entry_price)
@@ -330,12 +385,13 @@ class IronCondorMonitor:
     def _net_credit(legs: list[Leg]) -> float:
         credit = 0.0
         for leg in legs:
-            if leg.entry_price is None:
+            premium = _finite_float(leg.entry_price)
+            if premium is None:
                 return 0.0
             if leg.side == OrderSide.SELL:
-                credit += leg.entry_price * leg.quantity
+                credit += premium * leg.quantity
             else:
-                credit -= leg.entry_price * leg.quantity
+                credit -= premium * leg.quantity
         return credit
 
     @staticmethod
@@ -350,9 +406,9 @@ class IronCondorMonitor:
     ) -> Any | None:
         candidates = []
         for quote in quotes:
-            delta = quote.delta
-            strike = quote.instrument.strike
-            if delta is None or not minimum <= abs(delta) <= maximum:
+            delta = _finite_float(quote.delta)
+            strike = _finite_float(quote.instrument.strike)
+            if delta is None or strike is None or not minimum <= abs(delta) <= maximum:
                 continue
             if option_type == OptionType.PE and not delta < 0:
                 continue
@@ -369,8 +425,8 @@ class IronCondorMonitor:
         return min(
             candidates,
             key=lambda quote: (
-                abs(abs(quote.delta) - target),
-                abs(quote.instrument.strike - reference_strike),
-                quote.instrument.strike,
+                abs(abs(float(quote.delta)) - target),
+                abs(float(quote.instrument.strike) - reference_strike),
+                float(quote.instrument.strike),
             ),
         )

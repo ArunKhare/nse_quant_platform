@@ -8,6 +8,13 @@ from dataclasses import dataclass
 from nse_quant.core.models import Leg, OptionType, OrderSide, TradeProposal
 
 
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 @dataclass(frozen=True)
 class IronCondorPayoff:
     quantity: int
@@ -37,7 +44,10 @@ def calculate_iron_condor_payoff(proposal: TradeProposal) -> IronCondorPayoff:
         (OptionType.CE, OrderSide.BUY): [],
     }
     for leg in proposal.legs:
-        roles[(leg.instrument.option_type, leg.side)].append(leg)
+        key = (leg.instrument.option_type, leg.side)
+        if key not in roles:
+            raise ValueError("iron_condor_requires_one_leg_per_option_side_role")
+        roles[key].append(leg)
     if any(len(legs) != 1 for legs in roles.values()):
         raise ValueError("iron_condor_requires_one_leg_per_option_side_role")
 
@@ -51,28 +61,37 @@ def calculate_iron_condor_payoff(proposal: TradeProposal) -> IronCondorPayoff:
         raise ValueError("iron_condor_underlying_mismatch")
     if not all(leg.instrument.expiry == proposal.expiry for leg in ordered):
         raise ValueError("iron_condor_expiry_mismatch")
-    if len({leg.instrument.lot_size for leg in ordered}) != 1:
+    if (
+        len({leg.instrument.lot_size for leg in ordered}) != 1
+        or type(ordered[0].instrument.lot_size) is not int
+        or ordered[0].instrument.lot_size <= 0
+    ):
         raise ValueError("iron_condor_lot_size_mismatch")
-    if len({leg.lots for leg in ordered}) != 1 or ordered[0].lots <= 0:
+    if len({leg.lots for leg in ordered}) != 1 or type(ordered[0].lots) is not int or ordered[0].lots <= 0:
         raise ValueError("iron_condor_leg_quantity_mismatch")
     if len({leg.instrument.instrument_token for leg in ordered}) != 4:
         raise ValueError("iron_condor_duplicate_contract")
-    strikes = [leg.instrument.strike for leg in ordered]
-    if not all(math.isfinite(float(strike)) for strike in strikes):
-        raise ValueError("iron_condor_invalid_strike")
+
+    strikes: list[float] = []
+    for leg in ordered:
+        strike = _finite_float(leg.instrument.strike)
+        if strike is None:
+            raise ValueError("iron_condor_invalid_strike")
+        strikes.append(strike)
     if not (strikes[0] < strikes[1] < strikes[2] < strikes[3]):
         raise ValueError("iron_condor_strike_order_invalid")
 
     signed_credit = 0.0
     for leg in ordered:
-        premium = leg.entry_price
-        if premium is None or not math.isfinite(float(premium)) or premium <= 0:
+        premium = _finite_float(leg.entry_price)
+        if premium is None or premium <= 0:
             raise ValueError("iron_condor_leg_premium_missing_or_invalid")
-        signed_credit += float(premium) * leg.quantity * (1 if leg.side == OrderSide.SELL else -1)
+        signed_credit += premium * leg.quantity * (1 if leg.side == OrderSide.SELL else -1)
 
-    if not math.isfinite(float(proposal.entry_limit_price)) or proposal.entry_limit_price <= 0:
+    entry_limit_price = _finite_float(proposal.entry_limit_price)
+    if entry_limit_price is None or entry_limit_price <= 0:
         raise ValueError("iron_condor_net_credit_invalid")
-    if not math.isclose(signed_credit, proposal.entry_limit_price, rel_tol=1e-8, abs_tol=1e-6):
+    if not math.isclose(signed_credit, entry_limit_price, rel_tol=1e-8, abs_tol=1e-6):
         raise ValueError("iron_condor_net_credit_does_not_match_leg_premiums")
 
     quantity = ordered[0].quantity

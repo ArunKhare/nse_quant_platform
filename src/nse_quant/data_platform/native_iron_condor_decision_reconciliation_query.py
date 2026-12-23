@@ -1,20 +1,16 @@
-"""Bounded read-only query for persisted native decision reconciliations.
-
-Returns a bounded list of reconciliation summaries from a dedicated
-reconciliation Silver database. This is observational only: no eligibility,
-live trading, healing, backfill, adoption, or execution authority.
-POINT_IN_TIME_DECISION remains rejected.
-"""
+"""Bounded read-only query for persisted native decision reconciliations."""
 
 from __future__ import annotations
 
-import argparse
-import json
 from pathlib import Path
 from typing import Any
 
-from nse_quant.data_platform.audited_decision_reconciliation_silver import (
-    _schema,
+from nse_quant.data_platform.audited_decision_reconciliation_silver import _schema
+from nse_quant.data_platform.json_codec import loads
+from nse_quant.data_platform.native_iron_condor_decision_cli_common import (
+    JsonReportingArgumentParser,
+    execute_cli,
+    require_existing_database,
 )
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
@@ -54,7 +50,7 @@ def query_native_iron_condor_decision_reconciliations(
     ).fetchall()
     summaries: list[dict[str, Any]] = []
     for run_id, revision_id, coverage_revision_id, fingerprint, recorded_at, record_bytes in rows:
-        document = json.loads(bytes(record_bytes).decode("utf-8"))
+        document = loads(bytes(record_bytes))
         boundary = document.get("authoritative_boundary")
         summaries.append(
             {
@@ -70,8 +66,8 @@ def query_native_iron_condor_decision_reconciliations(
     return summaries
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=COMMAND)
+def build_parser() -> JsonReportingArgumentParser:
+    parser = JsonReportingArgumentParser(prog=COMMAND)
     parser.add_argument("--reconciliation-database", required=True)
     parser.add_argument("--limit", type=int, default=20)
     return parser
@@ -81,9 +77,7 @@ def run_cli(argv: list[str] | None = None) -> list[dict[str, Any]]:
     """Run the bounded read-only reconciliation query CLI."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    database_path = Path(args.reconciliation_database)
-    if not database_path.is_file():
-        raise Rejected("RECONCILIATION_DATABASE_REQUIRED")
+    database_path = require_existing_database(Path(args.reconciliation_database))
     import duckdb
 
     with duckdb.connect(str(database_path)) as target:
@@ -94,10 +88,4 @@ def run_cli(argv: list[str] | None = None) -> list[dict[str, Any]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    try:
-        summaries = run_cli(argv)
-    except Rejected as error:
-        print(json.dumps({"rejected": str(error)}, sort_keys=True))
-        return 2
-    print(json.dumps(summaries, sort_keys=True, separators=(",", ":")))
-    return 0
+    return execute_cli(run_cli, argv)

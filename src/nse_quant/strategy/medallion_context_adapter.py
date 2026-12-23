@@ -7,13 +7,18 @@ monitoring, while keeping the resulting views observation-only.
 
 from __future__ import annotations
 
+import logging
+import math
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, Instrument, MarketFeatures, OptionQuote, OptionType
+from nse_quant.data_platform.json_codec import is_sha256_hex
 from nse_quant.data_platform.medallion_decision_context import MEMBER_KEYS, VERSION
 from nse_quant.data_platform.medallion_option_chain_cohort import COHORT_VERSION
+
+logger = logging.getLogger(__name__)
 
 
 class MedallionStrategyContextRejected(ValueError):
@@ -29,11 +34,8 @@ def _mapping(value: object, field: str) -> Mapping[str, Any]:
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
-
-
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _member_payload(
@@ -44,9 +46,9 @@ def _member_payload(
     if member.get("decision_eligibility_asserted") is not False:
         raise MedallionStrategyContextRejected(f"STRATEGY_CONTEXT_{family.upper()}_ELIGIBILITY_INVALID")
     if (
-        not _pin(member.get("build_id"))
-        or not _pin(member.get("payload_sha256"))
-        or not _pin(member.get("source_manifest_sha256"))
+        not is_sha256_hex(member.get("build_id"))
+        or not is_sha256_hex(member.get("payload_sha256"))
+        or not is_sha256_hex(member.get("source_manifest_sha256"))
         or not isinstance(member.get("job_id"), str)
         or not member.get("job_id")
     ):
@@ -107,7 +109,7 @@ def _option_chain_records(
                 or feature.get("quality_status") != "VALID"
                 or feature_ts.tzinfo is None
                 or feature_ts.utcoffset() is None
-                or not _pin(source.get("build_id"))
+                or not is_sha256_hex(source.get("build_id"))
                 or not isinstance(bronze.get("snapshot_id"), str)
                 or not bronze.get("snapshot_id")
             ):
@@ -137,6 +139,7 @@ def _option_chain_records(
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_MARK_COUNT_MISMATCH")
         return sorted(records, key=lambda record: str(record["expiry"]))
 
+    logger.debug("Using legacy single-expiry option-chain projection symbol=%s", symbol)
     legacy_feature = _mapping(payload.get("feature"), "OPTION_CHAIN_FEATURE")
     bronze = _mapping(payload.get("bronze_pins"), "OPTION_CHAIN_BRONZE_PINS")
     quote_marks = legacy_feature.get("quote_marks")
@@ -222,7 +225,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
     quote_marks_available = bool(option_records) and all(
         record["quote_marks_available"] is True for record in option_records
     )
-    quote_mark_count = sum(
+    observation_count = sum(
         count
         for record in option_records
         if type(count := _mapping(record["feature"], "OPTION_CHAIN_FEATURE").get("observation_count")) is int
@@ -239,8 +242,8 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         if (
             not isinstance(policy, Mapping)
             or not isinstance(policy.get("family_roles"), Mapping)
-            or not _pin(evidence.get("policy_snapshot_id"))
-            or not _pin(evidence.get("policy_snapshot_sha256"))
+            or not is_sha256_hex(evidence.get("policy_snapshot_id"))
+            or not is_sha256_hex(evidence.get("policy_snapshot_sha256"))
             or not isinstance(evidence.get("registry_version"), str)
             or not evidence.get("registry_version")
         ):
@@ -251,8 +254,8 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             reference = _mapping(evaluations.get(family), f"{family.upper()}_EVALUATION")
             member = _mapping(members.get(family), f"{family.upper()}_MEMBER")
             if (
-                not _pin(reference.get("evaluation_id"))
-                or not _pin(reference.get("evaluation_sha256"))
+                not is_sha256_hex(reference.get("evaluation_id"))
+                or not is_sha256_hex(reference.get("evaluation_sha256"))
                 or reference.get("source_build_id") != member.get("build_id")
                 or reference.get("source_payload_sha256") != member.get("payload_sha256")
                 or reference.get("role") != policy["family_roles"].get(family)
@@ -266,6 +269,14 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         unsupported.append("institutional_regime_unavailable")
     if vrp_gate.get("available") is not True:
         unsupported.append("vrp_gate_unavailable")
+
+    logger.debug(
+        "Projected Medallion decision context symbol=%s expiries=%d quote_marks_available=%s unsupported=%d",
+        symbol,
+        len(option_records),
+        quote_marks_available,
+        len(unsupported),
+    )
 
     return {
         "adapter_version": "medallion-strategy-context-adapter@1",
@@ -307,12 +318,8 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             "expiries": [record["expiry"] for record in option_records],
             "expiry_count": len(option_records),
             "timestamp": option_feature.get("ts"),
-            "observation_count": sum(
-                count
-                for record in option_records
-                if type(count := _mapping(record["feature"], "OPTION_CHAIN_FEATURE").get("observation_count")) is int
-            ),
-            "quote_mark_count": quote_mark_count,
+            "observation_count": observation_count,
+            "quote_mark_count": observation_count,
             "quote_marks_available": quote_marks_available,
         },
         "member_build_ids": {
@@ -335,8 +342,8 @@ def build_chain_snapshots_from_medallion_context(
     members = _mapping(document.get("members"), "MEMBERS")
     option_member = _mapping(members.get("option_chain"), "OPTION_CHAIN_MEMBER")
     option_payload = _mapping(option_member.get("payload"), "OPTION_CHAIN_PAYLOAD")
-    records = _option_chain_records(option_payload, symbol=str(document["symbol"]))
     symbol = str(document["symbol"])
+    records = _option_chain_records(option_payload, symbol=symbol)
     cohort_build_id = str(option_member.get("build_id"))
     snapshots: list[ChainSnapshot] = []
     seen_tokens: set[int] = set()
@@ -356,6 +363,7 @@ def build_chain_snapshots_from_medallion_context(
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
         if snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID")
+        snapshot_ts_utc = snapshot_ts.astimezone(UTC)
         quotes: list[OptionQuote] = []
         for item in quote_marks:
             mark = _mapping(item, "QUOTE_MARK")
@@ -365,13 +373,13 @@ def build_chain_snapshots_from_medallion_context(
                 option_type = OptionType(str(mark["option_type"]))
                 token = mark["instrument_token"]
                 lot_size = mark["lot_size"]
-                strike = mark["strike"]
+                strike_value = _number(mark["strike"])
             except (KeyError, TypeError, ValueError) as exc:
                 raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_INVALID") from exc
             if (
                 mark_ts.tzinfo is None
                 or mark_ts.utcoffset() is None
-                or mark_ts.astimezone(snapshot_ts.tzinfo) != snapshot_ts
+                or mark_ts.astimezone(UTC) != snapshot_ts_utc
                 or mark_expiry != snapshot_expiry
                 or mark.get("underlying") != symbol
                 or mark.get("quality_status") != "VALID"
@@ -379,9 +387,8 @@ def build_chain_snapshots_from_medallion_context(
                 or token <= 0
                 or type(lot_size) is not int
                 or lot_size <= 0
-                or isinstance(strike, bool)
-                or not isinstance(strike, (int, float))
-                or strike <= 0
+                or strike_value is None
+                or strike_value <= 0
                 or token in seen_tokens
                 or not isinstance(mark.get("tradingsymbol"), str)
                 or not mark["tradingsymbol"]
@@ -393,7 +400,7 @@ def build_chain_snapshots_from_medallion_context(
                 instrument_token=token,
                 underlying=symbol,
                 expiry=mark_expiry,
-                strike=float(strike),
+                strike=strike_value,
                 option_type=option_type,
                 lot_size=lot_size,
             )

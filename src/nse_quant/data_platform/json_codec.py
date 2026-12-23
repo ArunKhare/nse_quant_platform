@@ -6,6 +6,7 @@ stdlib json.dumps semantics so existing SHA-256 lineage identities do not change
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Callable
@@ -14,6 +15,17 @@ from typing import Any
 import orjson
 
 JSONDecodeError = orjson.JSONDecodeError
+_HEX_CHARS = frozenset("0123456789abcdef")
+
+
+def sha256_hex(raw: bytes) -> str:
+    """Return lowercase 64-character SHA-256 hex digest for raw bytes."""
+    return hashlib.sha256(raw).hexdigest()
+
+
+def is_sha256_hex(value: object) -> bool:
+    """Return True iff value is a strict lowercase 64-character SHA-256 hex string."""
+    return type(value) is str and len(value) == 64 and all(ch in _HEX_CHARS for ch in value)
 
 
 def _assert_finite(obj: Any) -> None:
@@ -32,6 +44,43 @@ def loads(data: str | bytes | bytearray | memoryview) -> Any:
     if isinstance(data, memoryview):
         data = data.tobytes()
     return orjson.loads(data)
+
+
+def _reject_duplicate_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f"Duplicate JSON object key: {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite_constant(value: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant not allowed: {value!r}")
+
+
+def loads_strict_object(
+    raw: bytes,
+    *,
+    max_bytes: int | None = None,
+    require_canonical: bool = False,
+    ensure_ascii: bool = True,
+) -> dict[str, Any]:
+    """Strictly parse a UTF-8 JSON object, rejecting duplicate keys and NaN/Infinity."""
+    if type(raw) is not bytes or len(raw) == 0:
+        raise ValueError("JSON payload must be non-empty bytes")
+    if max_bytes is not None and len(raw) > max_bytes:
+        raise ValueError(f"JSON payload exceeds max_bytes={max_bytes}")
+    value = json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=_reject_duplicate_pairs,
+        parse_constant=_reject_nonfinite_constant,
+    )
+    if not isinstance(value, dict):
+        raise ValueError("JSON payload must decode to an object")
+    if require_canonical and canonical_hash_bytes(value, ensure_ascii=ensure_ascii) != raw:
+        raise ValueError("JSON payload is not in canonical byte form")
+    return value
 
 
 def dumps_bytes(
@@ -109,6 +158,20 @@ def canonical_hash_bytes(
     ).encode("utf-8")
 
 
+def canonical_utf8_bytes(
+    obj: Any,
+    *,
+    default: Callable[[Any], Any] | None = None,
+) -> bytes:
+    """Return compact stdlib UTF-8 JSON bytes (ensure_ascii=False) for Medallion contracts."""
+    return canonical_hash_bytes(
+        obj,
+        sort_keys=True,
+        ensure_ascii=False,
+        default=default,
+    )
+
+
 def canonical_hash_str(
     obj: Any,
     *,
@@ -123,6 +186,23 @@ def canonical_hash_str(
         ensure_ascii=ensure_ascii,
         default=default,
     ).decode("utf-8")
+
+
+def sha256_canonical(
+    obj: Any,
+    *,
+    ensure_ascii: bool = False,
+    default: Callable[[Any], Any] | None = None,
+) -> str:
+    """Return lowercase SHA-256 hex digest of canonical stdlib JSON bytes."""
+    return sha256_hex(
+        canonical_hash_bytes(
+            obj,
+            sort_keys=True,
+            ensure_ascii=ensure_ascii,
+            default=default,
+        )
+    )
 
 
 def dumps_str_legacy(

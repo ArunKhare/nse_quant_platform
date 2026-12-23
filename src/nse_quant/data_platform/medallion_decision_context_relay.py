@@ -7,47 +7,34 @@ the two ownership domains without cross-process DuckDB access.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 from datetime import UTC, datetime
-from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import structlog
+
 from nse_quant.data_platform import medallion_decision_context
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_utf8_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_hex,
+)
+
+logger = structlog.get_logger(__name__)
 
 SCHEMA_VERSION = 1
 EVENT_TYPE = "decision_context.published"
 RECEIVER_ID = "paper_loop"
 MAX_BATCH = 1000
+MAX_SCAN_FILES = 100_000
 
 
 class DecisionContextRelayRejected(ValueError):
     """A relay event or durable receipt violates the transport contract."""
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
 
 
 def _clock(value: object, field: str) -> datetime:
@@ -112,7 +99,7 @@ def _event_document(event: dict[str, Any], payload: dict[str, Any]) -> dict[str,
     sequence = event.get("publication_seq")
     payload_sha = event.get("payload_sha256")
     if (
-        not _pin(event_id)
+        not is_sha256_hex(event_id)
         or event_id != bundle_id
         or not isinstance(symbol, str)
         or not symbol
@@ -120,13 +107,13 @@ def _event_document(event: dict[str, Any], payload: dict[str, Any]) -> dict[str,
         or symbol != symbol.upper()
         or type(sequence) is not int
         or sequence <= 0
-        or not _pin(payload_sha)
+        or not is_sha256_hex(payload_sha)
     ):
         raise DecisionContextRelayRejected("RELAY_OUTBOX_EVENT_METADATA_INVALID")
     if not isinstance(payload, dict):
         raise DecisionContextRelayRejected("RELAY_CONTEXT_PAYLOAD_INVALID")
-    payload_bytes = _canonical(payload)
-    if _sha(payload_bytes) != payload_sha:
+    payload_bytes = canonical_utf8_bytes(payload)
+    if sha256_hex(payload_bytes) != payload_sha:
         raise DecisionContextRelayRejected("RELAY_OUTBOX_PAYLOAD_DIGEST_MISMATCH")
     members = payload.get("members")
     if (
@@ -149,14 +136,14 @@ def _event_document(event: dict[str, Any], payload: dict[str, Any]) -> dict[str,
         raise DecisionContextRelayRejected("RELAY_CONTEXT_CUTOFF_ORDER_INVALID")
     for family in medallion_decision_context.MEMBER_KEYS:
         member = members[family]
-        if not isinstance(member, dict) or not _pin(member.get("build_id")):
+        if not isinstance(member, dict) or not is_sha256_hex(member.get("build_id")):
             raise DecisionContextRelayRejected("RELAY_CONTEXT_MEMBER_PIN_INVALID")
         if (
             _clock(member.get("market_as_of"), "MEMBER_MARKET_AS_OF") > market
             or _clock(member.get("knowledge_cutoff"), "MEMBER_KNOWLEDGE_CUTOFF") > knowledge
         ):
             raise DecisionContextRelayRejected("RELAY_CONTEXT_MEMBER_OUTSIDE_CUTOFF")
-    _clock(event.get("created_at"), "EVENT_CREATED_AT")
+    created_clock = _clock(event.get("created_at"), "EVENT_CREATED_AT")
     return {
         "schema_version": SCHEMA_VERSION,
         "event_type": EVENT_TYPE,
@@ -165,7 +152,7 @@ def _event_document(event: dict[str, Any], payload: dict[str, Any]) -> dict[str,
         "symbol": symbol,
         "publication_seq": sequence,
         "payload_sha256": payload_sha,
-        "created_at": _clock(event.get("created_at"), "EVENT_CREATED_AT").isoformat(),
+        "created_at": created_clock.isoformat(),
         "payload": payload,
     }
 
@@ -186,7 +173,7 @@ def publish_pending(
         record = medallion_decision_context.read(conn, bundle_id=bundle_id)
         document = _event_document(event, record["payload"])
         path = events_dir / f"{event['event_id']}.json"
-        created = _atomic_write(path, _canonical(document))
+        created = _atomic_write(path, canonical_utf8_bytes(document))
         outcomes.append(
             {
                 "event_id": event["event_id"],
@@ -222,8 +209,8 @@ def _read_event(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         raise DecisionContextRelayRejected("RELAY_EVENT_FILE_INVALID")
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        document = loads(path.read_bytes())
+    except (OSError, JSONDecodeError) as exc:
         raise DecisionContextRelayRejected("RELAY_EVENT_JSON_INVALID") from exc
     if not isinstance(document, dict):
         raise DecisionContextRelayRejected("RELAY_EVENT_DOCUMENT_INVALID")
@@ -236,6 +223,28 @@ def _read_event(path: Path) -> dict[str, Any]:
         raise DecisionContextRelayRejected("RELAY_EVENT_ENVELOPE_INVALID")
     _event_document(document, document.get("payload", {}))
     return document
+
+
+def _read_receipt(path: Path, *, expected_event_id: str) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise DecisionContextRelayRejected("RELAY_RECEIPT_FILE_INVALID")
+    try:
+        receipt = loads(path.read_bytes())
+    except (OSError, JSONDecodeError) as exc:
+        raise DecisionContextRelayRejected("RELAY_RECEIPT_JSON_INVALID") from exc
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("schema_version") != SCHEMA_VERSION
+        or receipt.get("receipt_type") != "decision_context.received"
+        or receipt.get("event_id") != expected_event_id
+        or receipt.get("bundle_id") != expected_event_id
+        or not is_sha256_hex(receipt.get("payload_sha256"))
+        or receipt.get("receiver_id") != RECEIVER_ID
+        or receipt.get("decision_eligibility_asserted") is not False
+    ):
+        raise DecisionContextRelayRejected("RELAY_RECEIPT_ENVELOPE_INVALID")
+    _clock(receipt.get("received_at"), "RECEIPT_RECEIVED_AT")
+    return receipt
 
 
 def _receipt_document(
@@ -272,42 +281,31 @@ def consume_pending(
     paths = sorted(events_dir.glob("*.json"), key=lambda item: item.name)
     new_receipts = 0
     for path in paths:
-        document = _read_event(path)
-        event_id = str(document["event_id"])
+        event_id = path.stem
         receipt_path = receipts_dir / f"{event_id}.json"
-        payload_json = _canonical(document["payload"]).decode("utf-8")
-        metadata = (
-            document["bundle_id"],
-            document["symbol"],
-            document["publication_seq"],
-            document["payload_sha256"],
-            payload_json,
-        )
-        existing = conn.execute(
-            """
-            SELECT bundle_id,symbol,publication_seq,payload_sha256,
-                   CAST(payload_json AS VARCHAR),received_at,receiver_id,
-                   decision_eligibility_asserted
-            FROM decision_context_inbox WHERE event_id=?
-            """,
-            [event_id],
-        ).fetchone()
         if receipt_path.exists():
-            if receipt_path.is_symlink() or not receipt_path.is_file() or existing is None:
-                raise DecisionContextRelayRejected("RELAY_EXISTING_RECEIPT_WITHOUT_DURABLE_INBOX")
-            try:
-                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise DecisionContextRelayRejected("RELAY_EXISTING_RECEIPT_INVALID") from exc
+            receipt = _read_receipt(receipt_path, expected_event_id=event_id)
+            document = _read_event(path)
+            payload_json = canonical_utf8_bytes(document["payload"]).decode("utf-8")
+            metadata = (
+                document["bundle_id"],
+                document["symbol"],
+                document["publication_seq"],
+                document["payload_sha256"],
+                payload_json,
+            )
+            existing = conn.execute(
+                """
+                SELECT bundle_id,symbol,publication_seq,payload_sha256,
+                       CAST(payload_json AS VARCHAR),received_at,receiver_id,
+                       decision_eligibility_asserted
+                FROM decision_context_inbox WHERE event_id=?
+                """,
+                [event_id],
+            ).fetchone()
             if (
-                not isinstance(receipt, dict)
-                or receipt.get("schema_version") != SCHEMA_VERSION
-                or receipt.get("receipt_type") != "decision_context.received"
-                or receipt.get("event_id") != event_id
-                or receipt.get("bundle_id") != document["bundle_id"]
+                existing is None
                 or receipt.get("payload_sha256") != document["payload_sha256"]
-                or receipt.get("receiver_id") != RECEIVER_ID
-                or receipt.get("decision_eligibility_asserted") is not False
                 or receipt.get("received_at") != existing[5].astimezone(UTC).isoformat()
                 or tuple(existing[:5]) != metadata
                 or existing[6] != RECEIVER_ID
@@ -326,6 +324,24 @@ def consume_pending(
             continue
         if new_receipts >= limit:
             break
+        document = _read_event(path)
+        payload_json = canonical_utf8_bytes(document["payload"]).decode("utf-8")
+        metadata = (
+            document["bundle_id"],
+            document["symbol"],
+            document["publication_seq"],
+            document["payload_sha256"],
+            payload_json,
+        )
+        existing = conn.execute(
+            """
+            SELECT bundle_id,symbol,publication_seq,payload_sha256,
+                   CAST(payload_json AS VARCHAR),received_at,receiver_id,
+                   decision_eligibility_asserted
+            FROM decision_context_inbox WHERE event_id=?
+            """,
+            [event_id],
+        ).fetchone()
         if existing is None:
             received_at = datetime.now(UTC)
             conn.execute("BEGIN TRANSACTION")
@@ -355,7 +371,7 @@ def consume_pending(
             payload_sha256=str(document["payload_sha256"]),
             received_at=received_at,
         )
-        _atomic_write(receipts_dir / f"{event_id}.json", _canonical(receipt))
+        _atomic_write(receipt_path, canonical_utf8_bytes(receipt))
         new_receipts += 1
         outcomes.append(
             {
@@ -387,24 +403,11 @@ def reconcile_receipts(
             outcomes.append({"status": "REJECTED", "reason": "RELAY_RECEIPT_FILE_INVALID"})
             continue
         try:
-            receipt = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(receipt, dict):
-                raise DecisionContextRelayRejected("RELAY_RECEIPT_DOCUMENT_INVALID")
-            event_id = receipt.get("event_id")
-            bundle_id = receipt.get("bundle_id")
-            payload_sha = receipt.get("payload_sha256")
+            receipt = _read_receipt(path, expected_event_id=path.stem)
+            event_id = str(receipt["event_id"])
+            bundle_id = str(receipt["bundle_id"])
+            payload_sha = str(receipt["payload_sha256"])
             received_at = _clock(receipt.get("received_at"), "RECEIPT_RECEIVED_AT")
-            if (
-                receipt.get("schema_version") != SCHEMA_VERSION
-                or receipt.get("receipt_type") != "decision_context.received"
-                or receipt.get("receiver_id") != RECEIVER_ID
-                or receipt.get("decision_eligibility_asserted") is not False
-                or not _pin(event_id)
-                or event_id != path.stem
-                or event_id != bundle_id
-                or not _pin(payload_sha)
-            ):
-                raise DecisionContextRelayRejected("RELAY_RECEIPT_ENVELOPE_INVALID")
             row = conn.execute(
                 """
                 SELECT bundle_id,payload_sha256,status
@@ -439,10 +442,14 @@ def reconcile_receipts(
                     "decision_eligibility_asserted": False,
                 }
             )
-        except (DecisionContextRelayRejected, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (DecisionContextRelayRejected, OSError, JSONDecodeError) as exc:
+            logger.warning(
+                "relay_receipt_reconcile_rejected",
+                file=path.name,
+                reason=str(exc)[:240],
+            )
             outcomes.append({"status": "REJECTED", "reason": str(exc)[:240], "file": path.name})
     return outcomes
-
 
 
 def read_received_context(
@@ -451,7 +458,7 @@ def read_received_context(
     bundle_id: str,
 ) -> dict[str, Any] | None:
     """Read one exact receipt-confirmed context without scanning relay history."""
-    if not _pin(bundle_id):
+    if not is_sha256_hex(bundle_id):
         raise DecisionContextRelayRejected("RELAY_READ_BUNDLE_ID_INVALID")
     root = relay_root.expanduser()
     if root.is_symlink():
@@ -478,22 +485,8 @@ def read_received_context(
     event = _read_event(event_path)
     if event.get("bundle_id") != bundle_id:
         raise DecisionContextRelayRejected("RELAY_EVENT_BUNDLE_ID_MISMATCH")
-    if receipt_path.is_symlink() or not receipt_path.is_file():
-        raise DecisionContextRelayRejected("RELAY_RECEIPT_FILE_INVALID")
-    try:
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise DecisionContextRelayRejected("RELAY_RECEIPT_JSON_INVALID") from exc
-    if (
-        not isinstance(receipt, dict)
-        or receipt.get("schema_version") != SCHEMA_VERSION
-        or receipt.get("receipt_type") != "decision_context.received"
-        or receipt.get("event_id") != event["event_id"]
-        or receipt.get("bundle_id") != bundle_id
-        or receipt.get("payload_sha256") != event["payload_sha256"]
-        or receipt.get("receiver_id") != RECEIVER_ID
-        or receipt.get("decision_eligibility_asserted") is not False
-    ):
+    receipt = _read_receipt(receipt_path, expected_event_id=bundle_id)
+    if receipt.get("payload_sha256") != event["payload_sha256"]:
         raise DecisionContextRelayRejected("RELAY_RECEIPT_EVENT_MISMATCH")
     received_at = _clock(receipt.get("received_at"), "RECEIPT_RECEIVED_AT")
     return {
@@ -514,11 +507,10 @@ def read_received_contexts(
     relay_root: Path,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
-    """Read receipt-confirmed contexts for read-only consumers.
+    """Read newest receipt-confirmed contexts without failing on >1000 hot files.
 
-    This function never creates directories, opens DuckDB, or mutates relay
-    files. A context is visible only after paper_loop has committed its inbox
-    row and written the matching durable receipt.
+    Scans receipt files sorted by mtime descending so >1,000 hot-retained
+    files within the 30-day compaction window never starve cache refreshes.
     """
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise DecisionContextRelayRejected("RELAY_READ_LIMIT_INVALID")
@@ -538,31 +530,24 @@ def read_received_contexts(
             return []
         if not directory.is_dir():
             raise DecisionContextRelayRejected("RELAY_DIRECTORY_INVALID")
-    event_paths = list(islice(events_dir.glob("*.json"), MAX_BATCH + 1))
-    if len(event_paths) > MAX_BATCH:
-        raise DecisionContextRelayRejected("RELAY_READ_EVENT_LIMIT_EXCEEDED")
-    records: list[dict[str, Any]] = []
-    for event_path in sorted(event_paths, key=lambda item: item.name):
-        event = _read_event(event_path)
-        receipt_path = receipts_dir / f"{event['event_id']}.json"
-        if not receipt_path.exists():
-            continue
+    receipt_entries: list[tuple[float, Path]] = []
+    for receipt_path in receipts_dir.glob("*.json"):
         if receipt_path.is_symlink() or not receipt_path.is_file():
             raise DecisionContextRelayRejected("RELAY_RECEIPT_FILE_INVALID")
-        try:
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise DecisionContextRelayRejected("RELAY_RECEIPT_JSON_INVALID") from exc
-        if (
-            not isinstance(receipt, dict)
-            or receipt.get("schema_version") != SCHEMA_VERSION
-            or receipt.get("receipt_type") != "decision_context.received"
-            or receipt.get("event_id") != event["event_id"]
-            or receipt.get("bundle_id") != event["bundle_id"]
-            or receipt.get("payload_sha256") != event["payload_sha256"]
-            or receipt.get("receiver_id") != RECEIVER_ID
-            or receipt.get("decision_eligibility_asserted") is not False
-        ):
+        receipt_entries.append((receipt_path.stat().st_mtime, receipt_path))
+    if len(receipt_entries) > MAX_SCAN_FILES:
+        raise DecisionContextRelayRejected("RELAY_READ_RECEIPT_SCAN_LIMIT_EXCEEDED")
+    receipt_entries.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+    scan_budget = min(len(receipt_entries), max(limit * 4, 250))
+    records: list[dict[str, Any]] = []
+    for _mtime, receipt_path in receipt_entries[:scan_budget]:
+        event_id = receipt_path.stem
+        event_path = events_dir / f"{event_id}.json"
+        if not event_path.exists():
+            continue
+        event = _read_event(event_path)
+        receipt = _read_receipt(receipt_path, expected_event_id=event_id)
+        if receipt.get("payload_sha256") != event["payload_sha256"]:
             raise DecisionContextRelayRejected("RELAY_RECEIPT_EVENT_MISMATCH")
         received_at = _clock(receipt.get("received_at"), "RECEIPT_RECEIVED_AT")
         records.append(

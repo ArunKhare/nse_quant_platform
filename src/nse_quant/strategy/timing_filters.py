@@ -10,11 +10,19 @@ explicit configuration and validation.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
 from nse_quant.core.evidence import EvidenceMode
+
+
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 class TimingFilterStatus(StrEnum):
@@ -57,13 +65,14 @@ class MultiTimeframeTimingFilter:
         min_trend_strength: float = 0.0005,
         required_timeframes: tuple[str, ...] = ("15m", "60m"),
     ) -> None:
-        if min_trend_strength < 0:
-            raise ValueError("min_trend_strength must be non-negative")
-        if not required_timeframes:
-            raise ValueError("required_timeframes must not be empty")
+        strength = _finite_float(min_trend_strength)
+        if strength is None or strength < 0:
+            raise ValueError("min_trend_strength must be a finite non-negative number")
+        if not required_timeframes or any(not isinstance(tf, str) or not tf.strip() for tf in required_timeframes):
+            raise ValueError("required_timeframes must be a non-empty sequence of strings")
 
         self.mode = mode
-        self.min_trend_strength = min_trend_strength
+        self.min_trend_strength = strength
         self.required_timeframes = tuple(required_timeframes)
 
     def evaluate(self, evidence: dict[str, Any] | None) -> TimingFilterResult:
@@ -73,7 +82,7 @@ class MultiTimeframeTimingFilter:
             "min_trend_strength": self.min_trend_strength,
         }
 
-        if not evidence or not evidence.get("available"):
+        if not isinstance(evidence, dict) or evidence.get("available") is not True:
             return self._result(
                 status=TimingFilterStatus.OBSERVE,
                 alignment=None,
@@ -81,28 +90,30 @@ class MultiTimeframeTimingFilter:
                 details=details,
             )
 
-        if not evidence.get("complete"):
+        alignment = evidence.get("alignment")
+        if evidence.get("complete") is not True:
             reasons.append("multi_timeframe_evidence_incomplete")
             return self._result(
                 status=TimingFilterStatus.OBSERVE,
-                alignment=evidence.get("alignment"),
+                alignment=alignment if isinstance(alignment, str) else None,
                 reasons=reasons,
                 details=details,
             )
 
-        alignment = evidence.get("alignment")
         details["alignment"] = alignment
 
-        timeframe_results = evidence.get("timeframes", {})
+        raw_timeframes = evidence.get("timeframes")
+        timeframe_results = raw_timeframes if isinstance(raw_timeframes, dict) else {}
         directional: dict[str, bool] = {}
         trend_directions: list[str] = []
 
         for timeframe in self.required_timeframes:
-            result = timeframe_results.get(timeframe, {})
+            raw_result = timeframe_results.get(timeframe)
+            result = raw_result if isinstance(raw_result, dict) else {}
             trend = result.get("trend")
-            change = result.get("change")
+            change = _finite_float(result.get("change"))
 
-            if trend is None:
+            if not isinstance(trend, str) or not trend.strip():
                 directional[timeframe] = False
                 reasons.append(f"{timeframe}_trend_unavailable")
                 continue
@@ -112,11 +123,11 @@ class MultiTimeframeTimingFilter:
                 reasons.append(f"{timeframe}_trend_strength_unavailable")
                 continue
 
-            is_directional = abs(float(change)) >= self.min_trend_strength
+            is_directional = abs(change) >= self.min_trend_strength
             directional[timeframe] = is_directional
 
             if is_directional:
-                trend_directions.append(str(trend).upper())
+                trend_directions.append(trend.strip().upper())
 
         details["directional_timeframes"] = directional
 
@@ -132,7 +143,7 @@ class MultiTimeframeTimingFilter:
 
         return self._result(
             status=status,
-            alignment=alignment,
+            alignment=alignment if isinstance(alignment, str) else None,
             reasons=reasons,
             details=details,
         )

@@ -8,13 +8,23 @@ spool. Archives and operational audit/inbox records are never auto-deleted.
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
+import structlog
+
 from nse_quant.data_platform import medallion_decision_context_relay as relay
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_utf8_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_hex,
+)
+
+logger = structlog.get_logger(__name__)
 
 ARCHIVE_SCHEMA_VERSION = 1
 RETENTION_POLICY_ID = "decision-context-relay-retention@1"
@@ -42,8 +52,8 @@ def _verified_receipt(path: Path, *, event: dict[str, Any]) -> tuple[bytes, date
         raise relay.DecisionContextRelayRejected("RELAY_RECEIPT_FILE_INVALID")
     raw = path.read_bytes()
     try:
-        receipt = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        receipt = loads(raw)
+    except JSONDecodeError as exc:
         raise relay.DecisionContextRelayRejected("RELAY_RECEIPT_JSON_INVALID") from exc
     if (
         not isinstance(receipt, dict)
@@ -68,7 +78,7 @@ def _archive_file(
     event_id: str,
     raw: bytes,
 ) -> dict[str, Any]:
-    digest = relay._sha(raw)
+    digest = sha256_hex(raw)
     relative = Path(category) / month / f"{event_id}.{digest}.json"
     target = archive_root / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -78,7 +88,7 @@ def _archive_file(
     if target.is_symlink() or not target.is_file():
         raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_FILE_MISSING")
     archived = target.read_bytes()
-    if len(archived) != len(raw) or relay._sha(archived) != digest or archived != raw:
+    if len(archived) != len(raw) or sha256_hex(archived) != digest or archived != raw:
         raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_HASH_VERIFICATION_FAILED")
     return {"path": relative.as_posix(), "sha256": digest, "size_bytes": len(raw)}
 
@@ -87,12 +97,12 @@ def _verify_manifest(archive_root: Path, path: Path) -> dict[str, Any]:
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_INVALID")
     raw = path.read_bytes()
-    digest = relay._sha(raw)
+    digest = sha256_hex(raw)
     if path.stem != digest:
         raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_HASH_MISMATCH")
     try:
-        document = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        document = loads(raw)
+    except JSONDecodeError as exc:
         raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_JSON_INVALID") from exc
     if (
         not isinstance(document, dict)
@@ -125,17 +135,17 @@ def _verify_manifest(archive_root: Path, path: Path) -> dict[str, Any]:
                 archived_path.parent.is_symlink()
                 or archived_path.is_symlink()
                 or not archived_path.is_file()
-                or not relay._pin(item.get("sha256"))
+                or not is_sha256_hex(item.get("sha256"))
                 or archived_path.name != f"{entry.get('event_id')}.{item.get('sha256')}.json"
                 or type(item.get("size_bytes")) is not int
                 or archived_path.stat().st_size != item["size_bytes"]
-                or relay._sha(archived_path.read_bytes()) != item.get("sha256")
+                or sha256_hex(archived_path.read_bytes()) != item.get("sha256")
             ):
                 raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_ENTRY_INVALID")
         event_path = archive_root / str(entry["event_archive"]["path"])
         try:
-            event_doc = json.loads(event_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            event_doc = loads(event_path.read_bytes())
+        except (OSError, JSONDecodeError) as exc:
             raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_EVENT_INVALID") from exc
         if not isinstance(event_doc, dict):
             raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_EVENT_INVALID")
@@ -155,7 +165,7 @@ def _verify_manifest(archive_root: Path, path: Path) -> dict[str, Any]:
         ):
             raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_EVENT_MANIFEST_MISMATCH")
         receipt_raw = (archive_root / str(entry["receipt_archive"]["path"])).read_bytes()
-        receipt_doc = json.loads(receipt_raw.decode("utf-8"))
+        receipt_doc = loads(receipt_raw)
         if (
             not isinstance(receipt_doc, dict)
             or receipt_doc.get("event_id") != entry.get("event_id")
@@ -186,11 +196,9 @@ def _cleanup_manifested_residue(
     for manifest_path in manifest_paths:
         if manifest_path.is_symlink() or manifest_path.parent.is_symlink():
             raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_INVALID")
-        # Avoid rereading every indefinite archive object on every owner cycle.
-        # A manifest is fully verified only when a hot-file residue needs cleanup.
         try:
-            raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+            raw_manifest = loads(manifest_path.read_bytes())
+        except (OSError, JSONDecodeError) as err:
             raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_JSON_INVALID") from err
         entries = raw_manifest.get("entries") if isinstance(raw_manifest, dict) else None
         if not isinstance(entries, list):
@@ -200,7 +208,7 @@ def _cleanup_manifested_residue(
             for entry in entries
             if isinstance(entry, dict)
             and isinstance(entry.get("event_id"), str)
-            and relay._pin(entry.get("event_id"))
+            and is_sha256_hex(entry.get("event_id"))
             and (
                 (events_dir / f"{entry['event_id']}.json").exists()
                 or (receipts_dir / f"{entry['event_id']}.json").exists()
@@ -211,7 +219,7 @@ def _cleanup_manifested_residue(
         document = _verify_manifest(archive_root, manifest_path)
         for entry in document["entries"]:
             event_id = entry.get("event_id")
-            if not isinstance(event_id, str) or not relay._pin(event_id):
+            if not isinstance(event_id, str) or not is_sha256_hex(event_id):
                 raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_EVENT_ID_INVALID")
             if event_id not in residue_ids:
                 continue
@@ -228,7 +236,8 @@ def _cleanup_manifested_residue(
                 if hot_path.read_bytes() != archived_path.read_bytes():
                     raise relay.DecisionContextRelayRejected("RELAY_HOT_ARCHIVE_CONFLICT_DURING_RECOVERY")
                 hot_path.unlink()
-                cleaned.append({"event_id": event_id, "status": "ARCHIVED_RESIDUE_CLEANED"})
+                logger.info("relay_archive_residue_cleaned", event_id=event_id, hot_file=hot_path.name)
+            cleaned.append({"event_id": event_id, "status": "ARCHIVED_RESIDUE_CLEANED"})
     return cleaned
 
 
@@ -245,8 +254,8 @@ def _write_manifest(
         "archive_retention": "indefinite",
         "entries": sorted(entries, key=lambda item: str(item["event_id"])),
     }
-    raw = relay._canonical(document)
-    digest = relay._sha(raw)
+    raw = canonical_utf8_bytes(document)
+    digest = sha256_hex(raw)
     directory = archive_root / "manifests" / month
     directory.mkdir(parents=True, exist_ok=True)
     if directory.is_symlink():
@@ -267,12 +276,7 @@ def archive_and_compact(
     limit: int = 100,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Archive delivered event/receipt pairs and compact only after verification.
-
-    Unacknowledged, malformed, conflicting and rejected material is retained in
-    the hot spool. Archive retention is indefinite; no archive, inbox, context
-    bundle or audit-ledger deletion is performed.
-    """
+    """Archive delivered event/receipt pairs and compact only after verification."""
     if type(hot_retention_days) is not int or hot_retention_days < 1:
         raise relay.DecisionContextRelayRejected("RELAY_HOT_RETENTION_INVALID")
     if type(limit) is not int or not 1 <= limit <= relay.MAX_BATCH:
@@ -288,8 +292,8 @@ def archive_and_compact(
     paths = list(islice(events_dir.glob("*.json"), MAX_SCAN + 1))
     if len(paths) > MAX_SCAN:
         raise relay.DecisionContextRelayRejected("RELAY_COMPACTION_SCAN_LIMIT_REACHED")
-
     candidates: list[dict[str, Any]] = []
+    skipped_invalid = 0
     for event_path in paths:
         if len(candidates) >= limit:
             break
@@ -299,6 +303,8 @@ def archive_and_compact(
             if event_created > cutoff:
                 continue
             receipt_path = receipts_dir / f"{event['event_id']}.json"
+            if not receipt_path.exists():
+                continue
             receipt_raw, received_at = _verified_receipt(receipt_path, event=event)
             if received_at > cutoff:
                 continue
@@ -331,14 +337,17 @@ def archive_and_compact(
                     "month": event_created.strftime("%Y-%m"),
                 }
             )
-        except (relay.DecisionContextRelayRejected, OSError, UnicodeDecodeError, json.JSONDecodeError):
-            # Invalid material is deliberately retained for operator inspection.
+        except (relay.DecisionContextRelayRejected, OSError, JSONDecodeError) as exc:
+            skipped_invalid += 1
+            logger.warning(
+                "relay_compaction_skipped_invalid_file",
+                file=event_path.name,
+                reason=str(exc)[:240],
+            )
             continue
-
     by_month: dict[str, list[dict[str, Any]]] = {}
     for candidate in candidates:
         by_month.setdefault(str(candidate["month"]), []).append(candidate)
-
     for month, items in sorted(by_month.items()):
         manifest_entries: list[dict[str, Any]] = []
         for item in items:
@@ -375,7 +384,6 @@ def archive_and_compact(
             month=month,
             entries=manifest_entries,
         )
-        # Manifest and both archive objects have been read back and verified.
         for item in items:
             for hot_path in (item["event_path"], item["receipt_path"]):
                 if hot_path.is_symlink() or not hot_path.is_file():
@@ -393,4 +401,10 @@ def archive_and_compact(
                     "decision_eligibility_asserted": False,
                 }
             )
+    if outcomes or skipped_invalid:
+        logger.info(
+            "relay_compaction_completed",
+            compacted=len(outcomes),
+            skipped_invalid=skipped_invalid,
+        )
     return outcomes

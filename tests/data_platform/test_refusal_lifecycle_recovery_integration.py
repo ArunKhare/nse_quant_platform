@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from nse_quant.data_platform.refusal_lifecycle_recovery_integration import (
     integrate_refusal_into_lifecycle_recovery,
 )
@@ -46,7 +48,7 @@ def test_valid_refusal_admission_result_integrated():
 
 def test_non_dict_refusal_admission_result_refused():
     result = integrate_refusal_into_lifecycle_recovery(
-        refusal_admission_result="not_a_dict",
+        refusal_admission_result=cast(dict[str, Any], "not_a_dict"),
         original_obligations=_valid_original_obligations(),
         recovery_outcomes=_valid_recovery_outcomes(),
     )
@@ -84,7 +86,7 @@ def test_missing_integrated_flag_defaults_to_false():
 def test_non_dict_original_obligations_refused():
     result = integrate_refusal_into_lifecycle_recovery(
         refusal_admission_result=_valid_refusal_admission_result(),
-        original_obligations="not_a_dict",
+        original_obligations=cast(dict[str, Any], "not_a_dict"),
         recovery_outcomes=_valid_recovery_outcomes(),
     )
     assert result["integrated"] is False
@@ -96,7 +98,7 @@ def test_non_dict_recovery_outcomes_refused():
     result = integrate_refusal_into_lifecycle_recovery(
         refusal_admission_result=_valid_refusal_admission_result(),
         original_obligations=_valid_original_obligations(),
-        recovery_outcomes="not_a_dict",
+        recovery_outcomes=cast(dict[str, str], "not_a_dict"),
     )
     assert result["integrated"] is False
     assert result["reason"] == "RECOVERY_OUTCOMES_DICT_REQUIRED"

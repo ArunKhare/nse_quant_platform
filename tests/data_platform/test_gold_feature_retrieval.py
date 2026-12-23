@@ -88,14 +88,17 @@ def _insert(gold, revision):
 def test_retrieval_available_and_replay(tmp_path):
     gold = _setup(tmp_path)
     revision = _insert(gold, "a" * 64)
-    receipt = retrieve_gold_feature(gold, underlying="NIFTY", as_of=datetime(2026, 1, 3, tzinfo=UTC))
+    gold.close()
+    with duckdb.connect(str(tmp_path / "gold.duckdb"), read_only=True) as ro_gold:
+        receipt = retrieve_gold_feature(ro_gold, underlying="NIFTY", as_of=datetime(2026, 1, 3, tzinfo=UTC))
+        replayed = replay_gold_feature(
+            ro_gold,
+            bundle=receipt["bundle"],
+            expected_bundle_sha256=receipt["bundle_sha256"],
+        )
+
     assert receipt["status"] == "FEATURE_AVAILABLE"
     assert receipt["bundle"]["feature_revision_id"] == revision
-    replayed = replay_gold_feature(
-        gold,
-        bundle=receipt["bundle"],
-        expected_bundle_sha256=receipt["bundle_sha256"],
-    )
     assert replayed["status"] == "REPLAYED"
     assert replayed["feature_revision_id"] == revision
 
@@ -103,7 +106,9 @@ def test_retrieval_available_and_replay(tmp_path):
 def test_retrieval_before_availability(tmp_path):
     gold = _setup(tmp_path)
     _insert(gold, "a" * 64)
-    receipt = retrieve_gold_feature(gold, underlying="NIFTY", as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    gold.close()
+    with duckdb.connect(str(tmp_path / "gold.duckdb"), read_only=True) as ro_gold:
+        receipt = retrieve_gold_feature(ro_gold, underlying="NIFTY", as_of=datetime(2026, 1, 1, tzinfo=UTC))
     assert receipt["status"] == "FEATURE_NOT_AVAILABLE"
 
 
@@ -113,21 +118,20 @@ def test_rejects_naive_time(tmp_path):
         retrieve_gold_feature(gold, underlying="NIFTY", as_of=datetime(2026, 1, 1))
 
 
-
 def test_replay_rejects_v1_eligibility_change_even_with_recomputed_hash(tmp_path):
     gold = _setup(tmp_path)
     _insert(gold, "a" * 64)
-    receipt = retrieve_gold_feature(
-        gold, underlying="NIFTY", as_of=datetime(2026, 1, 3, tzinfo=UTC)
-    )
-    bundle = dict(receipt["bundle"])
-    bundle["decision_eligibility_asserted"] = True
-    canonical = json.dumps(
-        bundle, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
-    with pytest.raises(ValueError, match="DECISION_ELIGIBILITY_ASSERTED"):
-        replay_gold_feature(
-            gold,
-            bundle=bundle,
-            expected_bundle_sha256=hashlib.sha256(canonical).hexdigest(),
-        )
+    gold.close()
+    with duckdb.connect(str(tmp_path / "gold.duckdb"), read_only=True) as ro_gold:
+        receipt = retrieve_gold_feature(ro_gold, underlying="NIFTY", as_of=datetime(2026, 1, 3, tzinfo=UTC))
+        bundle = dict(receipt["bundle"])
+        bundle["decision_eligibility_asserted"] = True
+        canonical = json.dumps(
+            bundle, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
+        ).encode("utf-8")
+        with pytest.raises(ValueError, match="DECISION_ELIGIBILITY_ASSERTED"):
+            replay_gold_feature(
+                ro_gold,
+                bundle=bundle,
+                expected_bundle_sha256=hashlib.sha256(canonical).hexdigest(),
+            )

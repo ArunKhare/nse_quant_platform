@@ -8,9 +8,12 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import structlog
 
 from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.data_platform.medallion_decision_context_cache import MedallionDecisionContextCache
+
+logger = structlog.get_logger(__name__)
 
 
 class MedallionDecisionContextRelayWorker:
@@ -31,11 +34,7 @@ class MedallionDecisionContextRelayWorker:
         batch_limit: int = 100,
         event_wakeup_enabled: bool = False,
     ) -> None:
-        if (
-            poll_seconds <= 0
-            or not 1 <= batch_limit <= 1000
-            or type(event_wakeup_enabled) is not bool
-        ):
+        if poll_seconds <= 0 or not 1 <= batch_limit <= 1000 or type(event_wakeup_enabled) is not bool:
             raise ValueError("DECISION_CONTEXT_RELAY_WORKER_BOUNDS_INVALID")
         database_path = decisions_db_path.expanduser()
         relay_path = relay_root.expanduser()
@@ -66,6 +65,12 @@ class MedallionDecisionContextRelayWorker:
             daemon=False,
         )
         self._thread.start()
+        logger.info(
+            "decision_context_relay_worker_started",
+            relay_root=str(self.relay_root),
+            poll_seconds=self.poll_seconds,
+            event_wakeup_enabled=self.event_wakeup_enabled,
+        )
 
     def wake(self) -> None:
         """Request an immediate bounded receive pass from an in-process publisher."""
@@ -123,13 +128,21 @@ class MedallionDecisionContextRelayWorker:
                 except Exception as exc:  # noqa: BLE001
                     self._watcher_error = f"{type(exc).__name__}: {str(exc)[:256]}"
                     self.cache.note_refresh_error(exc)
+                    logger.warning(
+                        "decision_context_relay_watcher_failed",
+                        error_type=type(exc).__name__,
+                        error=str(exc)[:256],
+                    )
             try:
                 self.cache.refresh(as_of=datetime.now(UTC))
             except Exception as exc:  # noqa: BLE001
                 self.cache.note_refresh_error(exc)
+                logger.warning(
+                    "decision_context_cache_initial_refresh_failed",
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:256],
+                )
             while not self._stop.is_set():
-                # Clear before scanning. A notification arriving during the
-                # scan remains set and prevents a lost-wakeup race.
                 self._wake.clear()
                 try:
                     outcomes = medallion_decision_context_relay.consume_pending(
@@ -138,18 +151,33 @@ class MedallionDecisionContextRelayWorker:
                         limit=self.batch_limit,
                     )
                     self._last_outcome_count = len(outcomes)
-                    if (
-                        any(item.get("receipt_status") == "WRITTEN" for item in outcomes)
-                        or self.cache.has_refresh_error
-                    ):
-                        self.cache.refresh(as_of=datetime.now(UTC))
+                    written = sum(1 for item in outcomes if item.get("receipt_status") == "WRITTEN")
+                    if written > 0 or self.cache.has_refresh_error:
+                        refreshed = self.cache.refresh(as_of=datetime.now(UTC))
+                        logger.info(
+                            "decision_context_relay_batch_processed",
+                            outcomes=len(outcomes),
+                            written_receipts=written,
+                            cached_symbols=refreshed,
+                            wakeup_source=self._last_wakeup_source,
+                        )
                 except Exception as exc:  # noqa: BLE001
                     self.cache.note_refresh_error(exc)
+                    logger.error(
+                        "decision_context_relay_cycle_failed",
+                        error_type=type(exc).__name__,
+                        error=str(exc)[:256],
+                    )
                 if not self._wake.wait(self.poll_seconds):
                     self._fallback_poll_count += 1
                     self._last_wakeup_source = "poll_fallback"
         except Exception as exc:  # noqa: BLE001
             self.cache.note_refresh_error(exc)
+            logger.exception(
+                "decision_context_relay_worker_fatal",
+                error_type=type(exc).__name__,
+                error=str(exc)[:256],
+            )
         finally:
             observer = self._observer
             if observer is not None:
@@ -159,6 +187,7 @@ class MedallionDecisionContextRelayWorker:
                 self._event_watcher_active = False
             if conn is not None:
                 conn.close()
+            logger.info("decision_context_relay_worker_stopped")
 
     def stop(self) -> None:
         """Stop and join after the current bounded relay batch completes."""

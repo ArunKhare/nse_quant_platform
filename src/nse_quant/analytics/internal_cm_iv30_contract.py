@@ -5,16 +5,16 @@ against its retained Bronze inputs and audited Silver record. This module
 validates the replay envelope and point-in-time/freshness contract; it does not
 open stores or confer publication or trading authority.
 """
+
 from __future__ import annotations
 
 import math
-import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nse_quant.analytics.constant_maturity_inputs import VERSION as SURFACE_VERSION
+from nse_quant.data_platform.json_codec import is_sha256_hex
 
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_IV30_AGE_SECONDS = 300.0
 
 
@@ -51,6 +51,14 @@ def resolve_replayed_internal_iv30(
         "gate_eligible": False,
         "reason": "native_internal_iv30_unavailable",
     }
+    if (
+        isinstance(max_age_seconds, bool)
+        or not isinstance(max_age_seconds, (int, float))
+        or not math.isfinite(float(max_age_seconds))
+        or float(max_age_seconds) <= 0
+    ):
+        return None, {**unavailable, "reason": "native_surface_max_age_invalid"}
+    age_limit = float(max_age_seconds)
     if not isinstance(envelope, dict):
         return None, unavailable
     result = envelope.get("result")
@@ -58,10 +66,7 @@ def resolve_replayed_internal_iv30(
         return None, {**unavailable, "reason": "native_surface_replay_result_missing"}
     if envelope.get("replayed") is not True:
         return None, {**unavailable, "reason": "native_surface_replay_not_asserted"}
-    if not all(
-        isinstance(envelope.get(field), str) and _SHA256.fullmatch(envelope[field])
-        for field in ("observation_id", "surface_sha256")
-    ):
+    if not all(is_sha256_hex(envelope.get(field)) for field in ("observation_id", "surface_sha256")):
         return None, {**unavailable, "reason": "native_surface_recording_pins_invalid"}
     job_id = envelope.get("recording_job_id")
     if not isinstance(job_id, str) or not job_id.strip():
@@ -98,23 +103,21 @@ def resolve_replayed_internal_iv30(
         return None, {**unavailable, "reason": str(exc)}
     if not (source_time <= received_at <= surface_as_of <= decision_clock):
         return None, {**unavailable, "reason": "native_surface_iv30_non_causal_timestamps"}
-    if (decision_clock - source_time).total_seconds() > max_age_seconds:
+    if (decision_clock - source_time).total_seconds() > age_limit:
         return None, {**unavailable, "reason": "native_surface_iv30_stale"}
-    if (decision_clock - surface_as_of).total_seconds() > max_age_seconds:
+    if (decision_clock - surface_as_of).total_seconds() > age_limit:
         return None, {**unavailable, "reason": "native_surface_iv30_observation_stale"}
     target_expiry = surface_as_of + timedelta(days=30)
     if not (surface_as_of < lower_expiry <= target_expiry <= upper_expiry):
         return None, {**unavailable, "reason": "native_surface_iv30_expiry_bracket_invalid"}
-    if not isinstance(result.get("calendar_reference_id"), str) or not _SHA256.fullmatch(
-        result["calendar_reference_id"]
-    ):
+    if not is_sha256_hex(result.get("calendar_reference_id")):
         return None, {**unavailable, "reason": "native_surface_calendar_provenance_missing"}
     forward_refs = result.get("forward_reference_ids")
     used_tokens = result.get("used_tokens")
     if (
         not isinstance(forward_refs, (list, tuple))
         or not forward_refs
-        or any(not isinstance(ref, str) or not _SHA256.fullmatch(ref) for ref in forward_refs)
+        or any(not is_sha256_hex(ref) for ref in forward_refs)
         or not isinstance(used_tokens, (list, tuple))
         or not used_tokens
         or any(type(token) is not int or token <= 0 for token in used_tokens)

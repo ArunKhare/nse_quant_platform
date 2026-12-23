@@ -14,10 +14,26 @@ import math
 from datetime import date, datetime
 from typing import Any, TypedDict
 
+from nse_quant.core.constants import IST
+from nse_quant.core.iv_statistics import iv_percentile_and_rank
+from nse_quant.data_platform.json_codec import is_sha256_hex
+
 VERSION = "s2-retained-eod-iv30-history@1"
 MAX_RAW = 2 * 1024 * 1024
 MAX_ROWS = 10000
 MAX_BUNDLE = 5 * 1024 * 1024
+_EXPECTED_DOC_KEYS = frozenset(
+    {
+        "version",
+        "request",
+        "rows",
+        "iv30_source",
+        "sampling",
+        "acquisition_authenticity_verified",
+        "historical_availability_asserted",
+        "decision_eligibility_asserted",
+    }
+)
 
 
 class HistoryRow(TypedDict):
@@ -36,7 +52,9 @@ def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _time(text: str) -> datetime:
+def _time(text: object) -> datetime:
+    if not isinstance(text, str):
+        raise ValueError("AWARE_HISTORY_CLOCK_REQUIRED")
     value = datetime.fromisoformat(text)
     if value.utcoffset() is None:
         raise ValueError("AWARE_HISTORY_CLOCK_REQUIRED")
@@ -60,7 +78,12 @@ def build_history(
     Caller must retain authentic acquisition evidence separately; no authenticity
     or historical point-in-time availability is inferred from these input rows.
     """
-    if type(raw_csv) is not bytes or not 0 < len(raw_csv) <= MAX_RAW or sha(raw_csv) != expected_raw_sha256:
+    if (
+        type(raw_csv) is not bytes
+        or not 0 < len(raw_csv) <= MAX_RAW
+        or not is_sha256_hex(expected_raw_sha256)
+        or sha(raw_csv) != expected_raw_sha256
+    ):
         raise ValueError("EOD_RAW_PIN_OR_BYTE_BOUND")
     if not isinstance(source_reference, str) or not source_reference.strip():
         raise ValueError("EOD_SOURCE_REFERENCE_REQUIRED")
@@ -77,20 +100,26 @@ def build_history(
         or close_column not in reader.fieldnames
     ):
         raise ValueError("EOD_HEADER_MAPPING_MISMATCH")
+
+    cutoff_ist_date = cutoff.astimezone(IST).date()
     rows: list[HistoryRow] = []
-    seen = set()
+    seen: set[date] = set()
     for ordinal, row in enumerate(reader):
         if ordinal >= MAX_ROWS or None in row:
             raise ValueError("EOD_ROW_OR_COLUMN_BOUND")
-        day = datetime.strptime(row[date_column].strip(), date_format).date()
-        value = float(row[close_column])
-        if not math.isfinite(value) or value <= 0 or day in seen or day >= cutoff.date():
+        raw_date = row[date_column]
+        raw_close = row[close_column]
+        if not isinstance(raw_date, str) or not isinstance(raw_close, str):
+            raise ValueError("EOD_ROW_OR_COLUMN_BOUND")
+        day = datetime.strptime(raw_date.strip(), date_format).date()
+        value = float(raw_close)
+        if not math.isfinite(value) or value <= 0 or day in seen or day >= cutoff_ist_date:
             raise ValueError("EOD_INVALID_DUPLICATE_OR_NOT_COMPLETED_DATE")
         seen.add(day)
         rows.append(
-            dict(
+            HistoryRow(
                 trade_date=day.isoformat(),
-                iv30=value / 100,
+                iv30=value / 100.0,
                 value_percent=value,
                 available_at=received_at,
                 raw_row_ordinal=ordinal,
@@ -98,28 +127,28 @@ def build_history(
         )
     if not rows:
         raise ValueError("EOD_EMPTY_HISTORY")
-    rows.sort(key=lambda row: row["trade_date"])
-    request = dict(
-        raw_csv_hex=raw_csv.hex(),
-        expected_raw_sha256=expected_raw_sha256,
-        source_reference=source_reference,
-        received_at=received_at,
-        as_of=as_of,
-        date_column=date_column,
-        close_column=close_column,
-        date_format=date_format,
-    )
+    rows.sort(key=lambda item: item["trade_date"])
+    request = {
+        "raw_csv_hex": raw_csv.hex(),
+        "expected_raw_sha256": expected_raw_sha256,
+        "source_reference": source_reference,
+        "received_at": received_at,
+        "as_of": as_of,
+        "date_column": date_column,
+        "close_column": close_column,
+        "date_format": date_format,
+    }
     result = canonical(
-        dict(
-            version=VERSION,
-            request=request,
-            rows=rows,
-            iv30_source="india_vix",
-            sampling="supplied_eod_file_close",
-            acquisition_authenticity_verified=False,
-            historical_availability_asserted=False,
-            decision_eligibility_asserted=False,
-        )
+        {
+            "version": VERSION,
+            "request": request,
+            "rows": rows,
+            "iv30_source": "india_vix",
+            "sampling": "supplied_eod_file_close",
+            "acquisition_authenticity_verified": False,
+            "historical_availability_asserted": False,
+            "decision_eligibility_asserted": False,
+        }
     )
     if len(result) > MAX_BUNDLE:
         raise ValueError("EOD_HISTORY_BYTE_BOUND")
@@ -127,21 +156,20 @@ def build_history(
 
 
 def replay_history(raw: bytes, *, expected_sha256: str) -> dict[str, Any]:
-    if type(raw) is not bytes or not 0 < len(raw) <= MAX_BUNDLE or sha(raw) != expected_sha256:
+    if (
+        type(raw) is not bytes
+        or not 0 < len(raw) <= MAX_BUNDLE
+        or not is_sha256_hex(expected_sha256)
+        or sha(raw) != expected_sha256
+    ):
         raise ValueError("EOD_HISTORY_PIN_OR_BYTE_BOUND")
     doc = json.loads(raw)
-    if set(doc) != {
-        "version",
-        "request",
-        "rows",
-        "iv30_source",
-        "sampling",
-        "acquisition_authenticity_verified",
-        "historical_availability_asserted",
-        "decision_eligibility_asserted",
-    }:
+    if not isinstance(doc, dict) or set(doc) != _EXPECTED_DOC_KEYS:
         raise ValueError("EOD_HISTORY_SHAPE_MISMATCH")
-    request = dict(doc["request"])
+    raw_request = doc.get("request")
+    if not isinstance(raw_request, dict) or not isinstance(raw_request.get("raw_csv_hex"), str):
+        raise ValueError("EOD_HISTORY_SHAPE_MISMATCH")
+    request = dict(raw_request)
     request["raw_csv"] = bytes.fromhex(request.pop("raw_csv_hex"))
     if build_history(**request) != raw:
         raise ValueError("EOD_HISTORY_REPLAY_MISMATCH")
@@ -149,7 +177,12 @@ def replay_history(raw: bytes, *, expected_sha256: str) -> dict[str, Any]:
 
 
 def iv_percentile(
-    raw: bytes, *, expected_sha256: str, trade_date: str, lookback: int = 252, minimum_history: int = 120
+    raw: bytes,
+    *,
+    expected_sha256: str,
+    trade_date: str,
+    lookback: int = 252,
+    minimum_history: int = 120,
 ) -> float:
     """Strict-less empirical rank against prior EOD rows; no future rows used.
 
@@ -160,8 +193,22 @@ def iv_percentile(
         raise ValueError("BOUNDED_HISTORY_WINDOW_REQUIRED")
     rows = replay_history(raw, expected_sha256=expected_sha256)["rows"]
     date.fromisoformat(trade_date)
-    current = [row for row in rows if row["trade_date"] == trade_date]
-    prior = [row["iv30"] for row in rows if row["trade_date"] < trade_date][-lookback:]
-    if len(current) != 1 or len(prior) < minimum_history:
+    current: list[float] = []
+    prior: list[float] = []
+    for row in rows:
+        row_date = row["trade_date"]
+        if row_date == trade_date:
+            current.append(row["iv30"])
+        elif row_date < trade_date:
+            prior.append(row["iv30"])
+    if len(current) != 1:
         raise ValueError("INSUFFICIENT_DAILY_IV_HISTORY")
-    return 100 * sum(value < current[0]["iv30"] for value in prior) / len(prior)
+    ivp, _, _ = iv_percentile_and_rank(
+        prior[-lookback:],
+        current[0],
+        lookback=lookback,
+        minimum_history=minimum_history,
+    )
+    if ivp is None:
+        raise ValueError("INSUFFICIENT_DAILY_IV_HISTORY")
+    return ivp

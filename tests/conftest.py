@@ -14,6 +14,7 @@ from typing import Any
 import duckdb
 import pandas as pd
 import pytest
+import structlog
 from data_platform.native_failure_acceptance_lab import NativeFailureLab
 
 from nse_quant.core.models import (
@@ -39,7 +40,17 @@ from nse_quant.research.evidence_plugins.base import DecisionContext
 from nse_quant.research.regime_risk_policy import RegimeRiskLimits
 from nse_quant.strategy.decision_loop import DecisionLoop
 
-# _COLLECTOR_OPTIONS = ("s2_evidence_output",)
+structlog.configure(
+    processors=[
+        structlog.stdlib.filter_by_level,
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.KeyValueRenderer(sort_keys=True),
+    ],
+    logger_factory=structlog.stdlib.LoggerFactory(),
+    wrapper_class=structlog.stdlib.BoundLogger,
+    cache_logger_on_first_use=False,
+)
 
 
 def pytest_configure(config):
@@ -72,6 +83,7 @@ def pytest_runtest_protocol(item, nextitem):
     logging.info(f"[{worker_id}] END:   {item.nodeid}")
 
 
+# 1. Bound per-worker DuckDB memory so 4 workers fit inside 15.2 GB RAM:
 @pytest.fixture(scope="session", autouse=True)
 def cap_duckdb_resources():
     """Bound DuckDB memory and threads for 4 workers on a 15.2 GB / 12-core machine."""
@@ -79,7 +91,7 @@ def cap_duckdb_resources():
 
     def bounded_connect(*args, **kwargs):
         config = dict(kwargs.get("config") or {})
-        config.setdefault("memory_limit", "10000MB")
+        config.setdefault("memory_limit", "2500MB")
         config.setdefault("threads", 2)
         kwargs["config"] = config
         return original_connect(*args, **kwargs)
@@ -89,19 +101,41 @@ def cap_duckdb_resources():
     duckdb.connect = original_connect
 
 
+# 2. Add timeout + stale-lock guard to _seed_lock:
 @contextmanager
-def _seed_lock(lock_path: Path):
+def _seed_lock(lock_path: Path, *, timeout_seconds: float = 60.0, stale_seconds: float = 120.0):
     lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout_seconds
     while True:
         try:
             os.mkdir(lock_path)
             break
         except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > stale_seconds:
+                    shutil.rmtree(lock_path, ignore_errors=True)
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for seed lock: {lock_path}") from None
             time.sleep(0.2)
     try:
         yield
     finally:
         shutil.rmtree(lock_path, ignore_errors=True)
+
+
+# 3. Isolate test_settings per test so mutations cannot bleed across tests:
+@pytest.fixture(scope="session")
+def _base_test_settings_dump() -> dict[str, Any]:
+    settings = Settings.model_validate(get_settings().model_dump())
+    settings.safety.dry_run = False
+    settings.safety.trading_enabled = True
+    settings.safety.paper_trading = True
+    settings.risk.max_open_positions = 1
+    settings.runtime.allow_out_of_hours_testing = True
+    return settings.model_dump()
 
 
 @pytest.fixture(scope="session")
@@ -133,9 +167,9 @@ def _seed_native_failure_lab(tmp_path_factory):
 
         # Keep a pristine per-worker snapshot for restoration between tests.
         shutil.copytree(work_root, backup_root, dirs_exist_ok=True)
-
-    # Restore/copy the clean snapshot at the same path recorded by the staging DB.
-    shutil.copytree(backup_root, work_root, dirs_exist_ok=True)
+    else:
+        # Restore/copy the clean snapshot at the same path recorded by the staging DB.
+        shutil.copytree(backup_root, work_root, dirs_exist_ok=True)
     meta = json.loads((work_root / "meta.json").read_text(encoding="utf-8"))
 
     # Hydrate NativeFailureLab without calling __init__.

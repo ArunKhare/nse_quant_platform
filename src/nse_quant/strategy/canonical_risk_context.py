@@ -8,6 +8,14 @@ from typing import Any
 from nse_quant.core.regime_registry import is_canonical_regime_label
 
 VERSION = "canonical_decision_risk_context_v1"
+_INTEGER_LIMIT_FIELDS = frozenset({"max_lots_per_order", "max_open_positions"})
+_LIMIT_FIELDS = (
+    "max_lots_per_order",
+    "max_open_positions",
+    "max_notional_exposure",
+    "max_portfolio_vega",
+    "max_daily_loss",
+)
 
 
 def canonical_regime_for_risk(evidence: dict[str, Any]) -> str | None:
@@ -54,19 +62,13 @@ def canonical_risk_rejection(regime: str, policy: dict[str, Any] | None) -> str 
     if regime not in allowed:
         return "regime_not_allowed"
     configured = policy["risk_limits"].get(regime)
-    if configured:
+    if configured is not None:
         if type(configured.get("allowed")) is not bool:
             return "invalid_configured_risk_limits"
-        for field in (
-            "max_lots_per_order",
-            "max_open_positions",
-            "max_notional_exposure",
-            "max_portfolio_vega",
-            "max_daily_loss",
-        ):
+        for field in _LIMIT_FIELDS:
             value = configured.get(field)
             if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
                 return "invalid_configured_risk_limits"
-            if field in {"max_lots_per_order", "max_open_positions"} and int(value) != value:
+            if field in _INTEGER_LIMIT_FIELDS and int(value) != value:
                 return "invalid_configured_risk_limits"
     return None

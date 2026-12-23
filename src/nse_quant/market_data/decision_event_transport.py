@@ -12,7 +12,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
+
 from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_bytes, dumps_str, loads
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +126,12 @@ class MarketEventQueue:
             except queue.Full:
                 self._dropped += 1
                 self._fault = "DECISION_EVENT_QUEUE_OVERFLOW"
+                logger.error(
+                    "decision_event_queue_overflow",
+                    session_id=self.session_id,
+                    sequence=next_sequence,
+                    dropped=self._dropped,
+                )
                 return None
             self._sequence = next_sequence
             return event
@@ -168,14 +178,31 @@ class MarketEventContinuity:
     def accept(self, event: MarketEventEnvelope) -> bool:
         if event.session_id != self.session_id:
             self._fault = "DECISION_EVENT_SESSION_MISMATCH"
+            logger.error(
+                "decision_event_session_mismatch",
+                expected_session=self.session_id,
+                actual_session=event.session_id,
+            )
             return False
         if self._fault is not None:
             return False
         if event.sequence <= self._last_sequence:
             self._fault = "DECISION_EVENT_DUPLICATE_OR_OUT_OF_ORDER"
+            logger.error(
+                "decision_event_out_of_order",
+                session_id=self.session_id,
+                sequence=event.sequence,
+                last_sequence=self._last_sequence,
+            )
             return False
         if event.sequence != self._last_sequence + 1:
             self._fault = "DECISION_EVENT_SEQUENCE_GAP"
+            logger.error(
+                "decision_event_sequence_gap",
+                session_id=self.session_id,
+                sequence=event.sequence,
+                expected_sequence=self._last_sequence + 1,
+            )
             return False
         self._last_sequence = event.sequence
         return True
@@ -185,6 +212,11 @@ class MarketEventContinuity:
             raise ValueError("market_event_resynchronization_identity_invalid")
         self._last_sequence = snapshot_sequence
         self._fault = None
+        logger.info(
+            "decision_event_continuity_resynchronized",
+            session_id=self.session_id,
+            snapshot_sequence=snapshot_sequence,
+        )
 
     @property
     def last_sequence(self) -> int:
@@ -229,21 +261,53 @@ class DecisionEventInbox:
             if self._session_id is None:
                 if event.sequence != 1:
                     self._fault = "DECISION_EVENT_INITIAL_SEQUENCE_INVALID"
+                    logger.error(
+                        "decision_event_inbox_fault",
+                        fault=self._fault,
+                        session_id=event.session_id,
+                        sequence=event.sequence,
+                    )
                     raise DecisionEventTransportError(self._fault)
                 self._session_id = event.session_id
             elif event.session_id != self._session_id:
                 self._fault = "DECISION_EVENT_SESSION_MISMATCH"
+                logger.error(
+                    "decision_event_inbox_fault",
+                    fault=self._fault,
+                    expected_session=self._session_id,
+                    actual_session=event.session_id,
+                )
                 raise DecisionEventTransportError(self._fault)
             elif event.sequence <= self._last_enqueued_sequence:
                 self._fault = "DECISION_EVENT_DUPLICATE_OR_OUT_OF_ORDER"
+                logger.error(
+                    "decision_event_inbox_fault",
+                    fault=self._fault,
+                    session_id=self._session_id,
+                    sequence=event.sequence,
+                    last_enqueued_sequence=self._last_enqueued_sequence,
+                )
                 raise DecisionEventTransportError(self._fault)
             elif event.sequence != self._last_enqueued_sequence + 1:
                 self._fault = "DECISION_EVENT_SEQUENCE_GAP"
+                logger.error(
+                    "decision_event_inbox_fault",
+                    fault=self._fault,
+                    session_id=self._session_id,
+                    sequence=event.sequence,
+                    expected_sequence=self._last_enqueued_sequence + 1,
+                )
                 raise DecisionEventTransportError(self._fault)
             try:
                 self._queue.put_nowait(event)
             except queue.Full as exc:
                 self._fault = "DECISION_EVENT_INBOX_OVERFLOW"
+                logger.error(
+                    "decision_event_inbox_fault",
+                    fault=self._fault,
+                    session_id=self._session_id,
+                    sequence=event.sequence,
+                )
                 raise DecisionEventTransportError(self._fault) from exc
             self._last_enqueued_sequence = event.sequence
             self._received += 1
@@ -252,6 +316,7 @@ class DecisionEventInbox:
         with self._lock:
             if self._fault is None:
                 self._fault = reason
+                logger.error("decision_event_inbox_fault_latched", fault=reason, session_id=self._session_id)
 
     def wait_and_drain(
         self,
@@ -281,6 +346,11 @@ class DecisionEventInbox:
                     self._latest_by_token[event.instrument_token] = event
                     if len(self._latest_by_token) > self._max_instruments:
                         self._fault = "DECISION_EVENT_HOT_STATE_CAPACITY_EXCEEDED"
+                        logger.error(
+                            "decision_event_inbox_fault",
+                            fault=self._fault,
+                            max_instruments=self._max_instruments,
+                        )
                         raise DecisionEventTransportError(self._fault)
                     self._last_sequence = event.sequence
                     self._applied += 1
@@ -409,6 +479,12 @@ class DecisionEventPublisher:
         with self._fault_lock:
             if self._fault is None:
                 self._fault = reason
+                logger.error(
+                    "decision_event_publisher_fault",
+                    fault=reason,
+                    session_id=self.events.session_id,
+                    port=self.port,
+                )
         self._stop.set()
 
     def _run(self) -> None:
@@ -423,7 +499,18 @@ class DecisionEventPublisher:
                         if _socket_readline(sock, limit=128) != b'{"status":"ok"}\n':
                             raise OSError("decision_event_authentication_rejected")
                         self._connected.set()
-                    except OSError:
+                        logger.info(
+                            "decision_event_publisher_connected",
+                            session_id=self.events.session_id,
+                            port=self.port,
+                        )
+                    except OSError as exc:
+                        logger.debug(
+                            "decision_event_publisher_connect_retry",
+                            session_id=self.events.session_id,
+                            port=self.port,
+                            error=str(exc)[:160],
+                        )
                         if sock is not None:
                             sock.close()
                         sock = None
@@ -513,6 +600,7 @@ class DecisionEventServer:
                     owner._set_fault("DECISION_EVENT_AUTH_REJECTED")
                     return
                 owner._connected.set()
+                logger.info("decision_event_server_client_authenticated", port=owner.port)
                 self.wfile.write(b'{"status":"ok"}\n')
                 self.wfile.flush()
                 while True:
@@ -547,8 +635,10 @@ class DecisionEventServer:
             if self._fault is None and not self._stopping:
                 self._fault = reason
                 notify = True
-        if notify and self.on_fault is not None:
-            self.on_fault(reason)
+        if notify:
+            logger.error("decision_event_server_fault", fault=reason, port=self.port)
+            if self.on_fault is not None:
+                self.on_fault(reason)
 
     def _accept(self, event: MarketEventEnvelope) -> None:
         with self._lock:
@@ -573,6 +663,7 @@ class DecisionEventServer:
             daemon=True,
         )
         self._thread.start()
+        logger.info("decision_event_server_started", port=self.port)
 
     def close(self) -> None:
         self._stopping = True
@@ -582,6 +673,7 @@ class DecisionEventServer:
         self._server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+        logger.info("decision_event_server_stopped", port=self.port)
 
     @property
     def connected(self) -> bool:

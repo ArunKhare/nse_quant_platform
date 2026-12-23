@@ -6,13 +6,19 @@ emits a TradeProposal. Never submits, modifies, or cancels an order.
 
 from __future__ import annotations
 
-from datetime import date
-from typing import Any
+import logging
+import math
+from datetime import date, datetime
+from typing import Any, cast
 
+import pandas as pd
+
+from nse_quant.core.constants import IST
 from nse_quant.core.models import (
     GateResult,
     Instrument,
     Leg,
+    OptionType,
     OrderSide,
     TradeProposal,
 )
@@ -21,6 +27,15 @@ from nse_quant.research.cash_stock_swing import (
     CashStockSwingSettings,
     generate_signal,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _finite_positive(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number > 0 else None
 
 
 class CashStockSwingStrategy:
@@ -37,10 +52,12 @@ class CashStockSwingStrategy:
         candles: list[dict[str, Any]],
         event_risk_active: bool = False,
         symbol: str = "UNKNOWN",
+        *,
+        as_of_date: date | None = None,
+        instrument: Instrument | None = None,
     ) -> tuple[TradeProposal | None, list[GateResult]]:
-        import pandas as pd
-
         if not candles:
+            logger.debug("Cash stock swing skipped empty candles symbol=%s", symbol)
             return None, []
 
         frame = pd.DataFrame(candles)
@@ -61,11 +78,23 @@ class CashStockSwingStrategy:
                     details=signal,
                 )
             )
+            logger.debug("Cash stock swing no entry signal symbol=%s", symbol)
             return None, gates
 
-        entry = float(signal["entry_price"])
-        stop = float(signal["stop_price"])
-        target = float(signal["target_price"])
+        entry = _finite_positive(signal.get("entry_price"))
+        stop = _finite_positive(signal.get("stop_price"))
+        target = _finite_positive(signal.get("target_price"))
+        if entry is None or stop is None or target is None:
+            gates.append(
+                GateResult(
+                    gate="cash_stock_swing_entry",
+                    passed=False,
+                    reason="invalid_signal_prices",
+                    details=signal,
+                )
+            )
+            logger.warning("Cash stock swing invalid signal prices symbol=%s", symbol)
+            return None, gates
 
         gates.append(
             GateResult(
@@ -76,24 +105,25 @@ class CashStockSwingStrategy:
             )
         )
 
-        # Use a synthetic Instrument placeholder; in production this should be
-        # resolved from the actual instrument master.
-        instrument = Instrument(
+        proposal_date = as_of_date or datetime.now(IST).date()
+        resolved_instrument = instrument or Instrument(
             instrument_token=0,
             tradingsymbol=symbol,
+            underlying=symbol,
             strike=0.0,
-            option_type=None,
-            expiry=None,
+            option_type=cast(OptionType, None),
+            expiry=proposal_date,
+            lot_size=1,
         )
 
         proposal = TradeProposal(
             strategy=self.strategy_name,
             underlying=symbol,
-            expiry=date.today(),
+            expiry=proposal_date,
             thesis="Cash-stock swing trend-following entry.",
             legs=[
                 Leg(
-                    instrument=instrument,
+                    instrument=resolved_instrument,
                     side=OrderSide.BUY,
                     lots=1,
                     entry_price=entry,
@@ -108,5 +138,11 @@ class CashStockSwingStrategy:
                 "time_stop_days": self.signal_settings.time_stop_days,
             },
         )
-
+        logger.info(
+            "Cash stock swing proposal emitted symbol=%s entry=%.2f stop=%.2f target=%.2f",
+            symbol,
+            entry,
+            stop,
+            target,
+        )
         return proposal, gates
