@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +9,7 @@ from nse_quant.data_platform.delegation_reference_coverage import (
     ReferenceCoverage,
     plan_reference_coverage,
 )
+from nse_quant.data_platform.json_codec import loads, sha256_canonical
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.bronze_jsonl_support_reader import JsonlSupportEvidence
@@ -126,14 +125,12 @@ def inspect_delegation_reference_support(
         return DelegationSupportEvidence(VERSION, "review_required", review.reason_codes, review)
 
     def key(pin: source.BronzeSupportPin) -> str:
-        return hashlib.sha256(
-            json.dumps(asdict(pin), sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
+        return sha256_canonical(asdict(pin), ensure_ascii=True)
 
     expected: list[str] = []
     # Projection only after ALL actual signed packets have passed native schema/crypto checks.
     for declaration in declarations:
-        for value in json.loads(declaration.document)["evidence_refs"]:
+        for value in loads(declaration.document)["evidence_refs"]:
             expected.append(key(source.BronzeSupportPin(**value)))
     if type(reference_sources) is not tuple or len(reference_sources) > 64:
         raise ValueError("BOUNDED_IMMUTABLE_REFERENCE_SOURCE_INPUTS_REQUIRED")

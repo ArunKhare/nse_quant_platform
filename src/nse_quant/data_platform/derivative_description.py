@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    is_sha256_hex as _pin,
+    sha256_canonical,
+)
 
 VERSION = "provider-derivative-description@1"
 MAX_ROW_BYTES = 65536
@@ -42,18 +47,14 @@ FIELDS = frozenset(
 
 
 def canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def digest(value: object) -> str:
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return sha256_canonical(value, ensure_ascii=True)
 
 
 DEFINITION_FINGERPRINT = digest(DEFINITION)
-
-
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
 def _json(text: str) -> Any:

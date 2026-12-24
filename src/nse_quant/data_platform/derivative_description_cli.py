@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 from dataclasses import asdict
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -17,13 +17,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--instrument-token", required=True, type=int)
     parser.add_argument("--describe", action="store_true")
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"[a-f0-9]{64}", args.assessment_id):
+    if not is_sha256_hex(args.assessment_id):
         parser.error("Exact reference assessment pin required")
     if not 0 < args.instrument_token < 2**32:
         parser.error("Positive uint32 provider token required")
     if not args.describe:
         print(
-            json.dumps(
+            dumps_str(
                 {
                     "status": "PLANNED",
                     "canonical_identity_asserted": False,
@@ -56,10 +56,10 @@ def main(argv: list[str] | None = None) -> int:
             detail = asdict(result.description)
             del detail["frozen_row_json"]
             summary["description"] = detail
-        print(json.dumps(summary, sort_keys=True))
+        print(dumps_str(summary, sort_keys=True))
         return 0 if result.status == "described" else 2
     except Exception:
-        print(json.dumps({"status": "ERROR", "reason_code": "DERIVATIVE_DESCRIPTION_FAILED"}))
+        print(dumps_str({"status": "ERROR", "reason_code": "DERIVATIVE_DESCRIPTION_FAILED"}))
         return 1
 
 
