@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+_COMPARED_FIELDS = ("status", "quantity")
+
 
 @dataclass
 class ReconciliationResult:
@@ -19,9 +21,25 @@ class ReconciliationResult:
 
 
 class OrderReconciler:
-    def reconcile(
-        self, local: list[dict[str, Any]], broker: list[dict[str, Any]]
-    ) -> ReconciliationResult:
-        a = {x["order_id"] for x in local}
-        b = {x["order_id"] for x in broker}
-        return ReconciliationResult(len(a & b), sorted(a - b), sorted(b - a), [])
+    def reconcile(self, local: list[dict[str, Any]], broker: list[dict[str, Any]]) -> ReconciliationResult:
+        local_by_id = {str(item["order_id"]): item for item in local}
+        broker_by_id = {str(item["order_id"]): item for item in broker}
+
+        shared_ids = sorted(local_by_id.keys() & broker_by_id.keys())
+        mismatched = [
+            order_id
+            for order_id in shared_ids
+            if any(
+                field in local_by_id[order_id]
+                and field in broker_by_id[order_id]
+                and local_by_id[order_id][field] != broker_by_id[order_id][field]
+                for field in _COMPARED_FIELDS
+            )
+        ]
+
+        return ReconciliationResult(
+            matched=len(shared_ids),
+            local_only=sorted(local_by_id.keys() - broker_by_id.keys()),
+            broker_only=sorted(broker_by_id.keys() - local_by_id.keys()),
+            mismatched=mismatched,
+        )

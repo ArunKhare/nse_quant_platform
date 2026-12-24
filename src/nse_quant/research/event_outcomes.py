@@ -7,6 +7,7 @@ not authorize execution or create a decision gate.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -18,16 +19,24 @@ class EventOutcomePanelSettings(BaseModel):
     min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        numeric = float(value)
+        if math.isfinite(numeric):
+            return numeric
+    return None
+
+
 def classify_outcome(
     reaction: dict[str, Any],
     settings: EventOutcomePanelSettings,
 ) -> str:
-    spot_return = reaction.get("spot_return_pct")
+    spot_return = _finite_float(reaction.get("spot_return_pct"))
     if spot_return is None:
         return "INSUFFICIENT_DATA"
     if spot_return <= settings.adverse_return_threshold_pct:
         return "ADVERSE_MOVE"
-    iv_change = reaction.get("atm_iv_change")
+    iv_change = _finite_float(reaction.get("atm_iv_change"))
     if iv_change is not None and iv_change <= settings.iv_crush_threshold:
         return "IV_CRUSH"
     return "OBSERVED"
@@ -61,8 +70,10 @@ def build_event_outcomes(
         JOIN event_reactions r
           ON r.event_id = e.event_id
          AND r.instrument = e.instrument
+        WHERE e.confidence IS NULL OR e.confidence >= ?
         ORDER BY e.event_id, e.instrument, r.observation_window_minutes
-        """
+        """,
+        [settings.min_confidence],
     ).fetchall()
 
     outcomes = []
@@ -98,14 +109,15 @@ def build_event_outcomes(
 def summarize(outcomes: list[dict[str, Any]]) -> dict[str, Any]:
     by_outcome: dict[str, int] = {}
     by_action: dict[str, int] = {}
-    spot_returns = [
-        item["spot_return_pct"] for item in outcomes if item["spot_return_pct"] is not None
-    ]
+    spot_returns: list[float] = []
 
     for item in outcomes:
         by_outcome[item["outcome"]] = by_outcome.get(item["outcome"], 0) + 1
         action = item["recommended_action"] or "UNKNOWN"
         by_action[action] = by_action.get(action, 0) + 1
+        spot_return = _finite_float(item.get("spot_return_pct"))
+        if spot_return is not None:
+            spot_returns.append(spot_return)
 
     mean_spot_return = sum(spot_returns) / len(spot_returns) if spot_returns else None
     return {

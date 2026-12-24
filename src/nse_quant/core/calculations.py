@@ -39,7 +39,12 @@ def black_scholes_price_and_greeks(
     implied_volatility: float,
     option_type: str,
 ) -> tuple[float, float, float, float, float]:
-    if min(spot, strike, time_to_expiry_years, implied_volatility) <= 0:
+    if (
+        not all(
+            math.isfinite(value) for value in (spot, strike, time_to_expiry_years, risk_free_rate, implied_volatility)
+        )
+        or min(spot, strike, time_to_expiry_years, implied_volatility) <= 0
+    ):
         raise ValueError("Invalid Black-Scholes inputs")
     if option_type not in {"CE", "PE"}:
         raise ValueError("option_type must be CE or PE")

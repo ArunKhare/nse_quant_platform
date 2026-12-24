@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,7 +29,7 @@ def evaluate_liquidity(
     failures: list[str] = []
 
     spread_pct: float | None = None
-    if bid is not None and ask is not None and bid > 0:
+    if bid is not None and ask is not None and math.isfinite(bid) and math.isfinite(ask) and bid > 0 and ask >= bid:
         spread_pct = (ask - bid) / bid * 100.0
         if spread_pct > settings.max_spread_pct:
             failures.append("spread_too_wide")

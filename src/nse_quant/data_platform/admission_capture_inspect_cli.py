@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 from dataclasses import asdict
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import dumps_str
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,7 +17,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.inspect:
         print(
-            json.dumps(
+            dumps_str(
                 {
                     "status": "PLANNED",
                     "read_only": True,
@@ -35,10 +36,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with duckdb.connect(args.receipt_db, read_only=True) as conn:
             result = read_admission_capture(conn, receipt_id=args.receipt_id)
-        print(json.dumps(asdict(result), sort_keys=True))
+        print(dumps_str(asdict(result), sort_keys=True))
         return 0 if result.reassessment_history_verified else 2
     except Exception:
-        print(json.dumps({"status": "ERROR", "reason_code": "CAPTURE_INSPECTION_FAILED"}))
+        print(dumps_str({"status": "ERROR", "reason_code": "CAPTURE_INSPECTION_FAILED"}))
         return 1
 
 

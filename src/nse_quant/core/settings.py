@@ -418,15 +418,23 @@ class CandleIntervalSettings(StrictSettingsModel):
 class KiteInstrumentMappingSettings(StrictSettingsModel):
     """Kite-native instrument identifiers, isolated from the canonical universe."""
 
-    index_instrument_symbols: dict[str, str] = Field(default_factory=lambda: {
-        "NIFTY": "NIFTY 50", "BANKNIFTY": "NIFTY BANK",
-        "FINNIFTY": "FINNIFTY", "MIDCPNIFTY": "MIDCPNIFTY",
-    })
+    index_instrument_symbols: dict[str, str] = Field(
+        default_factory=lambda: {
+            "NIFTY": "NIFTY 50",
+            "BANKNIFTY": "NIFTY BANK",
+            "FINNIFTY": "FINNIFTY",
+            "MIDCPNIFTY": "MIDCPNIFTY",
+        }
+    )
     equity_instrument_symbols: dict[str, str] = Field(default_factory=dict)
-    spot_quote_keys: dict[str, str] = Field(default_factory=lambda: {
-        "NIFTY": "NSE:NIFTY 50", "BANKNIFTY": "NSE:NIFTY BANK",
-        "FINNIFTY": "FINNIFTY", "MIDCPNIFTY": "MIDCPNIFTY",
-    })
+    spot_quote_keys: dict[str, str] = Field(
+        default_factory=lambda: {
+            "NIFTY": "NSE:NIFTY 50",
+            "BANKNIFTY": "NSE:NIFTY BANK",
+            "FINNIFTY": "FINNIFTY",
+            "MIDCPNIFTY": "MIDCPNIFTY",
+        }
+    )
     index_instrument_tokens: dict[str, int] = Field(default_factory=dict)
 
     @field_validator("index_instrument_symbols", "equity_instrument_symbols", "spot_quote_keys")
@@ -459,10 +467,12 @@ class KiteAcquisitionSettings(StrictSettingsModel):
     """Kite adapter controls; provider-specific and never decision authority."""
 
     instruments: KiteInstrumentMappingSettings = Field(default_factory=KiteInstrumentMappingSettings)
-    candle_intervals: dict[str, CandleIntervalSettings] = Field(default_factory=lambda: {
-        "1m": CandleIntervalSettings(kite_interval="minute"),
-        "day": CandleIntervalSettings(kite_interval="day"),
-    })
+    candle_intervals: dict[str, CandleIntervalSettings] = Field(
+        default_factory=lambda: {
+            "1m": CandleIntervalSettings(kite_interval="minute"),
+            "day": CandleIntervalSettings(kite_interval="day"),
+        }
+    )
     historical_request_min_interval_seconds: float = Field(default=0.34, ge=0.0, le=60.0, allow_inf_nan=False)
     historical_1m_chunk_days: int = Field(default=60, ge=1, le=60, strict=True)
     historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
@@ -580,14 +590,13 @@ class MarketDataSettings(StrictSettingsModel):
     @field_validator("index_symbols", "equity")
     @classmethod
     def validate_market_universe_symbols(cls, values: list[str]) -> list[str]:
-        if (
-            any(
-                not value or value != value.strip() or value != value.upper()
-                or any(character.isspace() for character in value)
-                for value in values
-            )
-            or len(values) != len(set(values))
-        ):
+        if any(
+            not value
+            or value != value.strip()
+            or value != value.upper()
+            or any(character.isspace() for character in value)
+            for value in values
+        ) or len(values) != len(set(values)):
             raise ValueError("market_data universe symbols must be unique uppercase canonical symbols")
         return values
 
@@ -717,8 +726,7 @@ class ResearchSettings(StrictSettingsModel):
             )
             if invalid:
                 raise ValueError(
-                    "research.regime_strategy_candidates values must be non-empty, unique candidate lists: "
-                    f"{invalid}"
+                    f"research.regime_strategy_candidates values must be non-empty, unique candidate lists: {invalid}"
                 )
             unsupported = sorted(
                 {
@@ -730,12 +738,9 @@ class ResearchSettings(StrictSettingsModel):
             )
             if unsupported:
                 raise ValueError(
-                    "research.regime_strategy_candidates contains unsupported playbook candidates: "
-                    f"{unsupported}"
+                    f"research.regime_strategy_candidates contains unsupported playbook candidates: {unsupported}"
                 )
-            iron_condor_regimes = {
-                label for label, values in candidates.items() if "iron_condor" in values
-            }
+            iron_condor_regimes = {label for label, values in candidates.items() if "iron_condor" in values}
             if iron_condor_regimes != set(IRON_CONDOR_REGIMES):
                 raise ValueError(
                     "research.regime_strategy_candidates must map iron_condor to exactly the six "
@@ -830,9 +835,7 @@ class MarketContextSettings(StrictSettingsModel):
     @model_validator(mode="after")
     def validate_symbols(self) -> Self:
         if any(not symbol.strip() or symbol != symbol.strip() for symbol in self.symbols):
-            raise ValueError(
-                "market_context.symbols must contain non-empty symbolssymbols without surrounding whitespace"
-            )
+            raise ValueError("market_context.symbols must contain non-empty symbols without surrounding whitespace")
 
         if len(self.symbols) != len(set(self.symbols)):
             raise ValueError("market_context.symbols must not contain duplicates")
@@ -1301,6 +1304,7 @@ class NativeSurfaceReferenceSettings(StrictSettingsModel):
             raise ValueError("medallion.native_surface underlyings must be unique uppercase symbols")
         return values
 
+
 def _memory_limit_bytes(value: str) -> int:
     match = re.fullmatch(r"([1-9][0-9]*)(MB|GB)", value)
     if match is None:
@@ -1362,9 +1366,7 @@ class MedallionResourceSettings(StrictSettingsModel):
     """Machine-level DuckDB budget shared by historical and live workloads."""
 
     machine_budget_limit: str = "16GB"
-    historical: MedallionHistoricalResourceSettings = Field(
-        default_factory=MedallionHistoricalResourceSettings
-    )
+    historical: MedallionHistoricalResourceSettings = Field(default_factory=MedallionHistoricalResourceSettings)
     live: MedallionLiveResourceSettings = Field(default_factory=MedallionLiveResourceSettings)
 
     @field_validator("machine_budget_limit")
@@ -1375,10 +1377,7 @@ class MedallionResourceSettings(StrictSettingsModel):
 
     @model_validator(mode="after")
     def validate_aggregate_budget(self) -> Self:
-        allocated = (
-            _memory_limit_bytes(self.historical.memory_limit)
-            + _memory_limit_bytes(self.live.memory_limit)
-        )
+        allocated = _memory_limit_bytes(self.historical.memory_limit) + _memory_limit_bytes(self.live.memory_limit)
         if allocated > _memory_limit_bytes(self.machine_budget_limit):
             raise ValueError("Historical plus live DuckDB budgets exceed medallion.resources.machine_budget_limit")
         return self

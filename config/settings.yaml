@@ -579,7 +579,7 @@ medallion:
   native_surface:
     # Keep native option-surface capture scoped to the validated NIFTY path.
     # Add BANKNIFTY or stock underlyings only after separate provider/QA acceptance.
-    enabled: false
+    enabled: true
     underlyings: [NIFTY]
     max_forward_quote_age_seconds: 300
 
@@ -696,3 +696,37 @@ medallion:
         maximum_age_seconds: 86400
         maximum_gap_seconds: 172800
         required_dependencies: []
+
+trading_calendar:
+  closed_dates:
+    - "2025-10-02"
+    - "2025-10-21"
+    - "2025-10-22"
+    - "2025-11-05"
+    - "2025-12-25"
+    - "2026-01-15"
+    - "2026-01-26"
+    - "2026-03-03"
+    - "2026-03-26"
+    - "2026-03-31"
+    - "2026-04-03"
+    - "2026-04-14"
+    - "2026-05-01"
+    - "2026-05-28"
+    - "2026-06-26"
+    - "2026-09-14"
+    - "2026-10-02"
+    - "2026-10-20"
+    - "2026-11-10"
+    - "2026-11-24"
+    - "2026-12-25"
+    - "2027-01-26"
+    - "2027-03-10"
+    - "2027-03-22"
+    - "2027-03-26"
+    - "2027-04-14"
+    - "2027-04-15"
+    - "2027-04-19"
+    - "2027-05-17"
+    - "2027-06-16"
+    - "2027-10-29"

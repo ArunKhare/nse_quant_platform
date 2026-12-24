@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -15,6 +14,7 @@ from nse_quant.core.settings import (
     IronCondorProfileSettings,
     Settings,
 )
+from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.research.regime_policy import select_regime_policy
 from nse_quant.research.trade_outcomes import (
     TradeOutcome,
@@ -126,7 +126,7 @@ def export_evaluation(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
-        json.dumps(payload, indent=2, default=str),
+        dumps_str(payload, indent_2=True, default=str),
         encoding="utf-8",
     )
 
@@ -147,9 +147,7 @@ def resolve_effective_regimes(
     learned_allowed = set(learned_policy.get("allowed_regimes") or []) if learned_policy else set()
     learned_canonical = {label for label in learned_allowed if is_canonical_regime_label(label)}
 
-    configured_allowed = {
-        label for label in profile.regime_policy.allowed_regimes if is_canonical_regime_label(label)
-    }
+    configured_allowed = {label for label in profile.regime_policy.allowed_regimes if is_canonical_regime_label(label)}
     blocked = set(profile.regime_policy.blocked_regimes)
 
     if policy_status == "READY":

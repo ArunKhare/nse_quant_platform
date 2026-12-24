@@ -8,8 +8,8 @@ from typing import Any
 import pandas as pd
 import quantstats as qs
 
-from nse_quant.core.json_codec import dumps_str, loads
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.json_codec import dumps_str, loads
 from nse_quant.ops.notifier import Notifier
 
 logger = logging.getLogger(__name__)

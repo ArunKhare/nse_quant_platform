@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -21,6 +20,16 @@ from nse_quant.data_platform import (
     medallion_spot_features_gold,
     native_surface_recording,
     rbi_session_freeze_store,
+)
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    loads,
+)
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes as _canonical,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as _sha,
 )
 from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND, NORMALIZE_COMMAND
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
@@ -58,14 +67,6 @@ GOLD_FAMILY_TABLES: dict[str, tuple[str, str | None, str]] = {
     "institutional_regime": ("institutional_regime_builds", "underlying", "market_as_of"),
     "option_chain": ("option_chain_feature_sets", None, "recorded_at"),
 }
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode()
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _table_exists(conn: Any, schema: str, table: str) -> bool:
@@ -157,9 +158,9 @@ def _latest_gold_coverage(conn: Any, underlying: str) -> dict[str, Any]:
     if row is None:
         return {"table_present": True, "latest_check_present": False}
     try:
-        pins = json.loads(row[2])
+        pins = loads(row[2])
         families = sorted(pins) if isinstance(pins, dict) else []
-    except (TypeError, json.JSONDecodeError):
+    except (TypeError, JSONDecodeError):
         families = []
     return {
         "table_present": True,
@@ -430,9 +431,7 @@ def _option_chain_coverage(
         ("medallion_audit", "job_events"),
     }
     missing_tables = sorted(
-        f"{schema}.{table}"
-        for schema, table in required_tables
-        if not _table_exists(conn, schema, table)
+        f"{schema}.{table}" for schema, table in required_tables if not _table_exists(conn, schema, table)
     )
     if missing_tables:
         return {
@@ -449,20 +448,45 @@ def _option_chain_coverage(
     receipt_columns = _columns(conn, "silver", "native_option_chain_session_receipts")
     quote_columns = _columns(conn, "silver", "native_option_quotes")
     required_snapshot_columns = {
-        "capture_event_id", "source_observation_id", "revision_id", "envelope_hash",
-        "payload_hash", "recording_fingerprint", "capture_session_id", "snapshot_id",
-        "source_label", "snapshot_ts", "underlying", "expiry", "source_payload",
-        "recorded_at", "job_id", "publication_asserted", "decision_eligibility_asserted",
+        "capture_event_id",
+        "source_observation_id",
+        "revision_id",
+        "envelope_hash",
+        "payload_hash",
+        "recording_fingerprint",
+        "capture_session_id",
+        "snapshot_id",
+        "source_label",
+        "snapshot_ts",
+        "underlying",
+        "expiry",
+        "source_payload",
+        "recorded_at",
+        "job_id",
+        "publication_asserted",
+        "decision_eligibility_asserted",
     }
     required_receipt_columns = {
-        "capture_session_id", "parent_job_id", "job_id", "lineage_sha256",
-        "source_snapshots", "source_observations", "publication_asserted",
+        "capture_session_id",
+        "parent_job_id",
+        "job_id",
+        "lineage_sha256",
+        "source_snapshots",
+        "source_observations",
+        "publication_asserted",
         "decision_eligibility_asserted",
     }
     required_quote_columns = {
-        "source_observation_id", "revision_id", "capture_event_id", "underlying",
-        "expiry", "snapshot_ts", "recorded_at", "job_id",
-        "publication_asserted", "decision_eligibility_asserted",
+        "source_observation_id",
+        "revision_id",
+        "capture_event_id",
+        "underlying",
+        "expiry",
+        "snapshot_ts",
+        "recorded_at",
+        "job_id",
+        "publication_asserted",
+        "decision_eligibility_asserted",
     }
     if (
         not required_snapshot_columns <= snapshot_columns
@@ -485,24 +509,53 @@ def _option_chain_coverage(
     audit_job_columns = _columns(conn, "medallion_audit", "jobs")
     audit_event_columns = _columns(conn, "medallion_audit", "job_events")
     required_bronze_event_columns = {
-        "capture_event_id", "envelope_hash", "ingest_sequence", "source",
-        "capture_session_id", "source_record_id", "received_at", "recorded_at",
-        "exchange_ts", "payload", "payload_hash", "payload_format", "origin_kind",
-        "envelope_json", "first_batch_key", "first_job_id",
+        "capture_event_id",
+        "envelope_hash",
+        "ingest_sequence",
+        "source",
+        "capture_session_id",
+        "source_record_id",
+        "received_at",
+        "recorded_at",
+        "exchange_ts",
+        "payload",
+        "payload_hash",
+        "payload_format",
+        "origin_kind",
+        "envelope_json",
+        "first_batch_key",
+        "first_job_id",
     }
     required_bronze_batch_columns = {
-        "batch_key", "batch_fingerprint", "input_file_hash", "input_events",
-        "inserted_variants", "exact_retries", "conflict_variants", "last_sequence",
-        "job_id", "committed_at",
+        "batch_key",
+        "batch_fingerprint",
+        "input_file_hash",
+        "input_events",
+        "inserted_variants",
+        "exact_retries",
+        "conflict_variants",
+        "last_sequence",
+        "job_id",
+        "committed_at",
     }
     required_bronze_artifact_columns = {"artifact_hash", "artifact_bytes", "first_job_id", "recorded_at"}
     required_capture_receipt_columns = {
-        "capture_session_id", "ingestion_job_id", "manifest_sha256",
-        "segment_count", "record_count", "ingested_at",
+        "capture_session_id",
+        "ingestion_job_id",
+        "manifest_sha256",
+        "segment_count",
+        "record_count",
+        "ingested_at",
     }
     required_audit_job_columns = {
-        "job_id", "parent_job_id", "command_name", "actor_id",
-        "scope_ref", "code_revision", "config_hash", "created_at",
+        "job_id",
+        "parent_job_id",
+        "command_name",
+        "actor_id",
+        "scope_ref",
+        "code_revision",
+        "config_hash",
+        "created_at",
     }
     required_audit_event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
     incompatible = []
@@ -527,8 +580,9 @@ def _option_chain_coverage(
             "sessions": [],
         }
 
-    migrated_artifacts = conn.execute(
-        """
+    migrated_artifacts = (
+        conn.execute(
+            """
         SELECT 1
         FROM bronze.event_variants event
         WHERE event.source='native_option_chain_snapshot_artifact'
@@ -538,8 +592,10 @@ def _option_chain_coverage(
           )
         LIMIT 1
         """,
-        [underlying, as_of.astimezone(UTC)],
-    ).fetchone() is not None
+            [underlying, as_of.astimezone(UTC)],
+        ).fetchone()
+        is not None
+    )
     if migrated_artifacts:
         migration_table = "native_iv30_bronze_migrations"
         if not _table_exists(conn, "medallion_audit", migration_table):
@@ -554,9 +610,16 @@ def _option_chain_coverage(
             }
         migration_columns = _columns(conn, "medallion_audit", migration_table)
         required_migration_columns = {
-            "source_capture_event_id", "source_envelope_hash", "source_database_sha256",
-            "source_recording_fingerprint", "source_batch_fingerprint", "target_batch_key",
-            "target_batch_fingerprint", "target_first_job_id", "migration_job_id", "status",
+            "source_capture_event_id",
+            "source_envelope_hash",
+            "source_database_sha256",
+            "source_recording_fingerprint",
+            "source_batch_fingerprint",
+            "target_batch_key",
+            "target_batch_fingerprint",
+            "target_first_job_id",
+            "migration_job_id",
+            "status",
         }
         if not required_migration_columns <= migration_columns:
             return {
@@ -599,8 +662,14 @@ def _option_chain_coverage(
 
     expected_days = {session.session_date for session in sessions}
     by_day: dict[date, dict[str, Any]] = {
-        day: {"snapshot_count": 0, "quote_count": 0, "verified_snapshot_count": 0,
-              "failed_snapshot_count": 0, "capture_session_ids": set(), "reasons": []}
+        day: {
+            "snapshot_count": 0,
+            "quote_count": 0,
+            "verified_snapshot_count": 0,
+            "failed_snapshot_count": 0,
+            "capture_session_ids": set(),
+            "reasons": [],
+        }
         for day in expected_days
     }
     quote_rows = conn.execute(
@@ -632,8 +701,7 @@ def _option_chain_coverage(
         quotes_by_event[str(quote[0])].append(quote)
     snapshot_event_ids = {str(row[0]) for row in rows}
     unmatched_quote_count = sum(
-        len(items) for event_id, items in quotes_by_event.items()
-        if event_id not in snapshot_event_ids
+        len(items) for event_id, items in quotes_by_event.items() if event_id not in snapshot_event_ids
     )
 
     verified_snapshots = 0
@@ -641,10 +709,23 @@ def _option_chain_coverage(
     verified_quotes = 0
     for row in rows:
         (
-            event_id, source_observation_id, revision_id, envelope_hash, payload_hash,
-            recording_fingerprint, capture_session_id, snapshot_id, source_label,
-            snapshot_ts, row_underlying, _expiry, source_payload, _recorded_at,
-            job_id, publication_asserted, eligibility,
+            event_id,
+            source_observation_id,
+            revision_id,
+            envelope_hash,
+            payload_hash,
+            recording_fingerprint,
+            capture_session_id,
+            snapshot_id,
+            source_label,
+            snapshot_ts,
+            row_underlying,
+            _expiry,
+            source_payload,
+            _recorded_at,
+            job_id,
+            publication_asserted,
+            eligibility,
         ) = row
         if not isinstance(snapshot_ts, datetime) or snapshot_ts.tzinfo is None:
             raise ValueError("OPTION_CHAIN_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
@@ -663,10 +744,10 @@ def _option_chain_coverage(
                 or not isinstance(source_payload, (bytes, bytearray))
                 or hashlib.sha256(bytes(source_payload)).hexdigest() != payload_hash
                 or snapshot_id != payload_hash
-                or source_observation_id != hashlib.sha256(
-                    _canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id])
-                ).hexdigest()
-                or revision_id != hashlib.sha256(
+                or source_observation_id
+                != hashlib.sha256(_canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id])).hexdigest()
+                or revision_id
+                != hashlib.sha256(
                     _canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id, envelope_hash, payload_hash])
                 ).hexdigest()
             ):
@@ -688,7 +769,7 @@ def _option_chain_coverage(
             )
             expected_quote_ids: set[tuple[str, str]] = set()
             for raw_record in derived:
-                record = json.loads(raw_record)
+                record = loads(raw_record)
                 ordinal = record["source_ordinal"]
                 expected_quote_ids.add(
                     (
@@ -696,19 +777,21 @@ def _option_chain_coverage(
                             _canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id, ordinal])
                         ).hexdigest(),
                         hashlib.sha256(
-                            _canonical([
-                                NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id,
-                                envelope_hash, payload_hash, ordinal,
-                            ])
+                            _canonical(
+                                [
+                                    NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
+                                    event_id,
+                                    envelope_hash,
+                                    payload_hash,
+                                    ordinal,
+                                ]
+                            )
                         ).hexdigest(),
                     )
                 )
             actual_quotes = quotes_by_event.get(str(event_id), [])
             actual_quote_ids = {(str(item[1]), str(item[2])) for item in actual_quotes}
-            if (
-                actual_quote_ids != expected_quote_ids
-                or any(str(item[3]) != str(job_id) for item in actual_quotes)
-            ):
+            if actual_quote_ids != expected_quote_ids or any(str(item[3]) != str(job_id) for item in actual_quotes):
                 raise ValueError("OPTION_CHAIN_SILVER_QUOTE_REVISION_SET_MISMATCH")
             receipt = conn.execute(
                 """
@@ -765,7 +848,7 @@ def _option_chain_coverage(
             verified_snapshots += 1
             verified_quotes += len(expected_quote_ids)
             report["verified_snapshot_count"] += 1
-        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        except (ValueError, TypeError, KeyError, JSONDecodeError) as exc:
             failed_snapshots += 1
             report["failed_snapshot_count"] += 1
             report["reasons"].append(str(exc)[:160])
@@ -796,8 +879,7 @@ def _option_chain_coverage(
         "verified_quote_count": verified_quotes,
         "failed_snapshot_count": failed_snapshots,
         "all_observed_snapshots_replay_verified": (
-            bool(rows) and failed_snapshots == 0 and verified_snapshots == len(rows)
-            and unmatched_quote_count == 0
+            bool(rows) and failed_snapshots == 0 and verified_snapshots == len(rows) and unmatched_quote_count == 0
         ),
         "capture_completeness_asserted": False,
         "missing_sessions_are_diagnostic_only": True,
@@ -810,8 +892,10 @@ def _option_chain_coverage(
             "decision_eligibility_asserted": False,
         },
         "reason": (
-            None if rows and failed_snapshots == 0 and unmatched_quote_count == 0
-            else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS" if not rows and total_quotes == 0
+            None
+            if rows and failed_snapshots == 0 and unmatched_quote_count == 0
+            else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS"
+            if not rows and total_quotes == 0
             else "NATIVE_OPTION_QUOTES_WITHOUT_MATCHING_SILVER_SNAPSHOT"
             if unmatched_quote_count
             else "ONE_OR_MORE_NATIVE_OPTION_CHAIN_SNAPSHOTS_FAILED_REPLAY_OR_LINEAGE"
@@ -830,7 +914,6 @@ def _option_chain_coverage(
             for day, item in sorted(by_day.items())
         ],
     }
-
 
 
 def _native_iv30_coverage(
@@ -870,23 +953,52 @@ def _native_iv30_coverage(
 
     required_columns = {
         ("bronze", "event_variants"): {
-            "capture_event_id", "envelope_hash", "source", "capture_session_id",
-            "source_record_id", "received_at", "recorded_at", "exchange_ts",
-            "payload", "payload_hash", "payload_format", "origin_kind",
-            "envelope_json", "first_batch_key", "first_job_id", "ingest_sequence",
+            "capture_event_id",
+            "envelope_hash",
+            "source",
+            "capture_session_id",
+            "source_record_id",
+            "received_at",
+            "recorded_at",
+            "exchange_ts",
+            "payload",
+            "payload_hash",
+            "payload_format",
+            "origin_kind",
+            "envelope_json",
+            "first_batch_key",
+            "first_job_id",
+            "ingest_sequence",
         },
         ("bronze", "ingest_batches"): {
-            "batch_key", "batch_fingerprint", "input_file_hash", "input_events",
-            "inserted_variants", "exact_retries", "conflict_variants",
-            "last_sequence", "job_id", "committed_at",
+            "batch_key",
+            "batch_fingerprint",
+            "input_file_hash",
+            "input_events",
+            "inserted_variants",
+            "exact_retries",
+            "conflict_variants",
+            "last_sequence",
+            "job_id",
+            "committed_at",
         },
         ("bronze", "input_artifacts"): {"artifact_hash", "artifact_bytes", "first_job_id", "recorded_at"},
         ("medallion_audit", "jobs"): {
-            "job_id", "parent_job_id", "command_name", "actor_id", "scope_ref",
-            "code_revision", "config_hash", "created_at",
+            "job_id",
+            "parent_job_id",
+            "command_name",
+            "actor_id",
+            "scope_ref",
+            "code_revision",
+            "config_hash",
+            "created_at",
         },
         ("medallion_audit", "job_events"): {
-            "job_id", "event_index", "state", "recorded_at", "reason_code",
+            "job_id",
+            "event_index",
+            "state",
+            "recorded_at",
+            "reason_code",
         },
     }
     incompatible_tables = sorted(
@@ -929,9 +1041,8 @@ def _native_iv30_coverage(
         "audit_job_id",
         "recorded_at",
     }
-    freeze_schema_compatible = (
-        freeze_table_present
-        and required_freeze_columns <= _columns(conn, "silver", "rbi_session_rate_freezes")
+    freeze_schema_compatible = freeze_table_present and required_freeze_columns <= _columns(
+        conn, "silver", "rbi_session_rate_freezes"
     )
     receipt_table_present = _table_exists(conn, "medallion_audit", "native_iv30_surface_migrations")
     receipt_schema_compatible = False
@@ -994,7 +1105,7 @@ def _native_iv30_coverage(
             if not isinstance(body_value, (bytes, bytearray)):
                 raise ValueError("NATIVE_IV30_SURFACE_BODY_INVALID")
             raw = bytes(body_value)
-            document = json.loads(raw)
+            document = loads(raw)
             if not isinstance(document, dict):
                 raise ValueError("NATIVE_IV30_SURFACE_DOCUMENT_INVALID")
             bundle_document = document.get("bundle")
@@ -1048,7 +1159,7 @@ def _native_iv30_coverage(
             rate_digest = str(rate_artifact[1])
             if _sha(rate_raw) != rate_digest:
                 raise ValueError("NATIVE_IV30_RATE_ARTIFACT_HASH_MISMATCH")
-            rate_document = json.loads(rate_raw)
+            rate_document = loads(rate_raw)
             if (
                 not isinstance(rate_document, dict)
                 or rate_document.get("kind") != "rate"
@@ -1056,19 +1167,18 @@ def _native_iv30_coverage(
                 or not rate_document["data"]
             ):
                 raise ValueError("NATIVE_IV30_RATE_ARTIFACT_INVALID")
-            rate_sources = {
-                item.get("source")
-                for item in rate_document["data"].values()
-                if isinstance(item, dict)
-            }
+            rate_sources = {item.get("source") for item in rate_document["data"].values() if isinstance(item, dict)}
             uses_rbi_proxy = bool(rate_sources) and all(
                 isinstance(source, str) and source.startswith("RBI_91D_TBILL_PRIMARY_AUCTION:")
                 for source in rate_sources
             )
-            if any(
-                not isinstance(source, str) or source.startswith("RBI_91D_TBILL_PRIMARY_AUCTION:")
-                for source in rate_sources
-            ) and not uses_rbi_proxy:
+            if (
+                any(
+                    not isinstance(source, str) or source.startswith("RBI_91D_TBILL_PRIMARY_AUCTION:")
+                    for source in rate_sources
+                )
+                and not uses_rbi_proxy
+            ):
                 raise ValueError("NATIVE_IV30_RATE_SOURCE_FAMILY_MIXED_OR_INVALID")
 
             # This call checks the exact Silver body, digest and successful audit job.
@@ -1097,22 +1207,43 @@ def _native_iv30_coverage(
                     if not _table_exists(conn, "medallion_audit", "native_iv30_bronze_migrations"):
                         raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPTS_MISSING")
                     migration_columns = _columns(conn, "medallion_audit", "native_iv30_bronze_migrations")
-                    if not {
-                        "source_database_sha256", "source_capture_event_id", "source_envelope_hash",
-                        "source_recording_fingerprint", "source_batch_key", "source_batch_fingerprint",
-                        "source_first_job_id", "source_recorded_at", "source_ingest_sequence",
-                        "source_batch_committed_at", "target_batch_key", "target_batch_fingerprint",
-                        "target_first_job_id", "migration_job_id", "status", "migrated_at",
-                    } <= migration_columns:
+                    if (
+                        not {
+                            "source_database_sha256",
+                            "source_capture_event_id",
+                            "source_envelope_hash",
+                            "source_recording_fingerprint",
+                            "source_batch_key",
+                            "source_batch_fingerprint",
+                            "source_first_job_id",
+                            "source_recorded_at",
+                            "source_ingest_sequence",
+                            "source_batch_committed_at",
+                            "target_batch_key",
+                            "target_batch_fingerprint",
+                            "target_first_job_id",
+                            "migration_job_id",
+                            "status",
+                            "migrated_at",
+                        }
+                        <= migration_columns
+                    ):
                         raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPT_SCHEMA_MISMATCH")
                 else:
                     if not _table_exists(conn, "medallion_audit", "capture_session_receipts"):
                         raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPTS_MISSING")
                     capture_columns = _columns(conn, "medallion_audit", "capture_session_receipts")
-                    if not {
-                        "capture_session_id", "ingestion_job_id", "manifest_sha256",
-                        "segment_count", "record_count", "ingested_at",
-                    } <= capture_columns:
+                    if (
+                        not {
+                            "capture_session_id",
+                            "ingestion_job_id",
+                            "manifest_sha256",
+                            "segment_count",
+                            "record_count",
+                            "ingested_at",
+                        }
+                        <= capture_columns
+                    ):
                         raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPT_SCHEMA_MISMATCH")
                 fingerprint, payload = read_recording_owner(
                     conn,
@@ -1238,7 +1369,7 @@ def _native_iv30_coverage(
             IndexError,
             OverflowError,
             AttributeError,
-            json.JSONDecodeError,
+            JSONDecodeError,
         ) as exc:
             failed += 1
             if current_report is not None:
@@ -1255,12 +1386,8 @@ def _native_iv30_coverage(
             and report["failed_surface_count"] == 0
             and report["verified_surface_count"] == report["surface_count"]
         )
-    sessions_without_surfaces = [
-        day.isoformat() for day, report in by_day.items() if report["surface_count"] == 0
-    ]
-    all_verified = (
-        observed > 0 and failed == 0 and verified == observed and unrelated_or_malformed == 0
-    )
+    sessions_without_surfaces = [day.isoformat() for day, report in by_day.items() if report["surface_count"] == 0]
+    all_verified = observed > 0 and failed == 0 and verified == observed and unrelated_or_malformed == 0
     all_freezes_verified = rbi_proxy_count > 0 and failed_freezes == 0 and verified_freezes == rbi_proxy_count
     reason = (
         None
@@ -1291,9 +1418,7 @@ def _native_iv30_coverage(
         "failed_rbi_session_freeze_count": failed_freezes,
         "all_observed_rbi_proxy_freezes_verified": all_freezes_verified,
         "surface_migration_receipt_table_present": receipt_table_present,
-        "surface_migration_receipt_schema_compatible": (
-            receipt_schema_compatible if receipt_table_present else None
-        ),
+        "surface_migration_receipt_schema_compatible": (receipt_schema_compatible if receipt_table_present else None),
         "surface_migration_receipt_failure_count": migration_receipt_failures,
         "validation_scope": {
             "exact_silver_surface_body_digest_and_audit_job": True,
@@ -1324,25 +1449,28 @@ def _native_iv30_coverage(
     }
 
 
-
-
-def _verify_india_vix_file_source(
-    conn: Any, *, rows: list[dict[str, Any]], file_sha256: str
-) -> None:
+def _verify_india_vix_file_source(conn: Any, *, rows: list[dict[str, Any]], file_sha256: str) -> None:
     """Verify the pinned VIX file bytes and each selected Bronze/Silver source row."""
     required = {
-        ("silver", "india_vix_eod_history"), ("bronze", "event_variants"),
-        ("bronze", "input_artifacts"), ("medallion_audit", "jobs"),
+        ("silver", "india_vix_eod_history"),
+        ("bronze", "event_variants"),
+        ("bronze", "input_artifacts"),
+        ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
     }
     missing = [f"{s}.{t}" for s, t in required if not _table_exists(conn, s, t)]
     if missing:
         raise ValueError("INDIA_VIX_SOURCE_TABLES_MISSING:" + ",".join(missing))
     columns = _columns(conn, "silver", "india_vix_eod_history")
-    if not {
-        "trade_date", "source_file_sha256", "normalize_job_id",
-        "decision_eligibility_asserted",
-    } <= columns:
+    if (
+        not {
+            "trade_date",
+            "source_file_sha256",
+            "normalize_job_id",
+            "decision_eligibility_asserted",
+        }
+        <= columns
+    ):
         raise ValueError("INDIA_VIX_SILVER_SCHEMA_MISMATCH")
     artifacts = conn.execute(
         "SELECT artifact_bytes,first_job_id FROM bronze.input_artifacts WHERE artifact_hash=?",
@@ -1353,15 +1481,10 @@ def _verify_india_vix_file_source(
     raw = bytes(artifacts[0][0])
     if _sha(raw) != file_sha256:
         raise ValueError("INDIA_VIX_SOURCE_ARTIFACT_HASH_MISMATCH")
-    parsed = {
-        date.fromisoformat(str(row["trade_date"])): row
-        for row in medallion_india_vix_history.parse_csv(raw)
-    }
+    parsed = {date.fromisoformat(str(row["trade_date"])): row for row in medallion_india_vix_history.parse_csv(raw)}
 
     def job_ok(job_id: str, command: str) -> bool:
-        job = conn.execute(
-            "SELECT command_name FROM medallion_audit.jobs WHERE job_id=?", [job_id]
-        ).fetchall()
+        job = conn.execute("SELECT command_name FROM medallion_audit.jobs WHERE job_id=?", [job_id]).fetchall()
         states = conn.execute(
             "SELECT state FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index",
             [job_id],
@@ -1391,15 +1514,24 @@ def _verify_india_vix_file_source(
         if len(events) != 1:
             raise ValueError("INDIA_VIX_BRONZE_EVENT_MISSING_OR_AMBIGUOUS")
         (
-            source, capture_session, source_record, payload_format, origin,
-            capture_job, envelope, payload_hash, raw_payload,
+            source,
+            capture_session,
+            source_record,
+            payload_format,
+            origin,
+            capture_job,
+            envelope,
+            payload_hash,
+            raw_payload,
         ) = events[0]
         payload = bytes(raw_payload)
-        expected_payload = medallion_india_vix_history._json({
-            "version": medallion_india_vix_history.VERSION,
-            "source_file_sha256": file_sha256,
-            "row": source_row,
-        })
+        expected_payload = medallion_india_vix_history._json(
+            {
+                "version": medallion_india_vix_history.VERSION,
+                "source_file_sha256": file_sha256,
+                "row": source_row,
+            }
+        )
         if (
             source != medallion_india_vix_history.SOURCE
             or capture_session != "india-vix-csv:" + file_sha256
@@ -1428,7 +1560,11 @@ def _verify_india_vix_file_source(
 
 
 def _institutional_regime_source_replay(
-    conn: Any, *, underlying: str, build_id: str, calendar: NSETradingCalendar,
+    conn: Any,
+    *,
+    underlying: str,
+    build_id: str,
+    calendar: NSETradingCalendar,
     vix_verified_cache: set[tuple[str, tuple[date, ...]]],
 ) -> dict[str, Any]:
     """Replay one immutable regime Gold build and its four source-family pins."""
@@ -1444,9 +1580,7 @@ def _institutional_regime_source_replay(
         raise ValueError("INSTITUTIONAL_REGIME_AS_OF_NOT_AWARE")
     cutoff = cutoff.astimezone(UTC)
 
-    surface, rr25_rows = medallion_regime_assembler._surface_records(
-        conn, underlying=underlying, as_of=cutoff
-    )
+    surface, rr25_rows = medallion_regime_assembler._surface_records(conn, underlying=underlying, as_of=cutoff)
     result = surface["result"]
     bars, daily_manifest = medallion_regime_assembler._daily_bars(
         conn, underlying=underlying, as_of=cutoff, calendar=calendar
@@ -1465,26 +1599,26 @@ def _institutional_regime_source_replay(
         vix_verified_cache.add(cache_key)
 
     rr25_history = tuple(
-        DailyValue(date.fromisoformat(str(row["session"])), float(row["rr25"]), "surface_rr25")
-        for row in rr25_rows
+        DailyValue(date.fromisoformat(str(row["session"])), float(row["rr25"]), "surface_rr25") for row in rr25_rows
     )
-    expected_inputs = medallion_regime_gold._plain({
-        "as_of": cutoff,
-        "surface_time": surface["surface_time"],
-        "iv30": float(result["iv30"]["iv"]),
-        "iv90": float(result["iv90"]["iv"]),
-        "iv30_source": "internal_cm",
-        "eod_iv_close": DailyValue(vix_rows[-1]["trade_date"], float(vix_rows[-1]["close"]), "india_vix_eod"),
-        "eod_iv_history": tuple(
-            DailyValue(row["trade_date"], float(row["close"]), "india_vix_eod")
-            for row in vix_rows[:-1]
-        ),
-        "rr25": float(result["rr25"]),
-        "rr25_source": "surface_rr25",
-        "rr25_history": rr25_history,
-        "previous_close": previous_close,
-        "latest_close": latest_close,
-    })
+    expected_inputs = medallion_regime_gold._plain(
+        {
+            "as_of": cutoff,
+            "surface_time": surface["surface_time"],
+            "iv30": float(result["iv30"]["iv"]),
+            "iv90": float(result["iv90"]["iv"]),
+            "iv30_source": "internal_cm",
+            "eod_iv_close": DailyValue(vix_rows[-1]["trade_date"], float(vix_rows[-1]["close"]), "india_vix_eod"),
+            "eod_iv_history": tuple(
+                DailyValue(row["trade_date"], float(row["close"]), "india_vix_eod") for row in vix_rows[:-1]
+            ),
+            "rr25": float(result["rr25"]),
+            "rr25_source": "surface_rr25",
+            "rr25_history": rr25_history,
+            "previous_close": previous_close,
+            "latest_close": latest_close,
+        }
+    )
     expected_pins = {
         "native_surface_recording": surface["sha256"],
         "india_vix_history_file": vix_hash,
@@ -1509,35 +1643,64 @@ def _institutional_regime_source_replay(
 
 
 def _institutional_regime_coverage(
-    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
+    conn: Any,
+    *,
+    underlying: str,
+    sessions: list[Any],
+    as_of: datetime,
     calendar: NSETradingCalendar,
 ) -> dict[str, Any]:
     """Verify observed regime Gold builds; absent build sessions are diagnostic only."""
     required = {
-        ("gold", "institutional_regime_builds"), ("medallion_audit", "jobs"),
-        ("medallion_audit", "job_events"), ("silver", "market_candles_1m"),
-        ("silver", "india_vix_eod_history"), ("silver", "s2_surface_variants"),
-        ("bronze", "event_variants"), ("bronze", "input_artifacts"),
+        ("gold", "institutional_regime_builds"),
+        ("medallion_audit", "jobs"),
+        ("medallion_audit", "job_events"),
+        ("silver", "market_candles_1m"),
+        ("silver", "india_vix_eod_history"),
+        ("silver", "s2_surface_variants"),
+        ("bronze", "event_variants"),
+        ("bronze", "input_artifacts"),
     }
     missing = sorted(f"{schema}.{table}" for schema, table in required if not _table_exists(conn, schema, table))
     if missing:
         return {
-            "source_available": False, "schema_compatible": False,
-            "all_observed_builds_replay_verified": False, "source_completeness_asserted": False,
-            "missing_tables": missing, "reason": "INSTITUTIONAL_REGIME_GOLD_OR_SOURCE_TABLES_UNAVAILABLE",
+            "source_available": False,
+            "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "missing_tables": missing,
+            "reason": "INSTITUTIONAL_REGIME_GOLD_OR_SOURCE_TABLES_UNAVAILABLE",
             "sessions": [],
         }
     columns = {
-        "build_id", "version", "classifier_version", "underlying", "market_as_of", "as_of",
-        "knowledge_cutoff", "evaluated_at", "source_manifest_sha256", "source_pins",
-        "classifier_inputs", "payload", "payload_sha256", "available", "regime_label",
-        "job_id", "published_at", "publication_asserted", "decision_eligibility_asserted",
+        "build_id",
+        "version",
+        "classifier_version",
+        "underlying",
+        "market_as_of",
+        "as_of",
+        "knowledge_cutoff",
+        "evaluated_at",
+        "source_manifest_sha256",
+        "source_pins",
+        "classifier_inputs",
+        "payload",
+        "payload_sha256",
+        "available",
+        "regime_label",
+        "job_id",
+        "published_at",
+        "publication_asserted",
+        "decision_eligibility_asserted",
     }
     if not columns <= _columns(conn, "gold", "institutional_regime_builds"):
         return {
-            "source_available": True, "schema_compatible": False,
-            "all_observed_builds_replay_verified": False, "source_completeness_asserted": False,
-            "reason": "INSTITUTIONAL_REGIME_GOLD_SCHEMA_MISMATCH", "sessions": [],
+            "source_available": True,
+            "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "INSTITUTIONAL_REGIME_GOLD_SCHEMA_MISMATCH",
+            "sessions": [],
         }
     start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
     end_at = datetime.combine(sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC)
@@ -1547,15 +1710,21 @@ def _institutional_regime_coverage(
         """
         SELECT count(*) FROM gold.institutional_regime_builds
         WHERE underlying=? AND market_as_of>=? AND market_as_of<? AND published_at<=?
-        """, params,
+        """,
+        params,
     ).fetchone()
     count = int(candidate[0]) if candidate else 0
     if count > MAX_INSTITUTIONAL_REGIME_BUILDS:
         return {
-            "source_available": True, "schema_compatible": True, "build_query_bounded": False,
-            "candidate_build_count": count, "max_build_count": MAX_INSTITUTIONAL_REGIME_BUILDS,
-            "all_observed_builds_replay_verified": False, "source_completeness_asserted": False,
-            "reason": "INSTITUTIONAL_REGIME_BUILD_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+            "source_available": True,
+            "schema_compatible": True,
+            "build_query_bounded": False,
+            "candidate_build_count": count,
+            "max_build_count": MAX_INSTITUTIONAL_REGIME_BUILDS,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "INSTITUTIONAL_REGIME_BUILD_QUERY_ROW_BOUND_EXCEEDED",
+            "sessions": [],
         }
     rows = conn.execute(
         """
@@ -1564,7 +1733,8 @@ def _institutional_regime_coverage(
         FROM gold.institutional_regime_builds
         WHERE underlying=? AND market_as_of>=? AND market_as_of<? AND published_at<=?
         ORDER BY market_as_of,build_id
-        """, params,
+        """,
+        params,
     ).fetchall()
     by_day: dict[date, dict[str, Any]] = {
         item.session_date: {
@@ -1593,19 +1763,26 @@ def _institutional_regime_coverage(
         report["build_ids"].append(str(build_id))
         try:
             if (
-                publication is not False or eligible is not False
-                or not isinstance(build_as_of, datetime) or build_as_of.tzinfo is None
+                publication is not False
+                or eligible is not False
+                or not isinstance(build_as_of, datetime)
+                or build_as_of.tzinfo is None
                 or build_as_of.astimezone(UTC) > cutoff
                 or market.astimezone(UTC) > build_as_of.astimezone(UTC)
-                or not isinstance(knowledge, datetime) or knowledge.tzinfo is None
+                or not isinstance(knowledge, datetime)
+                or knowledge.tzinfo is None
                 or knowledge.astimezone(UTC) > cutoff
-                or not isinstance(published, datetime) or published.tzinfo is None
+                or not isinstance(published, datetime)
+                or published.tzinfo is None
                 or published.astimezone(UTC) > cutoff
             ):
                 raise ValueError("INSTITUTIONAL_REGIME_BUILD_POINT_IN_TIME_OR_AUTHORITY_INVALID")
             _institutional_regime_source_replay(
-                conn, underlying=underlying, build_id=str(build_id),
-                calendar=calendar, vix_verified_cache=vix_cache,
+                conn,
+                underlying=underlying,
+                build_id=str(build_id),
+                calendar=calendar,
+                vix_verified_cache=vix_cache,
             )
             report["verified_build_count"] += 1
             verified += 1
@@ -1617,14 +1794,23 @@ def _institutional_regime_coverage(
         report["build_ids"] = sorted(report["build_ids"])
         report["reasons"] = sorted(set(report["reasons"]))
     all_verified = observed > 0 and failed == 0 and verified == observed
-    reason = None if all_verified else (
-        "NO_INSTITUTIONAL_REGIME_GOLD_BUILDS" if observed == 0
-        else "ONE_OR_MORE_INSTITUTIONAL_REGIME_BUILDS_OR_SOURCE_PINS_FAILED_REPLAY"
+    reason = (
+        None
+        if all_verified
+        else (
+            "NO_INSTITUTIONAL_REGIME_GOLD_BUILDS"
+            if observed == 0
+            else "ONE_OR_MORE_INSTITUTIONAL_REGIME_BUILDS_OR_SOURCE_PINS_FAILED_REPLAY"
+        )
     )
     return {
-        "source_available": True, "schema_compatible": True, "build_query_bounded": True,
-        "candidate_build_count": count, "observed_build_count": observed,
-        "verified_build_count": verified, "failed_build_count": failed,
+        "source_available": True,
+        "schema_compatible": True,
+        "build_query_bounded": True,
+        "candidate_build_count": count,
+        "observed_build_count": observed,
+        "verified_build_count": verified,
+        "failed_build_count": failed,
         "all_observed_builds_replay_verified": all_verified,
         "source_completeness_asserted": False,
         "missing_build_sessions": [day.isoformat() for day, item in by_day.items() if not item["build_count"]],
@@ -1638,12 +1824,8 @@ def _institutional_regime_coverage(
             "decision_eligibility_asserted": False,
         },
         "reason": reason,
-        "sessions": [
-            {"session": day.isoformat(), **item} for day, item in by_day.items()
-        ],
+        "sessions": [{"session": day.isoformat(), **item} for day, item in by_day.items()],
     }
-
-
 
 
 MAX_HISTORICAL_FEATURE_GOLD_BUILDS = 5_000
@@ -1653,13 +1835,24 @@ READ_ONLY_REPLAY_REVISION = "read-only-exact-replay"
 
 
 def _verify_feature_gold_audit(
-    conn: Any, *, job_id: str, command: str, scope_ref: str,
-    manifest_sha256: str, published_at: datetime,
+    conn: Any,
+    *,
+    job_id: str,
+    command: str,
+    scope_ref: str,
+    manifest_sha256: str,
+    published_at: datetime,
 ) -> None:
     """Verify the publication job and exact successful event sequence without writes."""
     job_columns = {
-        "job_id", "command_name", "actor_id", "scope_ref", "code_revision",
-        "config_hash", "parent_job_id", "created_at",
+        "job_id",
+        "command_name",
+        "actor_id",
+        "scope_ref",
+        "code_revision",
+        "config_hash",
+        "parent_job_id",
+        "created_at",
     }
     event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
     if (
@@ -1688,38 +1881,35 @@ def _verify_feature_gold_audit(
     job = jobs[0]
     if (
         job[0] != command
-        or not isinstance(job[1], str) or not job[1]
+        or not isinstance(job[1], str)
+        or not job[1]
         or job[2] != scope_ref
-        or not isinstance(job[3], str) or not job[3]
+        or not isinstance(job[3], str)
+        or not job[3]
         or job[4] != manifest_sha256
         or job[5] is not None
-        or [
-            (event[0], event[1], event[3]) for event in events
-        ] != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+        or [(event[0], event[1], event[3]) for event in events]
+        != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
     ):
         raise ValueError("FEATURE_GOLD_AUDIT_LINEAGE_MISMATCH")
     clocks = [job[6], events[0][2], events[1][2], published_at, events[2][2]]
     if any(
-        not isinstance(clock, datetime) or clock.tzinfo is None or clock.utcoffset() is None
-        for clock in clocks
+        not isinstance(clock, datetime) or clock.tzinfo is None or clock.utcoffset() is None for clock in clocks
     ) or clocks != sorted(clocks):
         raise ValueError("FEATURE_GOLD_AUDIT_CLOCK_INVALID")
 
 
-
-
 def _verify_feature_candle_source_lineage(
-    conn: Any, source_pins: object, verified_cache: set[str],
+    conn: Any,
+    source_pins: object,
+    verified_cache: set[str],
 ) -> int:
     """Verify pinned Silver normalization jobs, caching immutable successful job IDs."""
     if not isinstance(source_pins, list):
         raise ValueError("FEATURE_GOLD_SOURCE_PINS_INVALID")
     job_ids: set[str] = set()
     for pin in source_pins:
-        if (
-            not isinstance(pin, list) or len(pin) != 11
-            or any(not isinstance(value, str) for value in pin)
-        ):
+        if not isinstance(pin, list) or len(pin) != 11 or any(not isinstance(value, str) for value in pin):
             raise ValueError("FEATURE_GOLD_SOURCE_PIN_ROW_INVALID")
         job_ids.add(pin[10])
     if not job_ids:
@@ -1727,7 +1917,7 @@ def _verify_feature_candle_source_lineage(
     pending = sorted(job_ids - verified_cache)
     verified: set[str] = set()
     for offset in range(0, len(pending), 500):
-        batch = pending[offset:offset + 500]
+        batch = pending[offset : offset + 500]
         placeholders = ",".join("?" for _ in batch)
         rows = conn.execute(
             f"""
@@ -1761,18 +1951,37 @@ def _verify_feature_candle_source_lineage(
 
 
 def _historical_feature_gold_coverage(
-    conn: Any, *, family: str, underlying: str, sessions: list[Any],
-    as_of: datetime, instrument_token: int | None, calendar: NSETradingCalendar,
+    conn: Any,
+    *,
+    family: str,
+    underlying: str,
+    sessions: list[Any],
+    as_of: datetime,
+    instrument_token: int | None,
+    calendar: NSETradingCalendar,
 ) -> dict[str, Any]:
     """Replay observed spot, MTF or HAR-RV Gold builds against exact Silver inputs."""
     specs: dict[str, dict[str, Any]] = {
         "spot_features": {
             "table": "spot_feature_builds",
             "required": {
-                "build_id", "version", "symbol", "instrument_token", "session_date", "market_as_of",
-                "as_of", "evaluated_at", "source_manifest_sha256", "source_pins",
-                "payload", "payload_sha256", "source_row_count", "daily_session_count",
-                "job_id", "published_at", "decision_eligibility_asserted",
+                "build_id",
+                "version",
+                "symbol",
+                "instrument_token",
+                "session_date",
+                "market_as_of",
+                "as_of",
+                "evaluated_at",
+                "source_manifest_sha256",
+                "source_pins",
+                "payload",
+                "payload_sha256",
+                "source_row_count",
+                "daily_session_count",
+                "job_id",
+                "published_at",
+                "decision_eligibility_asserted",
             },
             "command": medallion_spot_features_gold.COMMAND,
             "read": medallion_spot_features_gold.read_spot_features_gold,
@@ -1781,10 +1990,23 @@ def _historical_feature_gold_coverage(
         "multi_timeframe": {
             "table": "multi_timeframe_builds",
             "required": {
-                "build_id", "version", "symbol", "instrument_token", "timeframes", "market_as_of",
-                "as_of", "knowledge_cutoff", "evaluated_at", "source_manifest_sha256",
-                "source_pins", "payload", "payload_sha256", "source_row_count", "job_id",
-                "published_at", "decision_eligibility_asserted",
+                "build_id",
+                "version",
+                "symbol",
+                "instrument_token",
+                "timeframes",
+                "market_as_of",
+                "as_of",
+                "knowledge_cutoff",
+                "evaluated_at",
+                "source_manifest_sha256",
+                "source_pins",
+                "payload",
+                "payload_sha256",
+                "source_row_count",
+                "job_id",
+                "published_at",
+                "decision_eligibility_asserted",
             },
             "command": medallion_multi_timeframe_gold.COMMAND,
             "read": medallion_multi_timeframe_gold.read_multi_timeframe_gold,
@@ -1793,11 +2015,24 @@ def _historical_feature_gold_coverage(
         "har_rv": {
             "table": "har_rv_builds_v2",
             "required": {
-                "build_id", "version", "symbol", "instrument_token", "market_as_of", "as_of",
-                "knowledge_cutoff", "evaluated_at", "source_manifest_sha256",
-                "source_pins", "payload", "payload_sha256", "source_row_count",
-                "daily_observation_count", "complete_session_count", "job_id",
-                "published_at", "decision_eligibility_asserted",
+                "build_id",
+                "version",
+                "symbol",
+                "instrument_token",
+                "market_as_of",
+                "as_of",
+                "knowledge_cutoff",
+                "evaluated_at",
+                "source_manifest_sha256",
+                "source_pins",
+                "payload",
+                "payload_sha256",
+                "source_row_count",
+                "daily_observation_count",
+                "complete_session_count",
+                "job_id",
+                "published_at",
+                "decision_eligibility_asserted",
             },
             "command": medallion_har_rv_gold.COMMAND,
             "read": medallion_har_rv_gold.read_har_rv_gold,
@@ -1810,124 +2045,165 @@ def _historical_feature_gold_coverage(
     table = str(spec["table"])
     if not _table_exists(conn, "gold", table):
         return {
-            "source_available": False, "schema_compatible": False,
+            "source_available": False,
+            "schema_compatible": False,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
             "reason": "FEATURE_GOLD_TABLE_NOT_PRESENT",
-            "missing_tables": [f"gold.{table}"], "sessions": [],
+            "missing_tables": [f"gold.{table}"],
+            "sessions": [],
         }
     columns = _columns(conn, "gold", table)
     if not set(spec["required"]) <= columns:
         return {
-            "source_available": True, "schema_compatible": False,
+            "source_available": True,
+            "schema_compatible": False,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "FEATURE_GOLD_TABLE_SCHEMA_MISMATCH", "sessions": [],
+            "reason": "FEATURE_GOLD_TABLE_SCHEMA_MISMATCH",
+            "sessions": [],
         }
     if not _table_exists(conn, "silver", "market_candles_1m"):
         return {
-            "source_available": False, "schema_compatible": False,
+            "source_available": False,
+            "schema_compatible": False,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
             "reason": "SILVER_MARKET_CANDLES_1M_NOT_PRESENT",
-            "missing_tables": ["silver.market_candles_1m"], "sessions": [],
+            "missing_tables": ["silver.market_candles_1m"],
+            "sessions": [],
         }
     required_silver = {
-        "source_observation_id", "revision_id", "payload_hash", "capture_event_id",
-        "envelope_hash", "capture_session_id", "source_record_id", "candle_ts",
-        "received_at", "recorded_at", "job_id", "source_payload", "symbol",
-        "instrument_token", "interval", "source", "origin_kind", "publication_asserted",
-        "decision_eligibility_asserted", "open", "high", "low", "close", "volume",
+        "source_observation_id",
+        "revision_id",
+        "payload_hash",
+        "capture_event_id",
+        "envelope_hash",
+        "capture_session_id",
+        "source_record_id",
+        "candle_ts",
+        "received_at",
+        "recorded_at",
+        "job_id",
+        "source_payload",
+        "symbol",
+        "instrument_token",
+        "interval",
+        "source",
+        "origin_kind",
+        "publication_asserted",
+        "decision_eligibility_asserted",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
     }
     if not required_silver <= _columns(conn, "silver", "market_candles_1m"):
         return {
-            "source_available": True, "schema_compatible": False,
+            "source_available": True,
+            "schema_compatible": False,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "SILVER_MARKET_CANDLES_1M_SCHEMA_MISMATCH", "sessions": [],
+            "reason": "SILVER_MARKET_CANDLES_1M_SCHEMA_MISMATCH",
+            "sessions": [],
         }
-    if not (
-        _table_exists(conn, "medallion_audit", "jobs")
-        and _table_exists(conn, "medallion_audit", "job_events")
-    ):
+    if not (_table_exists(conn, "medallion_audit", "jobs") and _table_exists(conn, "medallion_audit", "job_events")):
         return {
-            "source_available": True, "schema_compatible": True,
+            "source_available": True,
+            "schema_compatible": True,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "FEATURE_GOLD_AUDIT_TABLES_NOT_PRESENT", "sessions": [],
+            "reason": "FEATURE_GOLD_AUDIT_TABLES_NOT_PRESENT",
+            "sessions": [],
         }
 
     audit_job_columns = {
-        "job_id", "command_name", "actor_id", "scope_ref", "code_revision",
-        "config_hash", "parent_job_id", "created_at",
+        "job_id",
+        "command_name",
+        "actor_id",
+        "scope_ref",
+        "code_revision",
+        "config_hash",
+        "parent_job_id",
+        "created_at",
     }
     audit_event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
-    if (
-        not audit_job_columns <= _columns(conn, "medallion_audit", "jobs")
-        or not audit_event_columns <= _columns(conn, "medallion_audit", "job_events")
+    if not audit_job_columns <= _columns(conn, "medallion_audit", "jobs") or not audit_event_columns <= _columns(
+        conn, "medallion_audit", "job_events"
     ):
         return {
-            "source_available": True, "schema_compatible": False,
+            "source_available": True,
+            "schema_compatible": False,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "FEATURE_GOLD_AUDIT_SCHEMA_MISMATCH", "sessions": [],
+            "reason": "FEATURE_GOLD_AUDIT_SCHEMA_MISMATCH",
+            "sessions": [],
         }
 
     start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
-    end_at = datetime.combine(
-        sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST
-    ).astimezone(UTC)
+    end_at = datetime.combine(sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC)
     cutoff = as_of.astimezone(UTC)
     base_where = "symbol=? AND market_as_of>=? AND market_as_of<? AND published_at<=?"
     base_params: list[object] = [underlying, start_at, end_at, cutoff]
     token_rows = conn.execute(
-        f'SELECT DISTINCT instrument_token FROM "gold"."{table}" WHERE {base_where} '
-        "ORDER BY instrument_token",
+        f'SELECT DISTINCT instrument_token FROM "gold"."{table}" WHERE {base_where} ORDER BY instrument_token',
         base_params,
     ).fetchall()
     tokens = [int(row[0]) for row in token_rows]
     if instrument_token is None and len(tokens) > 1:
         return {
-            "source_available": True, "schema_compatible": True,
-            "instrument_tokens": tokens, "all_observed_builds_replay_verified": False,
+            "source_available": True,
+            "schema_compatible": True,
+            "instrument_tokens": tokens,
+            "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "INSTRUMENT_TOKEN_AMBIGUOUS_SUPPLY_EXPLICIT_TOKEN", "sessions": [],
+            "reason": "INSTRUMENT_TOKEN_AMBIGUOUS_SUPPLY_EXPLICIT_TOKEN",
+            "sessions": [],
         }
-    selected_token = instrument_token if instrument_token is not None else (
-        tokens[0] if tokens else None
-    )
+    selected_token = instrument_token if instrument_token is not None else (tokens[0] if tokens else None)
     if selected_token is not None:
         base_where += " AND instrument_token=?"
         base_params.append(selected_token)
     count_row = conn.execute(
-        f'SELECT count(*),coalesce(sum(source_row_count),0) '
-        f'FROM "gold"."{table}" WHERE {base_where}',
+        f'SELECT count(*),coalesce(sum(source_row_count),0) FROM "gold"."{table}" WHERE {base_where}',
         base_params,
     ).fetchone()
     candidate_count = int(count_row[0]) if count_row else 0
     candidate_source_rows = int(count_row[1]) if count_row else 0
     if candidate_source_rows > MAX_HISTORICAL_FEATURE_GOLD_SOURCE_ROWS:
         return {
-            "source_available": True, "schema_compatible": True,
-            "build_query_bounded": False, "candidate_build_count": candidate_count,
+            "source_available": True,
+            "schema_compatible": True,
+            "build_query_bounded": False,
+            "candidate_build_count": candidate_count,
             "candidate_source_row_count": candidate_source_rows,
             "max_source_row_count": MAX_HISTORICAL_FEATURE_GOLD_SOURCE_ROWS,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "FEATURE_GOLD_SOURCE_ROW_BUDGET_EXCEEDED", "sessions": [],
+            "reason": "FEATURE_GOLD_SOURCE_ROW_BUDGET_EXCEEDED",
+            "sessions": [],
         }
     if candidate_count > MAX_HISTORICAL_FEATURE_GOLD_BUILDS:
         return {
-            "source_available": True, "schema_compatible": True,
-            "build_query_bounded": False, "candidate_build_count": candidate_count,
+            "source_available": True,
+            "schema_compatible": True,
+            "build_query_bounded": False,
+            "candidate_build_count": candidate_count,
             "max_build_count": MAX_HISTORICAL_FEATURE_GOLD_BUILDS,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "FEATURE_GOLD_BUILD_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+            "reason": "FEATURE_GOLD_BUILD_QUERY_ROW_BOUND_EXCEEDED",
+            "sessions": [],
         }
     select_columns = [
-        "build_id", "market_as_of", "as_of", "evaluated_at",
-        "source_manifest_sha256", "job_id", "published_at",
+        "build_id",
+        "market_as_of",
+        "as_of",
+        "evaluated_at",
+        "source_manifest_sha256",
+        "job_id",
+        "published_at",
         "decision_eligibility_asserted",
     ]
     if family != "spot_features":
@@ -1941,17 +2217,23 @@ def _historical_feature_gold_coverage(
     ).fetchall()
     if len(rows) > MAX_HISTORICAL_FEATURE_GOLD_BUILDS:
         return {
-            "source_available": True, "schema_compatible": True,
-            "build_query_bounded": False, "candidate_build_count": candidate_count,
+            "source_available": True,
+            "schema_compatible": True,
+            "build_query_bounded": False,
+            "candidate_build_count": candidate_count,
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
-            "reason": "FEATURE_GOLD_BUILD_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+            "reason": "FEATURE_GOLD_BUILD_QUERY_ROW_BOUND_EXCEEDED",
+            "sessions": [],
         }
 
     by_day: dict[date, dict[str, Any]] = {
         item.session_date: {
-            "build_count": 0, "verified_build_count": 0, "failed_build_count": 0,
-            "build_ids": [], "reasons": [],
+            "build_count": 0,
+            "verified_build_count": 0,
+            "failed_build_count": 0,
+            "build_ids": [],
+            "reasons": [],
         }
         for item in sessions
     }
@@ -1983,23 +2265,29 @@ def _historical_feature_gold_coverage(
             if (
                 eligible is not False
                 or not isinstance(build_as_of, datetime)
-                or build_as_of.tzinfo is None or build_as_of.utcoffset() is None
+                or build_as_of.tzinfo is None
+                or build_as_of.utcoffset() is None
                 or build_as_of.astimezone(UTC) > cutoff
                 or market.astimezone(UTC) > build_as_of.astimezone(UTC)
                 or not isinstance(evaluated, datetime)
-                or evaluated.tzinfo is None or evaluated.utcoffset() is None
+                or evaluated.tzinfo is None
+                or evaluated.utcoffset() is None
                 or evaluated.astimezone(UTC) < build_as_of.astimezone(UTC)
                 or not isinstance(published, datetime)
-                or published.tzinfo is None or published.utcoffset() is None
+                or published.tzinfo is None
+                or published.utcoffset() is None
                 or published.astimezone(UTC) > cutoff
                 or published.astimezone(UTC) < evaluated.astimezone(UTC)
-                or not isinstance(manifest, str) or len(manifest) != 64
-                or not isinstance(job_id, str) or not job_id
+                or not isinstance(manifest, str)
+                or len(manifest) != 64
+                or not isinstance(job_id, str)
+                or not job_id
             ):
                 raise ValueError("FEATURE_GOLD_POINT_IN_TIME_OR_AUTHORITY_INVALID")
             if family != "spot_features" and (
                 not isinstance(knowledge, datetime)
-                or knowledge.tzinfo is None or knowledge.utcoffset() is None
+                or knowledge.tzinfo is None
+                or knowledge.utcoffset() is None
                 or knowledge.astimezone(UTC) > cutoff
                 or knowledge.astimezone(UTC) > build_as_of.astimezone(UTC)
             ):
@@ -2019,27 +2307,29 @@ def _historical_feature_gold_coverage(
                 raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_RECORD_MISMATCH")
             if len(stored.get("source_pins", [])) != stored.get("source_row_count"):
                 raise ValueError("FEATURE_GOLD_SOURCE_PIN_COUNT_MISMATCH")
-            _verify_feature_candle_source_lineage(
-                conn, stored.get("source_pins"), verified_source_job_cache
-            )
+            _verify_feature_candle_source_lineage(conn, stored.get("source_pins"), verified_source_job_cache)
             if family == "multi_timeframe":
                 if not isinstance(timeframe_key, str) or not timeframe_key:
                     raise ValueError("MULTI_TIMEFRAME_BUILD_SCOPE_INVALID")
-                scope_ref = (
-                    f"NSE:{underlying}:{timeframe_key}:"
-                    f"{market.astimezone(UTC).isoformat()}"
-                )
+                scope_ref = f"NSE:{underlying}:{timeframe_key}:{market.astimezone(UTC).isoformat()}"
             elif family == "spot_features":
                 scope_ref = f"NSE:{underlying}:{day.isoformat()}"
             else:
                 scope_ref = f"NSE:{underlying}:{market.astimezone(UTC).isoformat()}"
             _verify_feature_gold_audit(
-                conn, job_id=job_id, command=str(spec["command"]),
-                scope_ref=scope_ref, manifest_sha256=manifest, published_at=published,
+                conn,
+                job_id=job_id,
+                command=str(spec["command"]),
+                scope_ref=scope_ref,
+                manifest_sha256=manifest,
+                published_at=published,
             )
             replay = replay_fn(
-                conn, build_id=str(build_id), calendar=calendar,
-                actor_id=READ_ONLY_REPLAY_ACTOR, code_revision=READ_ONLY_REPLAY_REVISION,
+                conn,
+                build_id=str(build_id),
+                calendar=calendar,
+                actor_id=READ_ONLY_REPLAY_ACTOR,
+                code_revision=READ_ONLY_REPLAY_REVISION,
             )
             if (
                 replay.get("status") != "REPLAYED"
@@ -2059,24 +2349,31 @@ def _historical_feature_gold_coverage(
         item["build_ids"] = sorted(item["build_ids"])
         item["reasons"] = sorted(set(item["reasons"]))
     all_verified = observed > 0 and failed == 0 and verified == observed
-    reason = None if all_verified else (
-        f"NO_{family.upper()}_GOLD_BUILDS" if candidate_count == 0
-        else f"ONE_OR_MORE_{family.upper()}_GOLD_BUILDS_FAILED_EXACT_REPLAY"
+    reason = (
+        None
+        if all_verified
+        else (
+            f"NO_{family.upper()}_GOLD_BUILDS"
+            if candidate_count == 0
+            else f"ONE_OR_MORE_{family.upper()}_GOLD_BUILDS_FAILED_EXACT_REPLAY"
+        )
     )
     return {
-        "source_available": True, "schema_compatible": True,
-        "build_query_bounded": True, "candidate_build_count": candidate_count,
+        "source_available": True,
+        "schema_compatible": True,
+        "build_query_bounded": True,
+        "candidate_build_count": candidate_count,
         "candidate_source_row_count": candidate_source_rows,
         "verified_source_job_count": len(verified_source_job_cache),
-        "observed_build_count": observed, "verified_build_count": verified,
+        "observed_build_count": observed,
+        "verified_build_count": verified,
         "failed_build_count": failed,
         "out_of_scope_build_count": out_of_scope,
         "all_observed_builds_replay_verified": all_verified,
         "source_completeness_asserted": False,
-        "instrument_token": selected_token, "instrument_tokens": tokens,
-        "missing_build_sessions": [
-            day.isoformat() for day, item in by_day.items() if not item["build_count"]
-        ],
+        "instrument_token": selected_token,
+        "instrument_tokens": tokens,
+        "missing_build_sessions": [day.isoformat() for day, item in by_day.items() if not item["build_count"]],
         "missing_sessions_are_diagnostic_only": True,
         "validation_scope": {
             "immutable_gold_payload_and_manifest_verified": True,
@@ -2087,41 +2384,68 @@ def _historical_feature_gold_coverage(
             "decision_eligibility_asserted": False,
         },
         "reason": reason,
-        "sessions": [
-            {"session": day.isoformat(), **item} for day, item in by_day.items()
-        ],
+        "sessions": [{"session": day.isoformat(), **item} for day, item in by_day.items()],
     }
 
 
 def _historical_spot_features_coverage(
-    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
-    instrument_token: int | None, calendar: NSETradingCalendar,
+    conn: Any,
+    *,
+    underlying: str,
+    sessions: list[Any],
+    as_of: datetime,
+    instrument_token: int | None,
+    calendar: NSETradingCalendar,
 ) -> dict[str, Any]:
     return _historical_feature_gold_coverage(
-        conn, family="spot_features", underlying=underlying, sessions=sessions,
-        as_of=as_of, instrument_token=instrument_token, calendar=calendar,
+        conn,
+        family="spot_features",
+        underlying=underlying,
+        sessions=sessions,
+        as_of=as_of,
+        instrument_token=instrument_token,
+        calendar=calendar,
     )
 
 
 def _historical_multi_timeframe_coverage(
-    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
-    instrument_token: int | None, calendar: NSETradingCalendar,
+    conn: Any,
+    *,
+    underlying: str,
+    sessions: list[Any],
+    as_of: datetime,
+    instrument_token: int | None,
+    calendar: NSETradingCalendar,
 ) -> dict[str, Any]:
     return _historical_feature_gold_coverage(
-        conn, family="multi_timeframe", underlying=underlying, sessions=sessions,
-        as_of=as_of, instrument_token=instrument_token, calendar=calendar,
+        conn,
+        family="multi_timeframe",
+        underlying=underlying,
+        sessions=sessions,
+        as_of=as_of,
+        instrument_token=instrument_token,
+        calendar=calendar,
     )
 
 
 def _historical_har_rv_coverage(
-    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
-    instrument_token: int | None, calendar: NSETradingCalendar,
+    conn: Any,
+    *,
+    underlying: str,
+    sessions: list[Any],
+    as_of: datetime,
+    instrument_token: int | None,
+    calendar: NSETradingCalendar,
 ) -> dict[str, Any]:
     return _historical_feature_gold_coverage(
-        conn, family="har_rv", underlying=underlying, sessions=sessions,
-        as_of=as_of, instrument_token=instrument_token, calendar=calendar,
+        conn,
+        family="har_rv",
+        underlying=underlying,
+        sessions=sessions,
+        as_of=as_of,
+        instrument_token=instrument_token,
+        calendar=calendar,
     )
-
 
 
 def _research_gate_audit(
@@ -2140,20 +2464,16 @@ def _research_gate_audit(
     """
     session_rows = candle_coverage.get("sessions", [])
     complete_sessions = [
-        row for row in session_rows
-        if isinstance(row, dict) and row.get("complete") is True
-        and isinstance(row.get("session"), str)
+        row
+        for row in session_rows
+        if isinstance(row, dict) and row.get("complete") is True and isinstance(row.get("session"), str)
     ]
     segments: list[dict[str, Any]] = []
     session_date_segments: list[list[date]] = []
     current: list[str] = []
     current_dates: list[date] = []
     for row in session_rows:
-        if (
-            isinstance(row, dict)
-            and row.get("complete") is True
-            and isinstance(row.get("session"), str)
-        ):
+        if isinstance(row, dict) and row.get("complete") is True and isinstance(row.get("session"), str):
             try:
                 session_date = date.fromisoformat(row["session"])
             except ValueError:
@@ -2210,9 +2530,11 @@ def _research_gate_audit(
             "backtest_executed": False,
         }
     else:
-        train_sessions = fold_config.get(
-            "minimum_train_sessions", fold_config.get("train_sessions")
-        ) if fold_config is not None else None
+        train_sessions = (
+            fold_config.get("minimum_train_sessions", fold_config.get("train_sessions"))
+            if fold_config is not None
+            else None
+        )
         oos_feasibility = assess_oos_fold_feasibility(
             session_date_segments,
             minimum_train_sessions=train_sessions,
@@ -2242,9 +2564,7 @@ def _research_gate_audit(
             "strategy_version_id": strategy_profile.get("strategy_version_id"),
             "approval_record": strategy_profile.get("approval_record"),
             "assessment": "verified" if strategy_approved else "not_verified",
-            "reason": strategy_profile.get(
-                "approval_reason", "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED"
-            ),
+            "reason": strategy_profile.get("approval_reason", "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED"),
         },
         "experiment_governance": {
             "immutable_definition_verified": experiment_approved,
@@ -2252,9 +2572,7 @@ def _research_gate_audit(
             "strategy_version_id": experiment_definition.get("strategy_version_id"),
             "approval_record": experiment_definition.get("approval_record"),
             "assessment": "verified" if experiment_approved else "not_verified",
-            "reason": experiment_definition.get(
-                "reason", "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED"
-            ),
+            "reason": experiment_definition.get("reason", "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED"),
         },
         "oos_feasibility": {
             **oos_feasibility,
@@ -2290,7 +2608,8 @@ def _research_gate_audit(
             },
             "missing_costs_defaulted_to_zero": False,
             "reason": (
-                None if cost_audit.get("assessment") == "verified"
+                None
+                if cost_audit.get("assessment") == "verified"
                 else cost_audit.get("reason")
                 or "EXISTING_BACKTESTERS_USE_STATIC_OR_RUN_LEVEL_ASSUMPTIONS; "
                 "NO_EFFECTIVE_DATED_GOVERNED_COST_SCHEDULE_IS_VERIFIED"
@@ -2299,8 +2618,7 @@ def _research_gate_audit(
         "decision_file_evidence": {
             "assessment": (
                 "verified"
-                if decision_store.get("assessment") == "verified"
-                and backtest_artifacts.get("assessment") == "verified"
+                if decision_store.get("assessment") == "verified" and backtest_artifacts.get("assessment") == "verified"
                 else "partial_or_failed"
             ),
             "decision_store": decision_store,
@@ -2312,6 +2630,7 @@ def _research_gate_audit(
         "decision_eligibility_asserted": False,
         "execution_authorized": False,
     }
+
 
 def build_research_preflight_report(
     conn: Any,
@@ -2432,16 +2751,28 @@ def build_research_preflight_report(
         conn, underlying=underlying, sessions=sessions, as_of=cutoff, calendar=calendar
     )
     spot_features = _historical_spot_features_coverage(
-        conn, underlying=underlying, sessions=sessions, as_of=cutoff,
-        instrument_token=instrument_token, calendar=calendar,
+        conn,
+        underlying=underlying,
+        sessions=sessions,
+        as_of=cutoff,
+        instrument_token=instrument_token,
+        calendar=calendar,
     )
     multi_timeframe = _historical_multi_timeframe_coverage(
-        conn, underlying=underlying, sessions=sessions, as_of=cutoff,
-        instrument_token=instrument_token, calendar=calendar,
+        conn,
+        underlying=underlying,
+        sessions=sessions,
+        as_of=cutoff,
+        instrument_token=instrument_token,
+        calendar=calendar,
     )
     har_rv = _historical_har_rv_coverage(
-        conn, underlying=underlying, sessions=sessions, as_of=cutoff,
-        instrument_token=instrument_token, calendar=calendar,
+        conn,
+        underlying=underlying,
+        sessions=sessions,
+        as_of=cutoff,
+        instrument_token=instrument_token,
+        calendar=calendar,
     )
     experiment_definition: dict[str, Any] = {
         "immutable_definition_verified": False,
@@ -2578,7 +2909,6 @@ def build_research_preflight_report(
         "decision_store_audit": decision_store_audit,
         "backtest_artifact_audit": backtest_artifact_audit,
         "cost_schedule_audit": cost_schedule_audit,
-
         "research_execution_permitted": False,
         "backtest_execution_attempted": False,
         "decision_eligibility_asserted": False,

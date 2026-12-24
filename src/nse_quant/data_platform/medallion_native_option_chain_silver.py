@@ -274,6 +274,7 @@ def normalize_native_option_chain_session(
     if len(events) > MAX_SNAPSHOTS_PER_SESSION:
         raise ValueError("NATIVE_OPTION_SILVER_SESSION_SNAPSHOT_BOUND")
 
+    validation_cache: dict[str, Any] = {}
     prepared_snapshots: list[tuple[object, ...]] = []
     prepared: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str, int]] = []
@@ -308,6 +309,7 @@ def normalize_native_option_chain_session(
                 snapshot_id=payload_hash,
                 capture_event_id=str(event_id),
                 envelope_hash=str(envelope_hash),
+                validation_cache=validation_cache,
             )
         else:
             recording_fingerprint, verified_payload = read_native_artifact_recording_owner(
@@ -476,49 +478,94 @@ def normalize_native_option_chain_session(
                     ],
                 )
                 inserted_snapshots += 1
-            for row in prepared:
-                existing = conn.execute(
+            existing_quotes = {
+                str(r[0]): (r[1], r[2], r[3], r[4])
+                for r in conn.execute(
                     """
-                    SELECT revision_id, envelope_hash, payload_hash,
-                           recording_fingerprint
+                    SELECT source_observation_id, revision_id, envelope_hash,
+                           payload_hash, recording_fingerprint
                     FROM silver.native_option_quotes
-                    WHERE source_observation_id=?
+                    WHERE capture_session_id=?
                     """,
-                    [row[0]],
-                ).fetchone()
+                    [capture_session_id],
+                ).fetchall()
+            }
+            new_quote_rows: list[tuple[object, ...]] = []
+            for row in prepared:
+                obs_id = str(row[0])
                 expected = (row[1], row[3], row[4], row[5])
-                if existing is not None:
-                    if existing != expected:
+                prior = existing_quotes.get(obs_id)
+                if prior is not None:
+                    if prior != expected:
                         raise ValueError("NATIVE_OPTION_SILVER_IMMUTABLE_CONFLICT")
                     exact_retries += 1
                     continue
-                conn.execute(
-                    """
-                    INSERT INTO silver.native_option_quotes (
-                        source_observation_id, revision_id, capture_event_id,
-                        envelope_hash, payload_hash, recording_fingerprint,
-                        capture_session_id, source_record_id, snapshot_id,
-                        source_label, source_ordinal, underlying, expiry, snapshot_ts,
-                        spot, is_market_open,
-                        tradingsymbol, instrument_token, strike, option_type,
-                        lot_size, ltp, bid, ask, volume, oi, exchange_ts, trade_ts,
-                        quote_received_at, capture_received_at,
-                        normalized_at, recorded_at, job_id, publication_asserted,
-                        decision_eligibility_asserted
-                    ) VALUES (
-                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-                    )
-                    """,
-                    [
-                        *row,
-                        normalized_at,
-                        normalized_at,
-                        job_id,
-                        False,
-                        False,
-                    ],
+                new_quote_rows.append((*row, normalized_at, normalized_at, job_id, False, False))
+            if new_quote_rows:
+                import pyarrow as pa
+
+                quote_columns = [
+                    "source_observation_id",
+                    "revision_id",
+                    "capture_event_id",
+                    "envelope_hash",
+                    "payload_hash",
+                    "recording_fingerprint",
+                    "capture_session_id",
+                    "source_record_id",
+                    "snapshot_id",
+                    "source_label",
+                    "source_ordinal",
+                    "underlying",
+                    "expiry",
+                    "snapshot_ts",
+                    "spot",
+                    "is_market_open",
+                    "tradingsymbol",
+                    "instrument_token",
+                    "strike",
+                    "option_type",
+                    "lot_size",
+                    "ltp",
+                    "bid",
+                    "ask",
+                    "volume",
+                    "oi",
+                    "exchange_ts",
+                    "trade_ts",
+                    "quote_received_at",
+                    "capture_received_at",
+                    "normalized_at",
+                    "recorded_at",
+                    "job_id",
+                    "publication_asserted",
+                    "decision_eligibility_asserted",
+                ]
+                arrow_quotes = pa.Table.from_pydict(
+                    {col: [r[idx] for r in new_quote_rows] for idx, col in enumerate(quote_columns)}
                 )
-                inserted += 1
+                conn.register("_staged_native_option_quotes", arrow_quotes)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO silver.native_option_quotes (
+                            source_observation_id, revision_id, capture_event_id,
+                            envelope_hash, payload_hash, recording_fingerprint,
+                            capture_session_id, source_record_id, snapshot_id,
+                            source_label, source_ordinal, underlying, expiry, snapshot_ts,
+                            spot, is_market_open,
+                            tradingsymbol, instrument_token, strike, option_type,
+                            lot_size, ltp, bid, ask, volume, oi, exchange_ts, trade_ts,
+                            quote_received_at, capture_received_at,
+                            normalized_at, recorded_at, job_id, publication_asserted,
+                            decision_eligibility_asserted
+                        )
+                        SELECT * FROM _staged_native_option_quotes
+                        """
+                    )
+                finally:
+                    conn.unregister("_staged_native_option_quotes")
+                inserted = len(new_quote_rows)
             conn.execute(
                 """
                 INSERT INTO silver.native_option_chain_session_receipts (

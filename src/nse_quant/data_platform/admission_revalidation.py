@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -11,6 +9,7 @@ from nse_quant.data_platform import admission_capture as store
 from nse_quant.data_platform import admission_capture_reader as archive
 from nse_quant.data_platform import publication_admission as policy
 from nse_quant.data_platform.feature_bundle import valid_pin
+from nse_quant.data_platform.json_codec import loads, sha256_hex
 
 VERSION = "captured-publication-request-revalidation@1"
 ARCHIVE_VERSION = "publication-admission-capture-consumer@1"
@@ -40,9 +39,7 @@ class AdmissionRevalidation:
 
 
 def _request(request: policy.AdmissionRequest) -> dict[str, object]:
-    checked = policy.AdmissionRequest(
-        request.use_case, request.knowledge_cutoff, request.economic_at
-    )
+    checked = policy.AdmissionRequest(request.use_case, request.knowledge_cutoff, request.economic_at)
     return {
         "use_case": checked.use_case,
         "knowledge_cutoff": store._clock(checked.knowledge_cutoff),
@@ -110,7 +107,7 @@ def revalidate_captured_publication_use(
     if not _trusted_head(before, receipt_id):
         return report("review_required", ("CAPTURE_NOT_VERIFIED_HISTORY_HEAD",))
     captured, _, _, _ = archive._record(captures, receipt_id)
-    frozen = json.loads(captured.frozen_input_json)
+    frozen = loads(captured.frozen_input_json)
     if captured.publication_id != publication_id or policy._canonical(frozen["request"]) != (
         policy._canonical(requested)
     ):
@@ -122,24 +119,16 @@ def revalidate_captured_publication_use(
     if before.archived_policy_status != captured.status:
         return report("review_required", ("CAPTURE_OBSERVATION_DRIFT",))
     original_bytes = policy.encode_admission_receipt(captured)
-    fresh = policy.assess_publication_use(
-        publications, publication_id=publication_id, request=request
-    )
+    fresh = policy.assess_publication_use(publications, publication_id=publication_id, request=request)
     fresh_bytes = policy.encode_admission_receipt(fresh)
-    repeated = policy.assess_publication_use(
-        publications, publication_id=publication_id, request=request
-    )
+    repeated = policy.assess_publication_use(publications, publication_id=publication_id, request=request)
     repeated_bytes = policy.encode_admission_receipt(repeated)
     after = archive.read_admission_capture(captures, receipt_id=receipt_id)
     if not _trusted_head(after, receipt_id) or asdict(before) != asdict(after):
-        return report(
-            "review_required", ("CAPTURE_OBSERVATION_DRIFT",), current_request_checked=True
-        )
+        return report("review_required", ("CAPTURE_OBSERVATION_DRIFT",), current_request_checked=True)
     final_capture, _, _, _ = archive._record(captures, receipt_id)
     if policy.encode_admission_receipt(final_capture) != original_bytes:
-        return report(
-            "review_required", ("CAPTURE_OBSERVATION_DRIFT",), current_request_checked=True
-        )
+        return report("review_required", ("CAPTURE_OBSERVATION_DRIFT",), current_request_checked=True)
     if fresh_bytes != repeated_bytes:
         return report(
             "review_required",
@@ -147,12 +136,12 @@ def revalidate_captured_publication_use(
             archived_capture_verified=True,
             current_request_checked=True,
         )
-    fresh_input = json.loads(fresh.frozen_input_json)
+    fresh_input = loads(fresh.frozen_input_json)
     if fresh.publication_id != publication_id or policy._canonical(fresh_input["request"]) != (
         policy._canonical(requested)
     ):
         raise ValueError("FRESH_REVALIDATION_CONTRACT_MISMATCH")
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         policy._canonical(
             [
                 VERSION,
@@ -160,8 +149,8 @@ def revalidate_captured_publication_use(
                 asdict(after),
                 receipt_id,
                 fresh.receipt_id,
-                hashlib.sha256(original_bytes).hexdigest(),
-                hashlib.sha256(fresh_bytes).hexdigest(),
+                sha256_hex(original_bytes).hexdigest(),
+                sha256_hex(fresh_bytes).hexdigest(),
             ]
         ).encode()
     ).hexdigest()
@@ -174,9 +163,7 @@ def revalidate_captured_publication_use(
         "evidence_fingerprint": fingerprint,
     }
     if fresh_bytes != original_bytes:
-        return report(
-            "review_required", ("FRESH_INPUT_DIFFERS_FROM_CAPTURE_REASSESS_EXPLICITLY",), **facts
-        )
+        return report("review_required", ("FRESH_INPUT_DIFFERS_FROM_CAPTURE_REASSESS_EXPLICITLY",), **facts)
     if fresh.status == "REJECTED":
         return report("rejected", fresh.reason_codes, **facts)
     if (

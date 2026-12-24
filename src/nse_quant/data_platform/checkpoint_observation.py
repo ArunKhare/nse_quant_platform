@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
-
-
-def hash_pin(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as hash_pin,
+)
 
 
 def check_reviewed_pins(
@@ -53,7 +53,7 @@ def observation_digest(value: object) -> str:
         if isinstance(item, str):
             return ["str", item]
         if type(item) is bytes:
-            return ["bytes", len(item), hashlib.sha256(item).hexdigest()]
+            return ["bytes", len(item), sha256_hex(item)]
         if isinstance(item, dict):
             if any(not isinstance(key, str) for key in item):
                 raise TypeError("CHECKPOINT_OBSERVATION_STRING_KEYS_REQUIRED")
@@ -62,5 +62,4 @@ def observation_digest(value: object) -> str:
             return ["tuple" if type(item) is tuple else "list", [encode(x) for x in item]]
         raise TypeError("UNSUPPORTED_CHECKPOINT_OBSERVATION_VALUE")
 
-    raw = json.dumps(encode(value), sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(canonical_hash_bytes(encode(value), sort_keys=True, ensure_ascii=True))

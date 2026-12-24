@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
+import math
 from datetime import timedelta
 from typing import Any
 
+from nse_quant.data_platform.json_codec import JSONDecodeError, loads
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
@@ -112,8 +113,8 @@ class EventImpactMapper(EvidencePlugin):
             return {}
         if isinstance(raw, str):
             try:
-                raw = json.loads(raw)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+                raw = loads(raw)
+            except (JSONDecodeError, UnicodeDecodeError):
                 return None
         if raw is None:
             return {}
@@ -135,6 +136,11 @@ class EventImpactMapper(EvidencePlugin):
         if not isinstance(detail, dict):
             return None
         value = detail.get("confidence")
-        if isinstance(value, (int, float)) and 0.0 <= float(value) <= 1.0:
+        if (
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and math.isfinite(float(value))
+            and 0.0 <= float(value) <= 1.0
+        ):
             return float(value)
         return None

@@ -224,6 +224,8 @@ def build_single_expiry_iv_report(
     frame["expiry"] = pd.to_datetime(frame["expiry"]).dt.date
 
     frame = frame[(frame["underlying"] == underlying) & frame["iv"].notna() & (frame["ltp"] > 0)].copy()
+    if frame.empty:
+        return pd.DataFrame()
 
     def calculate_row(row: pd.Series) -> pd.Series:
         expiry_datetime = pd.Timestamp(row["expiry"]).tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=30)
@@ -269,6 +271,21 @@ def build_single_expiry_iv_report(
                 "risk_reversal_25d": _risk_reversal(snapshot),
                 "butterfly_25d": _butterfly(snapshot),
             }
+        )
+
+    if not reports:
+        return pd.DataFrame(
+            columns=[
+                "ts",
+                "trade_date",
+                "underlying",
+                "expiry",
+                "spot",
+                "atm_iv",
+                "put_call_skew",
+                "risk_reversal_25d",
+                "butterfly_25d",
+            ]
         )
 
     return pd.DataFrame(reports).sort_values("ts")

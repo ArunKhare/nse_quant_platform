@@ -38,21 +38,22 @@ def evaluate_event_risk(
 
     block_new_entry = False
     reduce_size = False
-    if days_to_event is not None and days_to_event <= settings.blackout_days_before:
+    if days_to_event is not None and 0 <= days_to_event <= settings.blackout_days_before:
         block_new_entry = True
-        actions.append("block_new_entry")
-    if days_since_event is not None and days_since_event <= settings.blackout_days_after:
+    if days_since_event is not None and 0 <= days_since_event <= settings.blackout_days_after:
         block_new_entry = True
+    if block_new_entry:
         actions.append("block_new_entry")
+
     if days_to_event is not None and 0 < days_to_event <= settings.blackout_days_before * 2:
         reduce_size = True
-        actions.append("reduce_size")
     if days_since_event is not None and 0 < days_since_event <= settings.blackout_days_after * 2:
         reduce_size = True
+    if reduce_size:
         actions.append("reduce_size")
+
     if settings.block_short_volatility and block_new_entry:
         actions.append("block_short_volatility")
-
     return {
         "available": True,
         "block_new_entry": block_new_entry,

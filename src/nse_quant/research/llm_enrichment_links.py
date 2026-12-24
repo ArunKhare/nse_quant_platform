@@ -7,12 +7,12 @@ never grants decision eligibility, and never enables live trading.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from nse_quant.data_platform.json_codec import dumps_str, sha256_canonical
 
 
 class LLMEnrichmentLinkSettings(BaseModel):
@@ -26,16 +26,14 @@ def llm_link_id(
     event_id: str,
     instrument: str,
 ) -> str:
-    canonical = json.dumps(
+    return sha256_canonical(
         {
             "enrichment_id": enrichment_id,
             "event_id": event_id,
             "instrument": instrument,
         },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+        ensure_ascii=True,
+    )
 
 
 class LLMEnrichmentEventLinker:
@@ -60,9 +58,18 @@ class LLMEnrichmentEventLinker:
             }
 
         if (
-            abs((event_ts - observed_at).total_seconds())
-            > self._settings.max_link_window_minutes * 60
+            event_ts.tzinfo is None
+            or event_ts.utcoffset() is None
+            or observed_at.tzinfo is None
+            or observed_at.utcoffset() is None
         ):
+            return {
+                "status": "REJECTED",
+                "reason": "aware_timestamps_required",
+                "decision_eligibility_asserted": False,
+            }
+
+        if abs((event_ts - observed_at).total_seconds()) > self._settings.max_link_window_minutes * 60:
             return {
                 "status": "REJECTED",
                 "reason": "link_window_exceeded",
@@ -125,7 +132,7 @@ class LLMEnrichmentEventLinker:
                 event_id,
                 instrument,
                 datetime.now(observed_at.tzinfo),
-                json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                dumps_str(payload, sort_keys=True),
             ],
         )
 

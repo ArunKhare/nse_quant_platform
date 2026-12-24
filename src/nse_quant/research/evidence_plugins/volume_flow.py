@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
 from nse_quant.market_data.session_candle_resampler import (
@@ -31,28 +32,30 @@ class VolumeFlowPlugin(EvidencePlugin):
         as_of = context.ts
         token = context.spot_instrument_token
 
-        rows = self._store.conn.execute(
-            """
-            SELECT
-                ts,
-                open,
-                high,
-                low,
-                close,
-                volume
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = '1m'
-              AND ts <= ?
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [
-                token,
-                as_of,
-                self._settings.history_limit,
-            ],
-        ).fetchall()
+        store_lock = getattr(self._store, "lock", None)
+        with nullcontext() if store_lock is None else store_lock:
+            rows = self._store.conn.execute(
+                """
+                SELECT
+                    ts,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = '1m'
+                  AND ts <= ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [
+                    token,
+                    as_of,
+                    self._settings.history_limit,
+                ],
+            ).fetchall()
 
         candles = [
             {
@@ -76,7 +79,7 @@ class VolumeFlowPlugin(EvidencePlugin):
                 "reason": "no_1m_history",
             }
 
-        candles.sort(key=lambda candle: candle["date"])
+        candles.reverse()
 
         timeframe_results: dict[str, Any] = {}
 

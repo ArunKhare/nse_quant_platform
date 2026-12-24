@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -10,6 +9,14 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
 
 VERSION = "delegation-review-evidence@1"
 INTERNAL = "INTERNAL_RESEARCH"
@@ -30,20 +37,15 @@ class DelegationReviewRejected(ValueError):
     """Fixed-code shape/cryptographic rejection, not issuer rejection."""
 
 
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
-
-
 def _id(value: object, limit: int) -> bool:
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0," + str(limit - 1) + "}", value)
-        is not None
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0," + str(limit - 1) + "}", value) is not None
     )
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -153,7 +155,7 @@ def assess_delegation_review(
     expected_target = DelegationTarget(**asdict(expected_target))
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
         raise DelegationReviewRejected("DELEGATION_ORIGINAL_BYTE_LIMIT")
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = sha256_hex(raw)
     if digest != expected_document_sha256:
         raise DelegationReviewRejected("DELEGATION_DOCUMENT_PIN_MISMATCH")
     try:
@@ -166,11 +168,7 @@ def assess_delegation_review(
             "evidence_refs",
             "statement_kind",
         }
-        extras = (
-            {"organization_ref"}
-            if expected_model == INTERNAL
-            else {"claimed_issuer_ref", "verification_method"}
-        )
+        extras = {"organization_ref"} if expected_model == INTERNAL else {"claimed_issuer_ref", "verification_method"}
         if (
             not isinstance(value, dict)
             or set(value) != common | extras
@@ -245,7 +243,7 @@ def assess_delegation_review(
             or not _pin(proof.expected_public_key_sha256)
         ):
             raise DelegationReviewRejected("DELEGATION_REVIEW_PROOF_SHAPE_OR_ROLE_INVALID")
-        key = hashlib.sha256(proof.public_key).hexdigest()
+        key = sha256_hex(proof.public_key)
         if key != proof.expected_public_key_sha256:
             raise DelegationReviewRejected("DELEGATION_REVIEW_KEY_PIN_MISMATCH")
         if key == target.governance_key_sha256 or key in keys.values():
@@ -257,7 +255,7 @@ def assess_delegation_review(
         except InvalidSignature:
             raise DelegationReviewRejected("DELEGATION_ROLE_SIGNATURE_INVALID") from None
         keys[proof.role] = key
-        signatures[proof.role] = hashlib.sha256(proof.signature).hexdigest()
+        signatures[proof.role] = sha256_hex(proof.signature)
     reasons: tuple[str, ...]
     if value["statement_kind"] != "APPROVE":
         status, reasons = "review_required", ("DELEGATION_DISPUTE_OR_WITHDRAWAL_REQUIRES_REVIEW",)
@@ -268,7 +266,7 @@ def assess_delegation_review(
     else:
         status, reasons = "matched_internal_review_evidence", ("EXACT_TWO_KEY_REVIEW_EVIDENCE",)
     matched = status == "matched_internal_review_evidence"
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         _canonical(
             [
                 VERSION,
@@ -280,7 +278,7 @@ def assess_delegation_review(
                 reasons,
             ]
         )
-    ).hexdigest()
+    )
     return DelegationReview(
         VERSION,
         expected_model,
@@ -349,7 +347,7 @@ def assess_delegation_review_set(
         reasons.append("MULTIPLE_DISTINCT_DELEGATIONS_REQUIRE_INDEPENDENT_RESOLUTION")
     if not all(item.internal_review_constraints_satisfied for item in results):
         reasons.append("DELEGATION_SET_CONTAINS_UNRESOLVED_OR_EXTERNAL_EVIDENCE")
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         _canonical(
             [
                 VERSION,
@@ -358,7 +356,7 @@ def assess_delegation_review_set(
                 [asdict(item) for item in results],
             ]
         )
-    ).hexdigest()
+    )
     return DelegationReviewSet(
         VERSION,
         "matched_internal_review_set" if not reasons else "review_required",

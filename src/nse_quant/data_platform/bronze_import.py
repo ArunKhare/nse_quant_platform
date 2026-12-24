@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import json
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +11,7 @@ from pathlib import Path
 import duckdb
 
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, sha256
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_str, loads
 
 
 def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
@@ -32,7 +32,7 @@ def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
     for line in raw.decode("utf-8").splitlines():
         if not line.strip():
             continue
-        item = json.loads(line)
+        item = loads(line)
         if not isinstance(item, dict) or not required.issubset(item):
             raise ValueError("Incomplete event envelope")
         if set(item) - required - optional or type(item["envelope_version"]) is not int:
@@ -53,9 +53,7 @@ def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
             payload=base64.b64decode(item["payload_base64"], validate=True),
             payload_format=item["payload_format"],
             origin_kind=item["origin_kind"],
-            exchange_ts=(
-                datetime.fromisoformat(item["exchange_ts"]) if item.get("exchange_ts") else None
-            ),
+            exchange_ts=(datetime.fromisoformat(item["exchange_ts"]) if item.get("exchange_ts") else None),
             provider_event_id=item.get("provider_event_id"),
             instrument_ref=item.get("instrument_ref"),
         )
@@ -102,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         "initialize": args.initialize,
     }
     if not args.execute:
-        print(json.dumps({"status": "PLANNED", "plan": plan}, indent=2))
+        print(dumps_str({"status": "PLANNED", "plan": plan}, indent_2=True))
         return 0
     if not all(value.strip() for value in (args.batch_key, args.actor, args.code_revision)):
         parser.error("Execution requires batch key, actor and code revision")
@@ -140,8 +138,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         manifests = ManifestStore(args.manifest_root)
-        payload = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
-        manifests.put(payload)
+        payload = canonical_hash_bytes(plan)
+        manifests.put(canonical_hash_bytes(payload))
         job = ledger.plan_job(
             command_name="ingest.bronze_events@1",
             actor_id=args.actor,
@@ -165,8 +163,8 @@ def main(argv: list[str] | None = None) -> int:
                 "status": "COMMITTED_WITH_CONFLICTS" if affected else "COMMITTED",
                 "conflicting_capture_ids": affected,
             }
-            manifests.put(json.dumps(summary, sort_keys=True, separators=(",", ":")).encode())
-        print(json.dumps(summary, indent=2))
+            manifests.put(canonical_hash_bytes(summary))
+            print(dumps_str(summary, indent_2=True))
         return 0
     finally:
         conn.close()

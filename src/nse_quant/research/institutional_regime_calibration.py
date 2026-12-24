@@ -301,16 +301,12 @@ def _fold_report(
     # Preserve missing closes as explicit session slots. Dropping them would
     # compress the benchmark calendar and incorrectly bridge a missing session.
     if benchmark_closes is not None:
-        benchmark: list[tuple[date, float | None]] = [
-            (session, close) for session, close in benchmark_closes
-        ]
+        benchmark: list[tuple[date, float | None]] = [(session, close) for session, close in benchmark_closes]
     else:
         benchmark = [(row.session, row.nifty_close) for row in all_observations]
     benchmark_index = {session: index for index, (session, _close) in enumerate(benchmark)}
     forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
-    forward_return_unavailable: dict[str, int] = {
-        str(horizon): 0 for horizon in (1, 5, 10, 21)
-    }
+    forward_return_unavailable: dict[str, int] = {str(horizon): 0 for horizon in (1, 5, 10, 21)}
     for observation in test:
         start_index = benchmark_index.get(observation.session)
         for horizon in (1, 5, 10, 21):
@@ -337,10 +333,10 @@ def _fold_report(
         ordered = sorted(values)
         count = len(ordered)
         median = (
-            ordered[count // 2]
-            if count % 2
-            else (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0
-        ) if count else None
+            (ordered[count // 2] if count % 2 else (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0)
+            if count
+            else None
+        )
         nifty_forward_returns[horizon_key] = {
             "horizon_sessions": int(horizon_key),
             "available": count > 0,
@@ -348,9 +344,7 @@ def _fold_report(
             "unavailable_observations": forward_return_unavailable[horizon_key],
             "mean_return": sum(values) / count if count else None,
             "median_return": median,
-            "positive_return_fraction": (
-                sum(value > 0 for value in values) / count if count else None
-            ),
+            "positive_return_fraction": (sum(value > 0 for value in values) / count if count else None),
             "return_unit": "decimal_fraction",
             "benchmark": "NIFTY",
             "label_only": True,
@@ -457,9 +451,7 @@ def build_institutional_regime_calibration_report(
         ):
             invalid = "invalid_nifty_benchmark_session_series"
         else:
-            benchmark_index = {
-                session: index for index, (session, _close) in enumerate(benchmark_closes)
-            }
+            benchmark_index = {session: index for index, (session, _close) in enumerate(benchmark_closes)}
             if any(row.session not in benchmark_index for row in observations):
                 invalid = "calibration_session_missing_from_nifty_benchmark"
     if invalid:
@@ -476,10 +468,7 @@ def build_institutional_regime_calibration_report(
         previous_benchmark_index: int | None = None
         for observation in observations:
             current_index = benchmark_index[observation.session]
-            if (
-                previous_benchmark_index is not None
-                and current_index != previous_benchmark_index + 1
-            ):
+            if previous_benchmark_index is not None and current_index != previous_benchmark_index + 1:
                 if current_segment:
                     segments.append(current_segment)
                 current_segment = []
@@ -612,8 +601,8 @@ def render_calibration_report_markdown(report: dict[str, Any]) -> str:
             "- All state distributions and forecast errors are out of sample.",
             "- HAR-RV training error calibration is computed only inside each training window.",
             "- No result in this report grants publication, paper-trading, decision, or execution authority.",
-            "- Threshold promotion requires a separately reviewed decision and a versioned \
-                classifier/configuration change.",
+            "- Threshold promotion requires a separately reviewed decision and a versioned "
+            "classifier/configuration change."
             "",
         ]
     )

@@ -7,11 +7,16 @@ Observational only; never grants decision eligibility or enables live trading.
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.core.regime_registry import is_canonical_regime_label
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    is_sha256_hex,
+    loads,
+    sha256_canonical,
+)
 
 TABLE = "institutional_regime_evidence"
 VERSION = "institutional-regime-evidence@1"
@@ -19,10 +24,6 @@ VERSION = "institutional-regime-evidence@1"
 
 class PersistenceRejected(ValueError):
     """Fixed diagnostic codes; operational failures propagate."""
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
 def _clock(value: Any) -> datetime:
@@ -60,19 +61,15 @@ def evidence_id(
     symbol: str,
     classifier_version: str,
 ) -> str:
-    import hashlib
-
-    canonical = json.dumps(
+    return sha256_canonical(
         {
             "version": VERSION,
             "as_of": _clock(as_of).isoformat(),
             "symbol": symbol,
             "classifier_version": classifier_version,
         },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+        ensure_ascii=True,
+    )
 
 
 def persist_regime_evidence(
@@ -105,17 +102,14 @@ def persist_regime_evidence(
         symbol=symbol,
         classifier_version=classifier_version,
     )
-    if target.execute(
-        f"SELECT 1 FROM {TABLE} WHERE evidence_id=? LIMIT 1", [evidence_id_value]
-    ).fetchone():
+    if target.execute(f"SELECT 1 FROM {TABLE} WHERE evidence_id=? LIMIT 1", [evidence_id_value]).fetchone():
         raise PersistenceRejected("REGIME_EVIDENCE_FIRST_WRITE_ONLY")
 
     regime_vocabulary = "canonical_v1" if is_canonical_regime_label(payload.get("regime_label")) else "legacy_daily_v0"
-    payload_json = json.dumps(
+    payload_json = canonical_hash_str(
         payload,
         sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
+        ensure_ascii=True,
         default=_json_default,
     )
     recorded_at = _clock(datetime.now(UTC))
@@ -153,7 +147,7 @@ def read_regime_evidence(
     *,
     evidence_id: str,
 ) -> dict[str, Any]:
-    if not _pin(evidence_id):
+    if not is_sha256_hex(evidence_id):
         raise PersistenceRejected("EXACT_REGIME_EVIDENCE_PIN_REQUIRED")
     row = target.execute(
         f"SELECT as_of,symbol,classifier_version,regime_label,complete,payload_json,recorded_at,regime_vocabulary "
@@ -162,7 +156,7 @@ def read_regime_evidence(
     ).fetchone()
     if row is None:
         raise PersistenceRejected("REGIME_EVIDENCE_NOT_FOUND")
-    payload = json.loads(row[5])
+    payload = loads(row[5])
     return dict(
         evidence_id=evidence_id,
         as_of=row[0].isoformat(),

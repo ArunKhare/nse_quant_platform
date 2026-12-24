@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
+
+from nse_quant.data_platform.json_codec import is_sha256_hex
 
 
 @dataclass(frozen=True)
@@ -30,10 +31,7 @@ def plan_reference_coverage(
         or not 1 <= len(expected_slots) <= 64
         or type(supplied_reference_keys) is not tuple
         or len(supplied_reference_keys) > 64
-        or any(
-            not isinstance(x, str) or re.fullmatch(r"[a-f0-9]{64}", x) is None
-            for x in expected_slots + supplied_reference_keys
-        )
+        or any(not isinstance(x, str) or not is_sha256_hex(x) for x in expected_slots + supplied_reference_keys)
     ):
         raise ValueError("BOUNDED_IMMUTABLE_EXACT_REFERENCE_KEYS_REQUIRED")
     reasons: list[str] = []
@@ -45,9 +43,7 @@ def plan_reference_coverage(
     if supplied - expected:
         reasons.append("UNSIGNED_EXTRA_REFERENCE_SOURCE")
     indices = {
-        key: index
-        for index, key in enumerate(supplied_reference_keys)
-        if supplied_reference_keys.count(key) == 1
+        key: index for index, key in enumerate(supplied_reference_keys) if supplied_reference_keys.count(key) == 1
     }
     return ReferenceCoverage(
         "exact_reference_coverage" if not reasons else "review_required",

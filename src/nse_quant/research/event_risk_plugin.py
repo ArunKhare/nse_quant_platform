@@ -7,12 +7,12 @@ never grants decision eligibility, and never enables live trading.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
+
+from nse_quant.data_platform.json_codec import dumps_str, loads, sha256_canonical
 
 
 class EventRiskSettings(BaseModel):
@@ -37,17 +37,15 @@ def impact_id(
     instrument: str,
     decision_ts: datetime,
 ) -> str:
-    canonical = json.dumps(
+    return sha256_canonical(
         {
             "run_id": run_id,
             "event_id": event_id,
             "instrument": instrument,
             "decision_ts": decision_ts.isoformat(),
         },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+        ensure_ascii=True,
+    )
 
 
 class EventRiskPlugin:
@@ -70,11 +68,23 @@ class EventRiskPlugin:
                 "decision_eligibility_asserted": False,
             }
 
-        if decision_ts.tzinfo is None:
+        if decision_ts.tzinfo is None or decision_ts.utcoffset() is None:
             return {
                 "available": False,
                 "complete": False,
                 "reason": "aware_decision_timestamp_required",
+                "decision_eligibility_asserted": False,
+            }
+
+        if not self._settings.allowed_event_types:
+            return {
+                "available": True,
+                "complete": True,
+                "event_risk": {
+                    "blocked_new_entries": False,
+                    "matched_events": 0,
+                    "evidence": [],
+                },
                 "decision_eligibility_asserted": False,
             }
 
@@ -95,15 +105,13 @@ class EventRiskPlugin:
         matched = []
         blocked = False
         for event_id, event_type, importance, affected in rows:
-            affected_list = json.loads(affected) if isinstance(affected, str) else affected
-            if instrument not in affected_list:
+            if affected is None:
+                continue
+            affected_list = loads(affected) if isinstance(affected, str) else affected
+            if not isinstance(affected_list, (list, dict)) or instrument not in affected_list:
                 continue
             confidence = 0.85 if importance == "high" else 0.5
-            action = (
-                "BLOCK_NEW_ENTRIES"
-                if self._settings.block_new_entries and importance == "high"
-                else "OBSERVE"
-            )
+            action = "BLOCK_NEW_ENTRIES" if self._settings.block_new_entries and importance == "high" else "OBSERVE"
             if action == "BLOCK_NEW_ENTRIES":
                 blocked = True
             identifier = impact_id(
@@ -142,7 +150,7 @@ class EventRiskPlugin:
                     "MEDIUM",
                     confidence,
                     action,
-                    json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                    dumps_str(payload, sort_keys=True),
                 ],
             )
             matched.append(payload)

@@ -8,8 +8,6 @@ publication, strategy eligibility, paper-trading, or execution authority.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import tempfile
 from collections import Counter
@@ -21,6 +19,12 @@ from typing import Any
 from nse_quant.core.regime_registry import (
     REGIME_REGISTRY_VERSION,
     is_canonical_regime_label,
+)
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
 )
 
 ARTIFACT_NAME = "institutional_regime_research_evidence"
@@ -50,8 +54,8 @@ def _utc(value: object, *, field: str, naive_is_utc: bool = False) -> datetime:
 def _decode_payload(value: object) -> dict[str, Any]:
     if isinstance(value, str):
         try:
-            value = json.loads(value)
-        except json.JSONDecodeError as exc:
+            value = loads(value)
+        except JSONDecodeError as exc:
             raise EvidenceBundleRejected("PAYLOAD_JSON_INVALID") from exc
     if not isinstance(value, dict):
         raise EvidenceBundleRejected("PAYLOAD_OBJECT_REQUIRED")
@@ -60,13 +64,7 @@ def _decode_payload(value: object) -> dict[str, Any]:
 
 def _canonical_json(value: object) -> str:
     try:
-        return json.dumps(
-            value,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        )
+        return canonical_utf8_bytes(value).decode("utf-8")
     except (TypeError, ValueError) as exc:
         raise EvidenceBundleRejected("BUNDLE_NOT_CANONICAL_JSON") from exc
 
@@ -137,8 +135,7 @@ def _normalize_observation(
     if label_valid and not complete:
         raise EvidenceBundleRejected("INCOMPLETE_EVIDENCE_CANNOT_CARRY_CANONICAL_LABEL")
     if label_valid and (
-        payload.get("regime_vocabulary") != "canonical_v1"
-        or payload.get("regime_version") != REGIME_REGISTRY_VERSION
+        payload.get("regime_vocabulary") != "canonical_v1" or payload.get("regime_version") != REGIME_REGISTRY_VERSION
     ):
         raise EvidenceBundleRejected("CANONICAL_REGIME_VERSION_MISMATCH")
 
@@ -246,13 +243,9 @@ def build_institutional_regime_evidence_bundle(
     if not normalized:
         raise EvidenceBundleRejected("NO_INSTITUTIONAL_REGIME_EVIDENCE")
 
-    labels = Counter(
-        item["regime_label"] for item in normalized if item["canonical_label_valid"]
-    )
+    labels = Counter(item["regime_label"] for item in normalized if item["canonical_label_valid"])
     classifier_versions = Counter(
-        str(item["classifier_version"])
-        for item in normalized
-        if item["classifier_version"] is not None
+        str(item["classifier_version"]) for item in normalized if item["classifier_version"] is not None
     )
     source_vocabularies: Counter[str] = Counter()
     component_summary: dict[str, dict[str, Any]] = {}
@@ -368,7 +361,7 @@ def build_institutional_regime_evidence_bundle(
             "live_trading_approval_asserted": False,
         },
     }
-    digest = hashlib.sha256(_canonical_json(core).encode("utf-8")).hexdigest()
+    digest = sha256_hex(_canonical_json(core).encode("utf-8"))
     return {
         **core,
         "bundle_id": f"irb_{digest}",

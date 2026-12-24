@@ -8,6 +8,7 @@ docs/CURRENT_NATIVE_STATUS.md.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -32,6 +33,7 @@ def validate_analytics_inputs(
     schema: AnalyticsInputSchema,
 ) -> AnalyticsValidation:
     """Validate analytics inputs against the defined schema."""
+    del schema  # Retained for API compatibility; validation rules are schema-independent.
     if type(inputs) is not dict:
         return AnalyticsValidation(valid=False, reasons=["INVALID_INPUTS"])
 
@@ -46,19 +48,20 @@ def validate_analytics_inputs(
     else:
         checks.append(dict(check="feature_names", passed=True))
 
-    # Thresholds must be numeric and non-negative
+    # Thresholds must be finite, non-negative numbers (excluding bool)
     thresholds = inputs.get("thresholds", {})
     if not isinstance(thresholds, dict) or not all(
-        isinstance(v, (int, float)) and v >= 0 for v in thresholds.values()
+        not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(float(v)) and float(v) >= 0
+        for v in thresholds.values()
     ):
         checks.append(dict(check="thresholds", passed=False))
         reasons.append("INVALID_THRESHOLDS")
     else:
         checks.append(dict(check="thresholds", passed=True))
 
-    # History window must be non-negative int
+    # History window must be a non-negative int (excluding bool)
     history = inputs.get("history_window", 0)
-    if not isinstance(history, int) or history < 0:
+    if isinstance(history, bool) or not isinstance(history, int) or history < 0:
         checks.append(dict(check="history_window", passed=False))
         reasons.append("INVALID_HISTORY_WINDOW")
     else:

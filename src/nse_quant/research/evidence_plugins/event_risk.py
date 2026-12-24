@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from typing import Any
 
+from nse_quant.data_platform.json_codec import JSONDecodeError, loads
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
@@ -68,9 +68,7 @@ class EventRiskPlugin(EvidencePlugin):
 
             relevant_events.append(row)
 
-        blocking_events = [
-            row for row in relevant_events if row[1] in self._settings.high_impact_types
-        ]
+        blocking_events = [row for row in relevant_events if row[1] in self._settings.high_impact_types]
 
         should_block = self._settings.block_new_entries and bool(blocking_events)
 
@@ -101,8 +99,8 @@ class EventRiskPlugin(EvidencePlugin):
 
         if isinstance(raw, str):
             try:
-                payload = json.loads(raw)
-            except json.JSONDecodeError:
+                payload = loads(raw)
+            except JSONDecodeError:
                 return set()
         else:
             payload = raw

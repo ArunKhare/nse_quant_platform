@@ -6,6 +6,7 @@ pre-trade estimate for defined-risk option structures.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from nse_quant.core.models import OrderSide, TradeProposal
@@ -21,10 +22,10 @@ class MarginEstimate:
 
 class MarginEstimator:
     def __init__(self, spot: float, premium_rate: float = 0.10) -> None:
-        if spot <= 0:
-            raise ValueError("spot must be positive")
-        if premium_rate < 0:
-            raise ValueError("premium_rate cannot be negative")
+        if not math.isfinite(spot) or spot <= 0:
+            raise ValueError("spot must be finite and positive")
+        if not math.isfinite(premium_rate) or premium_rate < 0:
+            raise ValueError("premium_rate must be finite and non-negative")
 
         self.spot = spot
         self.premium_rate = premium_rate

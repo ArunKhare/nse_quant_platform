@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -15,6 +14,7 @@ from nse_quant.data_platform import india_vix_recording as vix
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import native_surface_recording as surface
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads
 from nse_quant.research.india_vix_iv30_suitability import (
     ProxyPair,
     evaluate_india_vix_iv30_proxy,
@@ -45,14 +45,19 @@ def _pin(value: object) -> bool:
     return base.pin(value)
 
 
+def _json_default(item: Any) -> str:
+    if isinstance(item, (datetime, date)):
+        return item.isoformat()
+    raise TypeError(f"Object of type {type(item).__name__} is not JSON serializable")
+
+
 def _canonical(value: Any) -> bytes:
-    return json.dumps(
+    return canonical_hash_bytes(
         value,
         sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        default=lambda item: item.isoformat() if isinstance(item, (datetime, date)) else None,
-    ).encode()
+        ensure_ascii=True,
+        default=_json_default,
+    )
 
 
 @dataclass(frozen=True)
@@ -84,12 +89,7 @@ class ProxyAcceptancePolicy:
             "max_ols_slope",
         ):
             value = getattr(self, name)
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value <= 0
-            ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError("POSITIVE_FINITE_POLICY_LIMIT_REQUIRED")
         if (
             isinstance(self.min_correlation, bool)
@@ -134,7 +134,7 @@ def _condition_artifact(raw: bytes, expected_sha256: str, pair_as_of: datetime) 
         or base.sha(raw) != expected_sha256
     ):
         raise ValueError("CONDITION_ARTIFACT_PIN_OR_BOUND_MISMATCH")
-    doc = json.loads(raw)
+    doc = loads(raw)
     if (
         not isinstance(doc, dict)
         or set(doc) != {"source", "trade_date", "as_of", "available_at", "tags"}
@@ -170,7 +170,7 @@ def _vix_available_at(silver: Any, revision_id: str) -> tuple[datetime, dict[str
     context = bytes(context_raw)
     if base.sha(context) != context_hash:
         raise ValueError("VIX_CONTEXT_HASH_MISMATCH")
-    doc = json.loads(context)
+    doc = loads(context)
     if (
         doc.get("version") != vix.VERSION
         or doc.get("iv30_source") != "india_vix"
@@ -224,12 +224,7 @@ def replay_matched_pair(
         ("MAX_PAIR_GAP", max_pair_gap_seconds),
         ("MAX_SOURCE_AGE", max_source_age_seconds),
     ):
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or value <= 0
-        ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name}_MUST_BE_POSITIVE_FINITE")
     connections = (vix_bronze, vix_silver, option_bronze, surface_silver)
     for connection in connections:
@@ -237,8 +232,10 @@ def replay_matched_pair(
     for index, connection in enumerate(connections):
         for other in connections[index + 1 :]:
             base.separate(connection, other)
-    if not _pin(request.vix_silver_revision_id) or not _pin(request.surface_observation_id) or not _pin(
-        request.surface_sha256
+    if (
+        not _pin(request.vix_silver_revision_id)
+        or not _pin(request.surface_observation_id)
+        or not _pin(request.surface_sha256)
     ):
         raise ValueError("EXACT_PROXY_SOURCE_PINS_REQUIRED")
     vix_record = vix.replay_vix_silver(vix_bronze, vix_silver, revision_id=request.vix_silver_revision_id)
@@ -283,9 +280,8 @@ def replay_matched_pair(
     source_times = (_utc(vix_observation["source_time"]), _utc(surface_result["source_time"]))
     received_times = (_utc(vix_observation["received_at"]), _utc(surface_result["received_at"]))
     observation_as_of = (_utc(vix_observation["as_of"]), _utc(surface_result["as_of"]))
-    if (
-        vix_available < max(received_times[0], observation_as_of[0])
-        or surface_available < max(received_times[1], observation_as_of[1])
+    if vix_available < max(received_times[0], observation_as_of[0]) or surface_available < max(
+        received_times[1], observation_as_of[1]
     ):
         raise ValueError("SOURCE_AUDIT_PRECEDES_OBSERVATION_AVAILABILITY")
     pair_as_of = max(vix_available, surface_available, *received_times)
@@ -363,15 +359,11 @@ def initialize_study_store(conn: Any, *, actor_id: str, code_revision: str) -> N
         "(pair_set_id VARCHAR NOT NULL,report_sha256 VARCHAR NOT NULL,body BLOB NOT NULL,"
         "job_id VARCHAR NOT NULL,PRIMARY KEY(pair_set_id,report_sha256))"
     )
-    versions = conn.execute(
-        f"SELECT version FROM {_table(conn, SCHEMA_VERSIONS)} ORDER BY version"
-    ).fetchall()
+    versions = conn.execute(f"SELECT version FROM {_table(conn, SCHEMA_VERSIONS)} ORDER BY version").fetchall()
     if versions not in ([], [(1,)]):
         raise ValueError("UNSUPPORTED_PROXY_STUDY_SCHEMA_VERSION")
     if not versions:
-        conn.execute(
-            f"INSERT INTO {_table(conn, SCHEMA_VERSIONS)} VALUES (1, ?)", [datetime.now(UTC)]
-        )
+        conn.execute(f"INSERT INTO {_table(conn, SCHEMA_VERSIONS)} VALUES (1, ?)", [datetime.now(UTC)])
     expected_columns = {
         POLICIES: ("policy_id", "body", "registered_at", "job_id"),
         PAIRSETS: ("pair_set_id", "policy_id", "body", "recorded_at", "job_id"),
@@ -401,9 +393,7 @@ def register_acceptance_policy(
     raw = _policy_bytes(policy)
     policy_id = base.sha(raw)
     table = _table(conn, POLICIES)
-    existing = conn.execute(
-        f"SELECT body,job_id FROM {table} WHERE policy_id=? LIMIT 2", [policy_id]
-    ).fetchall()
+    existing = conn.execute(f"SELECT body,job_id FROM {table} WHERE policy_id=? LIMIT 2", [policy_id]).fetchall()
     if existing:
         if len(existing) != 1 or bytes(existing[0][0]) != raw:
             raise ValueError("POLICY_REGISTRATION_CONFLICT")
@@ -435,7 +425,7 @@ def _load_policy(conn: Any, policy_id: str) -> tuple[ProxyAcceptancePolicy, date
     if base.sha(raw) != policy_id:
         raise ValueError("POLICY_REGISTRATION_HASH_MISMATCH")
     vix.audit(conn, job, POLICY_COMMAND, policy_id, policy_id)
-    doc = json.loads(raw)
+    doc = loads(raw)
     doc["required_conditions"] = tuple(doc["required_conditions"])
     policy = ProxyAcceptancePolicy(**doc)
     policy.validate()
@@ -491,9 +481,7 @@ def persist_pair_set(
         raise ValueError("PROXY_PAIRSET_BYTE_BOUND")
     pair_set_id = base.sha(_canonical(dict(policy_id=policy_id, pairs_sha256=base.sha(body))))
     table = _table(target, PAIRSETS)
-    existing = target.execute(
-        f"SELECT body,job_id FROM {table} WHERE pair_set_id=? LIMIT 2", [pair_set_id]
-    ).fetchall()
+    existing = target.execute(f"SELECT body,job_id FROM {table} WHERE pair_set_id=? LIMIT 2", [pair_set_id]).fetchall()
     if existing:
         if len(existing) != 1 or bytes(existing[0][0]) != body:
             raise ValueError("PROXY_PAIRSET_RETRY_CONFLICT")
@@ -521,8 +509,7 @@ def _load_pair_set(conn: Any, pair_set_id: str) -> tuple[list[ProxyPair], str, d
     if not _pin(pair_set_id):
         raise ValueError("EXACT_PROXY_PAIRSET_PIN_REQUIRED")
     rows = conn.execute(
-        f"SELECT policy_id,body,recorded_at,job_id FROM {_table(conn, PAIRSETS)} "
-        "WHERE pair_set_id=? LIMIT 2",
+        f"SELECT policy_id,body,recorded_at,job_id FROM {_table(conn, PAIRSETS)} WHERE pair_set_id=? LIMIT 2",
         [pair_set_id],
     ).fetchall()
     if len(rows) != 1:
@@ -532,7 +519,7 @@ def _load_pair_set(conn: Any, pair_set_id: str) -> tuple[list[ProxyPair], str, d
     if base.sha(_canonical(dict(policy_id=policy_id, pairs_sha256=base.sha(raw)))) != pair_set_id:
         raise ValueError("PROXY_PAIRSET_IDENTITY_MISMATCH")
     vix.audit(conn, job, PAIRSET_COMMAND, pair_set_id, policy_id)
-    docs = json.loads(raw)
+    docs = loads(raw)
     pairs = []
     for doc in docs:
         doc["trade_date"] = date.fromisoformat(doc["trade_date"])
@@ -601,16 +588,8 @@ def evaluate_pair_set(conn: Any, pair_set_id: str, *, actor_id: str, code_revisi
             holdout_metrics=values["holdout"],
             holdout_sessions=values["holdout_sessions"],
         )
-    overall_criteria = (
-        _criteria(result["holdout_metrics"], policy)
-        if result["sample"]["holdout_pairs"] >= 20
-        else None
-    )
-    if (
-        result["assessment_status"] == "INSUFFICIENT_EVIDENCE"
-        or not sufficient_conditions
-        or overall_criteria is None
-    ):
+    overall_criteria = _criteria(result["holdout_metrics"], policy) if result["sample"]["holdout_pairs"] >= 20 else None
+    if result["assessment_status"] == "INSUFFICIENT_EVIDENCE" or not sufficient_conditions or overall_criteria is None:
         status = "INSUFFICIENT_EVIDENCE"
     elif not all(overall_criteria.values()) or not all_conditions_pass:
         status = "HOLDOUT_CRITERIA_NOT_MET_REVIEW_REQUIRED"
@@ -741,8 +720,7 @@ def replay_evaluation_report(
     if not _pin(expected_report_sha256):
         raise ValueError("EXACT_PROXY_REPORT_PIN_REQUIRED")
     rows = conn.execute(
-        f"SELECT report_sha256,body,job_id FROM {_table(conn, REPORTS)} "
-        "WHERE pair_set_id=? LIMIT 2",
+        f"SELECT report_sha256,body,job_id FROM {_table(conn, REPORTS)} WHERE pair_set_id=? LIMIT 2",
         [pair_set_id],
     ).fetchall()
     if len(rows) != 1 or rows[0][0] != expected_report_sha256:
@@ -755,7 +733,6 @@ def replay_evaluation_report(
     if _canonical(reproduced) != raw:
         raise ValueError("PROXY_REPORT_REPLAY_MISMATCH")
     return reproduced
-
 
 
 def evaluation_report_sha256(report: dict[str, Any]) -> str:

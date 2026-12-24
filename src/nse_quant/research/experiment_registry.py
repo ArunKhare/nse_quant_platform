@@ -1,6 +1,8 @@
-"""experiment registry and comparison layer. This makes every walk-forward run comparable by
-data window, configuration, sample size, and research-grade status—preventing invalid
-parameter conclusions as your dataset grows
+"""Experiment registry and comparison layer.
+
+Makes every walk-forward run comparable by data window, configuration, sample
+size, and research-grade status—preventing invalid parameter conclusions as the
+dataset grows.
 """
 
 from __future__ import annotations
@@ -33,6 +35,13 @@ REGISTRY_COLUMNS = [
 ]
 
 
+def _safe_mode_float(series: pd.Series) -> float | None:
+    modes = series.dropna().mode()
+    if modes.empty:
+        return None
+    return float(modes.iloc[0])
+
+
 def register_walk_forward_run(
     *,
     results_csv: Path,
@@ -45,6 +54,8 @@ def register_walk_forward_run(
     max_spread_pct: float | None = None,
 ) -> dict[str, object]:
     results = pd.read_csv(results_csv)
+    if results.empty:
+        raise ValueError(f"Walk-forward results CSV is empty: {results_csv}")
 
     run_id = results_csv.parent.name
     report_path = report_dir / run_id / "performance_summary.json" if report_dir else None
@@ -55,8 +66,8 @@ def register_walk_forward_run(
         "registered_at": datetime.now(UTC).isoformat(),
         "run_id": run_id,
         "run_type": run_type,
-        "start_date": results["train_dates"].iloc[0].split(",")[0],
-        "end_date": results["test_dates"].iloc[-1],
+        "start_date": str(results["train_dates"].iloc[0]).split(",")[0],
+        "end_date": str(results["test_dates"].iloc[-1]),
         "underlying": underlying,
         "strategy_version": strategy_version,
         "fold_count": int(len(results)),
@@ -65,19 +76,13 @@ def register_walk_forward_run(
         "out_of_sample_pnl": float(results["test_total_realized_pnl"].sum()),
         "research_grade_status": "INSUFFICIENT_DATA_FOR_OPTIMIZATION",
         "selected_iv_collapse_pct": (
-            float(selected["selected_iv_collapse_pct"].mode().iloc[0])
-            if not selected.empty
-            else None
+            _safe_mode_float(selected["selected_iv_collapse_pct"]) if not selected.empty else None
         ),
         "selected_expected_move_buffer": (
-            float(selected["selected_expected_move_buffer"].mode().iloc[0])
-            if not selected.empty
-            else None
+            _safe_mode_float(selected["selected_expected_move_buffer"]) if not selected.empty else None
         ),
         "selected_entry_cooldown_minutes": (
-            float(selected["selected_entry_cooldown_minutes"].mode().iloc[0])
-            if not selected.empty
-            else None
+            _safe_mode_float(selected["selected_entry_cooldown_minutes"]) if not selected.empty else None
         ),
         "min_iv_rank": min_iv_rank,
         "max_spread_pct": max_spread_pct,

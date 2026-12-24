@@ -5,6 +5,7 @@ module owns immutable assessment lineage, bounded canonical output, audit,
 supersession and exact replay. It does not select source authority or publish
 research/decision-eligible data.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -164,9 +165,7 @@ def _row_document(row: NormalizedReferenceRecord) -> dict[str, Any]:
     }
 
 
-def _normalized_documents(
-    normalizer: ReferenceDataNormalizer, source: dict[str, Any]
-) -> tuple[bytes, ...]:
+def _normalized_documents(normalizer: ReferenceDataNormalizer, source: dict[str, Any]) -> tuple[bytes, ...]:
     normalizer_id = normalizer.normalizer_id
     normalizer_version = normalizer.version
     if (
@@ -233,16 +232,13 @@ def _qualified(conn: Any, schema: str, table: str) -> str:
     return ".".join('"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table))
 
 
-def initialize_reference_data_silver(
-    target: Any, *, allow_shared_catalog: bool = False
-) -> None:
+def initialize_reference_data_silver(target: Any, *, allow_shared_catalog: bool = False) -> None:
     """Initialize reference Silver in a dedicated catalog or the unified owner."""
     if allow_shared_catalog:
         schemas = {
             str(row[0])
             for row in target.execute(
-                "SELECT schema_name FROM information_schema.schemata "
-                "WHERE catalog_name=current_database()"
+                "SELECT schema_name FROM information_schema.schemata WHERE catalog_name=current_database()"
             ).fetchall()
         }
         if not {"bronze", "silver", "gold", "medallion_audit"}.issubset(schemas):
@@ -284,22 +280,15 @@ def initialize_reference_data_silver(
             PRIMARY KEY(revision_id, ordinal)
         )"""
     )
-    target.execute(
-        f"ALTER TABLE {records} ADD COLUMN IF NOT EXISTS "
-        "source_observation_id VARCHAR"
-    )
+    target.execute(f"ALTER TABLE {records} ADD COLUMN IF NOT EXISTS source_observation_id VARCHAR")
     target.execute(
         f"UPDATE {records} SET source_observation_id = "
         "json_extract_string(CAST(record_bytes AS VARCHAR), '$.source_record_id') "
         "WHERE source_observation_id IS NULL"
     )
-    if target.execute(
-        f"SELECT 1 FROM {records} WHERE source_observation_id IS NULL LIMIT 1"
-    ).fetchone():
+    if target.execute(f"SELECT 1 FROM {records} WHERE source_observation_id IS NULL LIMIT 1").fetchone():
         raise ValueError("REFERENCE_SILVER_SOURCE_OBSERVATION_BACKFILL_FAILED")
-    target.execute(
-        f"ALTER TABLE {records} ALTER COLUMN source_observation_id SET NOT NULL"
-    )
+    target.execute(f"ALTER TABLE {records} ALTER COLUMN source_observation_id SET NOT NULL")
 
 
 def _read_header(reader: Any, revision_id: str, expected_sha256: str) -> tuple[Any, ...]:
@@ -332,19 +321,22 @@ def _verify_audit(reader: Any, job_id: str, revision_id: str, context_sha: str) 
         [job_id],
     ).fetchall()
     input_revision = reader.execute(
-        f"SELECT input_revision_id FROM {_qualified(reader, 'silver', ASSESSMENTS)} "
-        "WHERE revision_id=?",
+        f"SELECT input_revision_id FROM {_qualified(reader, 'silver', ASSESSMENTS)} WHERE revision_id=?",
         [revision_id],
     ).fetchone()
-    if input_revision is None or len(job) != 1 or job[0][:3] != (
-        COMMAND,
-        "sha256:" + input_revision[0],
-        context_sha,
+    if (
+        input_revision is None
+        or len(job) != 1
+        or job[0][:3]
+        != (
+            COMMAND,
+            "sha256:" + input_revision[0],
+            context_sha,
+        )
     ):
         raise ValueError("REFERENCE_SILVER_AUDIT_IDENTITY_MISMATCH")
     states = reader.execute(
-        f"SELECT event_index,state,reason_code,recorded_at FROM {events} "
-        "WHERE job_id=? ORDER BY event_index LIMIT 5",
+        f"SELECT event_index,state,reason_code,recorded_at FROM {events} WHERE job_id=? ORDER BY event_index LIMIT 5",
         [job_id],
     ).fetchall()
     if [row[:3] for row in states] != [
@@ -360,10 +352,7 @@ def _verify_audit(reader: Any, job_id: str, revision_id: str, context_sha: str) 
         [revision_id, revision_id],
     ).fetchall()
     clocks = [job[0][3], *(row[3] for row in states), *(row[0] for row in timestamps)]
-    if any(
-        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
-        for value in clocks
-    ):
+    if any(not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None for value in clocks):
         raise ValueError("REFERENCE_SILVER_AUDIT_CLOCK_INVALID")
     created_at, planned_at, running_at, succeeded_at = (
         value.astimezone(UTC) for value in (clocks[0], clocks[1], clocks[2], clocks[3])
@@ -408,9 +397,7 @@ def normalize_reference_data_batch(
             "AND table_schema NOT IN ('silver','medallion_audit') LIMIT 1"
         ).fetchone():
             raise ValueError("REFERENCE_SILVER_DEDICATED_DATABASE_REQUIRED")
-    source = read_reference_data_batch(
-        bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha256
-    )
+    source = read_reference_data_batch(bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha256)
     rows = _normalized_documents(normalizer, source)
     context = _context(source, normalizer, rows)
     if len(context) > MAX_CONTEXT_BYTES:
@@ -461,11 +448,8 @@ def normalize_reference_data_batch(
             "WHERE revision_id=? ORDER BY ordinal",
             [revision_id],
         ).fetchall()
-        if [
-            (r[0], r[1], bytes(r[2]), r[3]) for r in stored
-        ] != [
-            (i, _strict_json(row)["source_record_id"], row, _sha(row))
-            for i, row in enumerate(rows)
+        if [(r[0], r[1], bytes(r[2]), r[3]) for r in stored] != [
+            (i, _strict_json(row)["source_record_id"], row, _sha(row)) for i, row in enumerate(rows)
         ]:
             raise ValueError("REFERENCE_SILVER_RECORD_CONTENT_MISMATCH")
         job = str(existing[2])
@@ -537,15 +521,19 @@ def read_reference_data_silver(
     revision_id: str,
     expected_context_sha256: str,
     normalizer: ReferenceDataNormalizer,
+    allow_shared_catalog: bool = False,
 ) -> dict[str, Any]:
     """Revalidate exact Bronze source and normalizer output before returning Silver."""
     if not isinstance(normalizer, ReferenceDataNormalizer):
         raise ValueError("REFERENCE_SILVER_NORMALIZER_PROTOCOL_REQUIRED")
     if not base.pin(revision_id) or not base.pin(expected_context_sha256):
         raise ValueError("REFERENCE_SILVER_EXACT_PINS_REQUIRED")
-    base.separate(bronze, reader)
-    base.readonly(bronze)
-    base.readonly(reader)
+    if not allow_shared_catalog:
+        base.separate(bronze, reader)
+        base.readonly(bronze)
+        base.readonly(reader)
+    elif bronze is not reader:
+        raise ValueError("REFERENCE_SILVER_SHARED_CATALOG_SAME_CONNECTION_REQUIRED")
     reader.execute("BEGIN TRANSACTION")
     try:
         header = _read_header(reader, revision_id, expected_context_sha256)
@@ -579,15 +567,11 @@ def read_reference_data_silver(
             raise ValueError("REFERENCE_SILVER_RECORD_COVERAGE_MISMATCH")
         record_bytes = tuple(bytes(row[2]) for row in rows if row[2] is not None)
         if len(record_bytes) != len(rows) or any(
-            row[0] != index or row[3] != _sha(record_bytes[index])
-            for index, row in enumerate(rows)
+            row[0] != index or row[3] != _sha(record_bytes[index]) for index, row in enumerate(rows)
         ):
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
         try:
-            source_ids = tuple(
-                _strict_json(record_bytes[index])["source_record_id"]
-                for index in range(len(rows))
-            )
+            source_ids = tuple(_strict_json(record_bytes[index])["source_record_id"] for index in range(len(rows)))
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH") from exc
         if any(row[1] != source_ids[index] for index, row in enumerate(rows)):
@@ -617,9 +601,7 @@ def read_reference_data_silver(
         reader.execute("ROLLBACK")
         raise
 
-    source = read_reference_data_batch(
-        bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha
-    )
+    source = read_reference_data_batch(bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha)
     rebuilt = _normalized_documents(normalizer, source)
     rebuilt_context = _context(source, normalizer, rebuilt)
     if rebuilt != record_bytes or rebuilt_context != context or _sha(rebuilt_context) != expected_context_sha256:

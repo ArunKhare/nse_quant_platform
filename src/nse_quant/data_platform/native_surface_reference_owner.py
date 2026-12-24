@@ -114,8 +114,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     request_start = datetime.combine(session_date, time.min, tzinfo=IST).astimezone(UTC)
     horizon_end = request_start + timedelta(days=MAX_CALENDAR_LOOKAHEAD_DAYS)
     if cycle_id is not None and (
-        not isinstance(cycle_id, str)
-        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", cycle_id) is None
+        not isinstance(cycle_id, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", cycle_id) is None
     ):
         raise ValueError("NATIVE_SURFACE_OWNER_CYCLE_ID_INVALID")
     if session_freeze_at is not None and (
@@ -125,9 +124,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     ):
         raise ValueError("NATIVE_SURFACE_OWNER_SESSION_FREEZE_CLOCK_INVALID")
     session_freeze_scope_id = f"KITE:{underlying}:{session_id}"
-    forward_acquisition_id = (
-        session_freeze_scope_id if cycle_id is None else f"{session_freeze_scope_id}:{cycle_id}"
-    )
+    forward_acquisition_id = session_freeze_scope_id if cycle_id is None else f"{session_freeze_scope_id}:{cycle_id}"
     calendar_result = acquire_and_normalize_nse_expiry_calendar(
         bronze,
         silver,
@@ -156,6 +153,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     calendar_assessment = read_reference_data_silver(
         bronze,
         silver,
+        allow_shared_catalog=bronze is silver,
         revision_id=calendar_pin.revision_id,
         expected_context_sha256=calendar_pin.context_sha256,
         normalizer=NSEExpiryCalendarNormalizer(),
@@ -163,6 +161,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     forward_assessment = read_reference_data_silver(
         bronze,
         silver,
+        allow_shared_catalog=bronze is silver,
         revision_id=forward_pin.revision_id,
         expected_context_sha256=forward_pin.context_sha256,
         normalizer=MatchedForwardNormalizer(),
@@ -170,6 +169,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     rbi_assessment = read_reference_data_silver(
         bronze,
         silver,
+        allow_shared_catalog=bronze is silver,
         revision_id=rbi_assessment_pin.revision_id,
         expected_context_sha256=rbi_assessment_pin.context_sha256,
         normalizer=RBI91DayTBillYieldNormalizer(),
@@ -206,11 +206,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     if not forward_source_record_ids:
         raise ValueError("NATIVE_SURFACE_OWNER_NO_ACCEPTED_MATCHED_FORWARDS")
     as_of = max(forward_receipt_clocks)
-    freeze_at = (
-        max(forward_receipt_clocks)
-        if session_freeze_at is None
-        else session_freeze_at.astimezone(UTC)
-    )
+    freeze_at = max(forward_receipt_clocks) if session_freeze_at is None else session_freeze_at.astimezone(UTC)
     if freeze_at > as_of:
         raise ValueError("NATIVE_SURFACE_OWNER_SESSION_FREEZE_AFTER_AS_OF")
 

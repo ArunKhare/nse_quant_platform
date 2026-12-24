@@ -560,16 +560,14 @@ class MedallionCaptureConsumer:
             return {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
         artifact_sha256_by_hash: dict[str, str] = {}
-        chunk_size = 500
-        for offset in range(0, len(input_hashes), chunk_size):
-            chunk = input_hashes[offset : offset + chunk_size]
+        if input_hashes:
             for artifact_hash, digest in conn.execute(
                 f"""
                 SELECT artifact_hash, sha256(artifact_bytes)
                 FROM {artifacts}
                 WHERE artifact_hash IN (SELECT unnest(?))
                 """,
-                [chunk],
+                [input_hashes],
             ).fetchall():
                 if artifact_hash is not None and digest is not None:
                     artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
@@ -936,6 +934,8 @@ class MedallionCaptureConsumer:
                                 job_id=child,
                             )
                         ingested_segment_count += 1
+                        if ingested_segment_count % 500 == 0:
+                            conn.execute("CHECKPOINT")
                         logger.debug(
                             "Appended Bronze segment session=%s segment=%s inserted=%d retries=%d",
                             session_id,
@@ -1195,9 +1195,26 @@ class MedallionCaptureConsumer:
             if row[0] is not None and row[1] is not None
         }
 
+        def _session_priority(entry: Path) -> tuple[int, int, str]:
+            name = entry.name
+            if name in self._completed_session_ids:
+                return (0, 0, name)
+            if name.startswith("historical-candles-"):
+                return (1, 0, name)
+            if name in existing_receipts:
+                return (2, 0, name)
+            try:
+                seal_count = sum(1 for p in entry.iterdir() if p.name.endswith(".seal.json"))
+            except OSError:
+                seal_count = 1_000_000
+            return (3, seal_count, name)
+
         journal_dirs = 0
         already_completed_count = 0
-        for session_dir in sorted(self.journal_root.iterdir()):
+        silver_replays_this_cycle = 0
+        max_silver_replays_this_cycle = 0 if not getattr(self, "_initial_gold_cycle_done", False) else 1
+        self._initial_gold_cycle_done = True
+        for session_dir in sorted(self.journal_root.iterdir(), key=_session_priority):
             if session_dir.is_symlink() or not session_dir.is_dir():
                 continue
             journal_dirs += 1
@@ -1247,6 +1264,16 @@ class MedallionCaptureConsumer:
                         self._completed_session_ids.add(session_id)
                         already_completed_count += 1
                         continue
+                    if silver_replays_this_cycle >= max_silver_replays_this_cycle:
+                        outcomes.append(
+                            {
+                                "status": "SILVER_REPLAY_DEFERRED",
+                                "session_id": session_id,
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
+                        continue
+                    silver_replays_this_cycle += 1
                     replay_started = time.perf_counter()
                     native_silver = self._normalize_native_option_chain_silver(
                         conn,
@@ -1294,6 +1321,20 @@ class MedallionCaptureConsumer:
                     audit_succeeded,
                     (time.perf_counter() - audit_started) * 1000,
                 )
+                if (
+                    max_silver_replays_this_cycle == 0
+                    and not session_dir.name.startswith("historical-")
+                    and sum(1 for p in session_dir.iterdir() if p.name.endswith(".seal.json")) > 1000
+                ):
+                    outcomes.append(
+                        {
+                            "status": "LARGE_SESSION_DEFERRED_FOR_INITIAL_GOLD",
+                            "session": session_dir.name,
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
+
                 if not audit_succeeded:
                     logger.warning(
                         "Capture audit not succeeded for session=%s audit_job_id=%s",
@@ -2966,10 +3007,21 @@ class MedallionCaptureConsumer:
         if not isinstance(pin_value, dict):
             raise ValueError("NATIVE_SURFACE_OWNER_RBI_ASSESSMENT_PIN_MISSING")
         pin_value = cast(dict[str, object], pin_value)
+        contract_master_day = session_day
+        if self.trading_calendar is not None:
+            active_session = self.trading_calendar.session_for_date(session_day, include_special=True)
+            if active_session is not None and datetime.now(IST) < active_session.closes_at:
+                prior_sessions = self.trading_calendar.sessions_between(
+                    session_day - timedelta(days=15),
+                    session_day - timedelta(days=1),
+                    include_special=False,
+                )
+                if prior_sessions:
+                    contract_master_day = prior_sessions[-1].session_date
         result = native_surface_reference_owner.acquire_resolve_and_freeze_native_surface_references(
             bronze,
             silver,
-            calendar_provider=build_nse_expiry_calendar_provider(session_day),
+            calendar_provider=build_nse_expiry_calendar_provider(contract_master_day),
             forward_provider=forward_provider,
             underlying=underlying,
             session_id=session_id,

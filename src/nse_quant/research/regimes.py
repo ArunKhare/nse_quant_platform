@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 
@@ -113,6 +114,21 @@ def classify_regime(
     )
 
 
+def _window_percentile(values: np.ndarray) -> float:
+    if values.size <= 1:
+        return float("nan")
+    current = values[-1]
+    prior = values[:-1]
+    if not np.isfinite(current):
+        return float("nan")
+    finite_prior = prior[np.isfinite(prior)]
+    if finite_prior.size == 0:
+        return float("nan")
+    if np.ptp(finite_prior) == 0.0:
+        return 50.0
+    return float((finite_prior < current).mean() * 100.0)
+
+
 def rolling_percentile(
     series: pd.Series,
     window: int = 252,
@@ -122,6 +138,6 @@ def rolling_percentile(
         window=window,
         min_periods=30,
     ).apply(
-        lambda values: (values[-1] > values[:-1]).mean() * 100 if len(values) > 1 else float("nan"),
+        _window_percentile,
         raw=True,
     )

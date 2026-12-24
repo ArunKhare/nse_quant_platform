@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
 from nse_quant.market_data.session_candle_resampler import (
@@ -31,28 +32,30 @@ class TechnicalIndicatorsPlugin(EvidencePlugin):
         as_of = context.ts
         token = context.spot_instrument_token
 
-        rows = self._store.conn.execute(
-            """
-            SELECT
-                ts,
-                open,
-                high,
-                low,
-                close,
-                volume
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = '1m'
-              AND ts <= ?
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [
-                token,
-                as_of,
-                self._settings.history_limit,
-            ],
-        ).fetchall()
+        store_lock = getattr(self._store, "lock", None)
+        with nullcontext() if store_lock is None else store_lock:
+            rows = self._store.conn.execute(
+                """
+                SELECT
+                    ts,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = '1m'
+                  AND ts <= ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [
+                    token,
+                    as_of,
+                    self._settings.history_limit,
+                ],
+            ).fetchall()
 
         candles = [
             {
@@ -97,9 +100,7 @@ class TechnicalIndicatorsPlugin(EvidencePlugin):
 
             rsi = self._rsi(closes, period=self._settings.rsi_period)
             macd = self._macd(closes)
-            ema_values = {
-                f"ema{period}": self._ema(closes, period) for period in self._settings.ema_periods
-            }
+            ema_values = {f"ema{period}": self._ema(closes, period) for period in self._settings.ema_periods}
 
             atr = self._atr(highs, lows, closes, period=14)
             momentum = self._atr_normalized_momentum(
@@ -108,9 +109,7 @@ class TechnicalIndicatorsPlugin(EvidencePlugin):
             )
 
             ema20 = ema_values.get("ema20")
-            ema20_distance = (
-                (closes[-1] - ema20) / ema20 if ema20 is not None and ema20 != 0 else None
-            )
+            ema20_distance = (closes[-1] - ema20) / ema20 if ema20 is not None and ema20 != 0 else None
 
             timeframe_results[timeframe] = {
                 "rsi": rsi,
@@ -209,29 +208,29 @@ class TechnicalIndicatorsPlugin(EvidencePlugin):
         cls,
         values: list[float],
     ) -> dict[str, float] | None:
-        fast = cls._ema(values, 12)
-        slow = cls._ema(values, 26)
-
-        if fast is None or slow is None:
+        if len(values) < 26:
             return None
 
-        macd_line = fast - slow
+        fast_mult = 2 / (12 + 1)
+        slow_mult = 2 / (26 + 1)
 
-        macd_history: list[float] = []
-        for index in range(26, len(values) + 1):
-            fast_value = cls._ema(values[:index], 12)
-            slow_value = cls._ema(values[:index], 26)
+        fast = sum(values[:12]) / 12
+        for value in values[12:26]:
+            fast = (value - fast) * fast_mult + fast
 
-            if fast_value is None or slow_value is None:
-                continue
+        slow = sum(values[:26]) / 26
+        macd_history: list[float] = [fast - slow]
 
-            macd_history.append(fast_value - slow_value)
+        for value in values[26:]:
+            fast = (value - fast) * fast_mult + fast
+            slow = (value - slow) * slow_mult + slow
+            macd_history.append(fast - slow)
 
         signal = cls._ema(macd_history, 9)
-
         if signal is None:
             return None
 
+        macd_line = macd_history[-1]
         return {
             "macd": macd_line,
             "signal": signal,

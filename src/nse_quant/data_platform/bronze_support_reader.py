@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as _hash,
+)
 
 VERSION = "pinned-bronze-support-storage@1"
 MAX_PAYLOAD_BYTES = 1048576
@@ -26,14 +35,6 @@ class SupportReviewRequired(ValueError):
     """Evidence insufficient for this explicit storage profile, never business rejection."""
 
 
-def _hash(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
-
-
 def _instant(value: object) -> str:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise SupportReviewRequired("SUPPORT_AWARE_METADATA_CLOCK_REQUIRED")
@@ -46,7 +47,7 @@ def _canonical(value: object) -> str:
             return {"sha256": _hash(item), "bytes": len(item)}
         return _instant(item)
 
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=encode)
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True, default=encode)
 
 
 def _json(raw: str) -> Any:
@@ -255,10 +256,7 @@ def _verify_event(row: tuple[Any, ...]) -> None:
         _canonical(value) != row[13]
         or _canonical(value) != _canonical(expected)
         or _hash(_canonical(list(row[3:6])).encode()) != row[0]
-        or any(
-            value[k] is not None and not _text(value[k], 4096)
-            for k in ("provider_event_id", "instrument_ref")
-        )
+        or any(value[k] is not None and not _text(value[k], 4096) for k in ("provider_event_id", "instrument_ref"))
     ):
         raise SupportReviewRequired("SUPPORT_ENVELOPE_LINK_OR_CLOCK_MISMATCH")
 
@@ -270,23 +268,18 @@ def _lifecycle(rows: list[tuple[Any, ...]]) -> str:
         raise SupportReviewRequired("SUPPORT_EVENT_INDEX_INVALID")
     for _, _, clock, reason in rows:
         _instant(clock)
-        if reason is not None and (
-            not isinstance(reason, str) or not re.fullmatch(r"[A-Z0-9_]{1,64}", reason)
-        ):
+        if reason is not None and (not isinstance(reason, str) or not re.fullmatch(r"[A-Z0-9_]{1,64}", reason)):
             raise SupportReviewRequired("SUPPORT_AUDIT_REASON_INVALID")
     states = tuple(r[1] for r in rows)
     if states in SUCCESS_PATHS and all(r[3] is None for r in rows):
         return "SUCCEEDED"
-    if any(
-        states == path[: len(states)] and len(states) < len(path) for path in SUCCESS_PATHS
-    ) and all(r[3] is None for r in rows):
+    if any(states == path[: len(states)] and len(states) < len(path) for path in SUCCESS_PATHS) and all(
+        r[3] is None for r in rows
+    ):
         return "INCOMPLETE"
     if (
         states[-1] in {"FAILED", "CANCELLED"}
-        and any(
-            states[:-1] == path[: len(states) - 1] and len(states) - 1 < len(path)
-            for path in SUCCESS_PATHS
-        )
+        and any(states[:-1] == path[: len(states) - 1] and len(states) - 1 < len(path) for path in SUCCESS_PATHS)
         and len(states) >= 2
         and all(r[3] is None for r in rows[:-1])
     ):
@@ -309,9 +302,7 @@ def inspect_bronze_support(
     links alone. Unsupported evidence requires review, never guessed membership.
     Expected audit metadata is caller-reviewed input, NOT authenticated ingest policy.
     """
-    if not isinstance(support, BronzeSupportPin) or not isinstance(
-        expected_audit, IngestAuditExpectation
-    ):
+    if not isinstance(support, BronzeSupportPin) or not isinstance(expected_audit, IngestAuditExpectation):
         raise TypeError("TYPED_SUPPORT_AND_AUDIT_EXPECTATION_REQUIRED")
     BronzeSupportPin(**asdict(support))
     IngestAuditExpectation(**asdict(expected_audit))
@@ -338,9 +329,7 @@ def inspect_bronze_support(
         ).fetchone():
             raise SupportReviewRequired("DEDICATED_BRONZE_SUPPORT_DATABASE_REQUIRED")
         table = _name(bronze, "bronze", "event_variants")
-        variants = _select(
-            bronze, table, ("envelope_hash",), "capture_event_id=?", [support.capture_event_id], 2
-        )
+        variants = _select(bronze, table, ("envelope_hash",), "capture_event_id=?", [support.capture_event_id], 2)
         if variants != [(support.envelope_hash,)]:
             raise SupportReviewRequired("SUPPORT_RECEIPT_CONFLICT_OR_PIN_MISSING")
         target_rows = _select(
@@ -401,11 +390,7 @@ def inspect_bronze_support(
             f"coalesce(max(octet_length(payload)),0) FROM {table} WHERE first_batch_key=?",
             [batch_key],
         ).fetchone()
-        if (
-            capacity[0] != batch[3]
-            or capacity[1] > MAX_BATCH_BYTES
-            or capacity[2] > MAX_PAYLOAD_BYTES
-        ):
+        if capacity[0] != batch[3] or capacity[1] > MAX_BATCH_BYTES or capacity[2] > MAX_PAYLOAD_BYTES:
             raise SupportReviewRequired("SUPPORT_BATCH_CAPACITY_OR_COVERAGE_LIMIT")
         members = _select(
             bronze,
@@ -420,9 +405,7 @@ def inspect_bronze_support(
             raise SupportReviewRequired("SUPPORT_BATCH_MEMBERSHIP_INCOMPLETE")
         for member in members:
             _verify_event(member)
-            all_variants = _select(
-                bronze, table, ("envelope_hash",), "capture_event_id=?", [member[0]], 2
-            )
+            all_variants = _select(bronze, table, ("envelope_hash",), "capture_event_id=?", [member[0]], 2)
             if all_variants != [(member[1],)] or member[14:16] != (batch_key, origin_job):
                 raise SupportReviewRequired("SUPPORT_BATCH_MEMBER_CONFLICT_OR_ORIGIN_MISMATCH")
         expected_batch = _hash(

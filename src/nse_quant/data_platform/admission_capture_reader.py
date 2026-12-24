@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,6 +10,7 @@ from typing import Any
 from nse_quant.data_platform import admission_capture as store
 from nse_quant.data_platform import publication_admission as policy
 from nse_quant.data_platform.feature_bundle import valid_pin
+from nse_quant.data_platform.json_codec import is_sha256_hex, loads
 
 READER_VERSION = "publication-admission-capture-consumer@1"
 MAX_ROWS = 1001
@@ -59,8 +59,7 @@ def _lifecycle(rows: list[tuple[Any, ...]]) -> str:
 def _head(graph: dict[str, tuple[str, ...]]) -> str:
     """Writer links ALL prior receipts; require a complete comparable DAG."""
     if not graph or any(
-        len(set(edges)) != len(edges) or node in edges or set(edges) - graph.keys()
-        for node, edges in graph.items()
+        len(set(edges)) != len(edges) or node in edges or set(edges) - graph.keys() for node, edges in graph.items()
     ):
         raise ValueError("CAPTURE_HISTORY_GRAPH_INVALID")
     ordered = sorted(graph, key=lambda node: len(graph[node]))
@@ -90,9 +89,7 @@ class AdmissionCaptureEvidence:
     replay_authenticity_asserted: bool = False
 
 
-def _record(
-    conn: Any, receipt_id: str
-) -> tuple[policy.AdmissionReceipt, str, str, tuple[str, ...]]:
+def _record(conn: Any, receipt_id: str) -> tuple[policy.AdmissionReceipt, str, str, tuple[str, ...]]:
     table = _name(conn, "decision_inputs", "admission_receipts")
     row = conn.execute(
         f"SELECT request_revision_id,store_version,policy_version,definition_fingerprint,"
@@ -109,7 +106,7 @@ def _record(
         raise ValueError("CAPTURE_RECEIPT_MISSING_OR_UNBOUNDED")
     raw = bytes(row[16])
     receipt = policy.replay_admission_receipt(raw, expected_receipt_id=receipt_id)
-    request = json.loads(receipt.frozen_input_json)["request"]
+    request = loads(receipt.frozen_input_json)["request"]
     versions = [
         store.STORE_VERSION,
         policy.POLICY_VERSION,
@@ -312,16 +309,12 @@ def read_admission_capture(captures: Any, *, receipt_id: str) -> AdmissionCaptur
                 raise ValueError("CAPTURE_ATTEMPT_REVIEW_REQUIRED")
         history, is_head = True, head == receipt_id
         reasons = (
-            ("ARCHIVED_CAPTURE_AND_HISTORY_VERIFIED",)
-            if is_head
-            else ("ARCHIVED_CAPTURE_VERIFIED_BUT_REASSESSED",)
+            ("ARCHIVED_CAPTURE_AND_HISTORY_VERIFIED",) if is_head else ("ARCHIVED_CAPTURE_VERIFIED_BUT_REASSESSED",)
         )
     except ValueError as error:
         # Only service-owned validation codes; SQL/operational failures still raise.
         code = str(error)
-        reasons = (
-            code if re.fullmatch(r"[A-Z0-9_]{1,128}", code) else "CAPTURE_CONTENT_NOT_VERIFIED",
-        )
+        reasons = (code if is_sha256_hex(code) else "CAPTURE_CONTENT_NOT_VERIFIED",)
     except BaseException:
         captures.execute("ROLLBACK")
         raise

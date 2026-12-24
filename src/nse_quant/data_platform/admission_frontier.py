@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from nse_quant.data_platform.json_codec import canonical_hash_str, sha256_hex
 
 VERSION = "admission-capture-database-frontier@1"
 MAX_TEXT_CELL = 131072
@@ -105,7 +105,7 @@ def _canonical(value: object) -> str:
             raise FrontierReviewRequired("FRONTIER_UNSUPPORTED_OR_NAIVE_VALUE")
         return item.astimezone(UTC).isoformat()
 
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=clock)
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True, default=clock)
 
 
 @dataclass(frozen=True)
@@ -175,14 +175,9 @@ def observe_admission_frontier(captures: Any) -> AdmissionFrontier:
             for column, kind, _nullable in columns:
                 name = _quote(column)
                 if kind in {"VARCHAR", "BLOB"}:
-                    length = (
-                        f"octet_length(encode({name}))"
-                        if kind == "VARCHAR"
-                        else (f"octet_length({name})")
-                    )
+                    length = f"octet_length(encode({name}))" if kind == "VARCHAR" else (f"octet_length({name})")
                     size = captures.execute(
-                        f"SELECT coalesce(sum({length}),0),coalesce(max({length}),0) "
-                        f"FROM {qualified}"
+                        f"SELECT coalesce(sum({length}),0),coalesce(max({length}),0) FROM {qualified}"
                     ).fetchone()
                     if kind == "VARCHAR":
                         text_total += size[0]
@@ -213,7 +208,7 @@ def observe_admission_frontier(captures: Any) -> AdmissionFrontier:
         raw = _canonical(payload).encode()
         if len(raw) > MAX_DOCUMENT_BYTES:
             raise FrontierReviewRequired("FRONTIER_DOCUMENT_BOUND_REVIEW_REQUIRED")
-        fingerprint = hashlib.sha256(raw).hexdigest()
+        fingerprint = sha256_hex(raw)
         captures.execute("COMMIT")
     except BaseException:
         captures.execute("ROLLBACK")

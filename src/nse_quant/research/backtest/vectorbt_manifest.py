@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
+
+from nse_quant.data_platform.json_codec import canonical_utf8_bytes, sha256_hex
 
 
 def canonical_bytes(value: Any) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def build_manifest(
@@ -37,5 +32,5 @@ def build_manifest(
 
     return {
         **manifest,
-        "manifest_sha256": hashlib.sha256(canonical_bytes(manifest)).hexdigest(),
+        "manifest_sha256": sha256_hex(canonical_bytes(manifest)),
     }

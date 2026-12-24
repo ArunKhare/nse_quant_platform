@@ -7,17 +7,23 @@ storage is owned by the Medallion store owner and is a separate integration.
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
-_SHA256 = re.compile(r"[a-f0-9]{64}")
+from nse_quant.data_platform.json_codec import canonical_hash_str, is_sha256_hex, sha256_hex
+
 _MAX_SCOPE_LENGTH = 256
 _MAX_PINS = 100_000
+
+
+def _canonical(value: object) -> str:
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
+
+
+def _sha256(value: str) -> str:
+    return sha256_hex(value.encode("utf-8"))
 
 
 class WarmupRejected(ValueError):
@@ -133,14 +139,6 @@ class WarmupResult:
     @property
     def decision_eligible(self) -> bool:
         return False
-
-
-def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-
-
-def _sha256(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _aware(value: datetime | None, field: str) -> datetime:
@@ -291,7 +289,7 @@ def validate_warmup_checkpoint(
     """Reject checkpoint reuse under a changed policy or changed source lineage."""
     if not isinstance(checkpoint, WarmupCheckpoint):
         raise WarmupRejected("WARMUP_CHECKPOINT_REQUIRED")
-    if _SHA256.fullmatch(expected_policy_sha256) is None:
+    if not is_sha256_hex(expected_policy_sha256):
         raise WarmupRejected("WARMUP_EXPECTED_POLICY_HASH_INVALID")
     if checkpoint.policy_sha256 != expected_policy_sha256:
         raise WarmupRejected("WARMUP_CHECKPOINT_POLICY_MISMATCH")

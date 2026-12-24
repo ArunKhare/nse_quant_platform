@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
 from nse_quant.core.regime_registry import is_canonical_regime_label
+from nse_quant.data_platform.json_codec import loads
 
 
 @dataclass(frozen=True)
@@ -72,14 +72,12 @@ def load_trade_outcomes(
     outcomes: list[TradeOutcome] = []
 
     for payload_json, evidence_id, evidence_as_of, evidence_payload_json, _, opened_at, closed_at, pnl in rows:
-        payload = json.loads(payload_json) if payload_json else {}
-        evidence_payload = json.loads(evidence_payload_json) if evidence_payload_json else {}
+        payload = loads(payload_json) if payload_json else {}
+        evidence_payload = loads(evidence_payload_json) if evidence_payload_json else {}
         proposal = payload.get("proposal") or {}
         regime_value = evidence_payload.get("regime_label")
         canonical_regime = (
-            regime_value
-            if isinstance(regime_value, str) and is_canonical_regime_label(regime_value)
-            else None
+            regime_value if isinstance(regime_value, str) and is_canonical_regime_label(regime_value) else None
         )
         if evidence_id is None:
             evidence_status = "MISSING_DECISION_TIME_EVIDENCE"
@@ -128,7 +126,5 @@ def summarize_outcomes(
         "pnl": pnl,
         "win_rate": wins / trade_count if trade_count else 0.0,
         "avg_pnl": pnl / trade_count if trade_count else 0.0,
-        "profit_factor": (
-            gross_profit / gross_loss if gross_loss else float("inf") if gross_profit else 0.0
-        ),
+        "profit_factor": (gross_profit / gross_loss if gross_loss else float("inf") if gross_profit else 0.0),
     }

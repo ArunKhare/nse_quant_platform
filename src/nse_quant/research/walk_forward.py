@@ -43,7 +43,10 @@ def build_folds(
     """
     if end_date <= start_date:
         raise ValueError("end_date must be after start_date")
-
+    if train_days < 1 or test_days < 1 or step_days < 1:
+        raise ValueError("train_days, test_days, and step_days must be positive")
+    if end_date <= start_date:
+        raise ValueError("end_date must be after start_date")
     folds: list[WalkForwardFold] = []
     fold_id = 0
     cursor = start_date

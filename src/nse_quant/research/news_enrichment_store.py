@@ -7,22 +7,15 @@ trading.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import dumps_str, sha256_canonical
 from nse_quant.research.news_enrichment import NewsEnrichmentSettings
 
 
 def enrichment_id(item: dict[str, Any]) -> str:
-    canonical = json.dumps(
-        item,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    return sha256_canonical(item, ensure_ascii=True, default=str)
 
 
 class NewsEnrichmentStore:
@@ -74,11 +67,11 @@ class NewsEnrichmentStore:
             [
                 identifier,
                 headline,
-                json.dumps(enrichment.get("symbols", []), sort_keys=True, separators=(",", ":")),
-                json.dumps(enrichment.get("topics", []), sort_keys=True, separators=(",", ":")),
+                dumps_str(enrichment.get("symbols", []), sort_keys=True),
+                dumps_str(enrichment.get("topics", []), sort_keys=True),
                 enrichment.get("sentiment"),
                 enrichment.get("relevance_confidence"),
-                json.dumps(enrichment, sort_keys=True, separators=(",", ":"), default=str),
+                dumps_str(enrichment, sort_keys=True, default=str),
                 now,
             ],
         )

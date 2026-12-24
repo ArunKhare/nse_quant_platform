@@ -7,13 +7,13 @@ Historical contract versions retain their original semantics permanently.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-_SHA256 = re.compile(r"[a-f0-9]{64}")
+from nse_quant.data_platform.json_codec import is_sha256_hex
+
 _EVIDENCE_KEYS = frozenset({"gate_id", "evidence_id", "sha256", "verified_at", "verifier_id"})
 
 
@@ -116,7 +116,7 @@ def validate_decision_eligibility(
             or not isinstance(item["verifier_id"], str)
             or not item["verifier_id"].strip()
             or not isinstance(item["sha256"], str)
-            or _SHA256.fullmatch(item["sha256"]) is None
+            or not is_sha256_hex(item["sha256"])
         ):
             raise EligibilityRejected("ELIGIBILITY_EVIDENCE_PIN_INVALID")
         verified_at = _aware_timestamp(item["verified_at"])

@@ -75,9 +75,7 @@ def enrich_news_item(
     ]
 
     topics = [
-        topic
-        for topic, keywords in settings.topic_keywords.items()
-        if any(keyword in text for keyword in keywords)
+        topic for topic, keywords in settings.topic_keywords.items() if any(keyword in text for keyword in keywords)
     ]
 
     sentiment = "NEUTRAL"
@@ -94,6 +92,16 @@ def enrich_news_item(
     if sentiment != "NEUTRAL":
         relevance += 0.2
     relevance = min(relevance, 1.0)
+
+    if relevance < settings.min_relevance_confidence:
+        return {
+            "available": False,
+            "complete": False,
+            "reason": "relevance_below_threshold",
+            "relevance_confidence": relevance,
+            "enrichment_only": True,
+            "decision_eligibility_asserted": False,
+        }
 
     return {
         "available": True,

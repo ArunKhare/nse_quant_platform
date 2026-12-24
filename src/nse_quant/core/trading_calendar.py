@@ -39,7 +39,7 @@ class TradingSession:
 
     def contains(self, timestamp: datetime) -> bool:
         """Return whether an aware timestamp falls within the session."""
-        if timestamp.tzinfo is None:
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
 
         local_ts = timestamp.astimezone(IST)
@@ -171,7 +171,7 @@ class NSETradingCalendar:
 
     def is_market_open(self, timestamp: datetime) -> bool:
         """Return whether the timestamp is inside a regular session."""
-        if timestamp.tzinfo is None:
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
 
         local_ts = timestamp.astimezone(IST)

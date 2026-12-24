@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +10,7 @@ from nse_quant.data_platform.checkpoint_observation import (
     hash_pin,
     observation_digest,
 )
+from nse_quant.data_platform.json_codec import loads
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.bronze_support_reader import BronzeSupportPin
@@ -170,7 +170,7 @@ def revalidate_checkpoint_native_policy(
         anchor.policy_sha256,
         tip.sequence,
         tip.policy_sha256,
-        tuple(sorted(json.loads(snapshots[-1].policy_bytes)["denied_keys"])),
+        tuple(sorted(loads(snapshots[-1].policy_bytes)["denied_keys"])),
         replay.evidence_fingerprint,
     )
     if reconstructed != head or reconstructed.checkpoint_id != expected_checkpoint_id:

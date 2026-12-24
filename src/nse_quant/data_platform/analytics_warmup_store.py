@@ -7,8 +7,6 @@ restorable checkpoint for each policy/family/instrument/timeframe scope.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -19,17 +17,22 @@ from nse_quant.data_platform.analytics_warmup import (
     WarmupState,
     validate_warmup_checkpoint,
 )
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    loads,
+    sha256_hex,
+)
 
 VERSION = "analytics-warmup-store@1"
 COMMAND = "medallion.record_analytics_warmup_checkpoint@1"
 
 
 def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def _sha256(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return sha256_hex(value.encode("utf-8"))
 
 
 def _scope_key(checkpoint: WarmupCheckpoint) -> str:
@@ -96,9 +99,7 @@ def initialize_analytics_warmup_store(conn: Any) -> None:
             'CREATE TABLE IF NOT EXISTS "analytics_warmup"."schema_versions" '
             "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
         )
-        versions = conn.execute(
-            'SELECT version, definition FROM "analytics_warmup"."schema_versions"'
-        ).fetchall()
+        versions = conn.execute('SELECT version, definition FROM "analytics_warmup"."schema_versions"').fetchall()
         if versions and versions != [(1, VERSION)]:
             raise WarmupRejected("WARMUP_STORE_SCHEMA_UNSUPPORTED")
         conn.execute(
@@ -143,7 +144,7 @@ def _decode_checkpoint(raw: str, expected_sha256: str) -> WarmupCheckpoint:
     if _sha256(raw) != expected_sha256:
         raise WarmupRejected("WARMUP_CHECKPOINT_HASH_MISMATCH")
     try:
-        document = json.loads(raw)
+        document = loads(raw)
         if not isinstance(document, dict) or _canonical(document) != raw:
             raise WarmupRejected("WARMUP_CHECKPOINT_CANONICAL_FORM_INVALID")
         document["source_pins"] = tuple(document["source_pins"])
@@ -167,8 +168,7 @@ def _has_successful_audit_attempt(conn: Any, scope_key: str, checkpoint_sha256: 
     ).fetchall()
     for (job_id,) in attempts:
         job = conn.execute(
-            "SELECT parent_job_id, command_name, scope_ref, config_hash "
-            "FROM medallion_audit.jobs WHERE job_id = ?",
+            "SELECT parent_job_id, command_name, scope_ref, config_hash FROM medallion_audit.jobs WHERE job_id = ?",
             [job_id],
         ).fetchone()
         events = conn.execute(
@@ -206,8 +206,7 @@ def get_analytics_warmup_checkpoint_head_sha256(
     if row is None:
         return None
     record = conn.execute(
-        'SELECT scope_key, checkpoint_json FROM "analytics_warmup"."checkpoints" '
-        "WHERE checkpoint_sha256 = ?",
+        'SELECT scope_key, checkpoint_json FROM "analytics_warmup"."checkpoints" WHERE checkpoint_sha256 = ?',
         [row[0]],
     ).fetchone()
     if record is None or record[0] != scope_key or not isinstance(record[1], str):
@@ -236,9 +235,7 @@ def restore_analytics_warmup_checkpoint(
     expected_source_pins: tuple[str, ...],
 ) -> WarmupCheckpoint | None:
     """Restore the explicitly committed scope head and verify its audit lineage."""
-    versions = conn.execute(
-        'SELECT version, definition FROM "analytics_warmup"."schema_versions"'
-    ).fetchall()
+    versions = conn.execute('SELECT version, definition FROM "analytics_warmup"."schema_versions"').fetchall()
     if versions != [(1, VERSION)]:
         raise WarmupRejected("WARMUP_STORE_SCHEMA_UNSUPPORTED")
     scope_key = _sha256(_canonical([VERSION, policy_id, analytics_family, instrument, timeframe]))
@@ -249,8 +246,7 @@ def restore_analytics_warmup_checkpoint(
     if head is None:
         return None
     record = conn.execute(
-        'SELECT scope_key, checkpoint_json FROM "analytics_warmup"."checkpoints" '
-        "WHERE checkpoint_sha256 = ?",
+        'SELECT scope_key, checkpoint_json FROM "analytics_warmup"."checkpoints" WHERE checkpoint_sha256 = ?',
         [head[0]],
     ).fetchone()
     if record is None or record[0] != scope_key or not isinstance(record[1], str):
@@ -292,10 +288,7 @@ def record_analytics_warmup_checkpoint(
     ):
         raise WarmupRejected("WARMUP_EXPECTED_PREVIOUS_HASH_INVALID")
     if any(
-        not isinstance(value, str)
-        or not value.strip()
-        or len(value) > 256
-        or value != value.strip()
+        not isinstance(value, str) or not value.strip() or len(value) > 256 or value != value.strip()
         for value in (actor_id, code_revision)
     ):
         raise WarmupRejected("WARMUP_AUDIT_IDENTITY_INVALID")
@@ -318,7 +311,7 @@ def record_analytics_warmup_checkpoint(
             ).fetchone()
             current = head[0] if head else None
             existing = conn.execute(
-                'SELECT scope_key, previous_checkpoint_sha256, checkpoint_json '
+                "SELECT scope_key, previous_checkpoint_sha256, checkpoint_json "
                 'FROM "analytics_warmup"."checkpoints" WHERE checkpoint_sha256 = ?',
                 [checkpoint_sha256],
             ).fetchone()

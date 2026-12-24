@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
 from nse_quant.data_platform.capture_health import InspectionLimits, inspect_capture
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_str, sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
             ledger = AuditLedger(conn)
             ledger.initialize()
             manifests = ManifestStore(directory / "manifests")
-            scope = json.dumps(
+            scope = dumps_str(
                 {"source_fingerprint": report.source_fingerprint, "limits": asdict(limits)},
                 sort_keys=True,
             ).encode()
@@ -56,12 +56,12 @@ def main(argv: list[str] | None = None) -> int:
             job = ledger.plan_job(
                 command_name="inspect.capture_review_plan@1",
                 actor_id=args.actor,
-                scope_ref="sha256:" + hashlib.sha256(scope).hexdigest(),
+                scope_ref="sha256:" + sha256_hex(scope),
                 code_revision=args.code_revision,
-                config_hash=hashlib.sha256(b"read-only-capture-review-v1").hexdigest(),
+                config_hash=sha256_hex(b"read-only-capture-review-v1"),
             )
             with ledger.execution(job):
-                payload = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                payload = canonical_hash_bytes(result)
                 manifests.put(payload)
                 for name, value in (
                     ("health.json", result["health"]),
@@ -70,20 +70,20 @@ def main(argv: list[str] | None = None) -> int:
                     with (directory / name).open("x", encoding="utf-8") as handle:
                         json.dump(value, handle, sort_keys=True, indent=2)
                 (directory / "review_receipt.json").write_text(
-                    json.dumps(
+                    dumps_str(
                         {
                             "job_id": job,
-                            "report_sha256": hashlib.sha256(payload).hexdigest(),
+                            "report_sha256": sha256_hex(payload),
                             "source_fingerprint": report.source_fingerprint,
                         },
-                        indent=2,
+                        indent_2=True,
                     ),
                     encoding="utf-8",
                 )
             result["publication"] = {"directory": str(directory), "job_id": job}
         finally:
             conn.close()
-    print(json.dumps(result, indent=2))
+    print(dumps_str(result, indent_2=True))
     return 2 if args.require_clean and not report.automatic_ingestion_allowed else 0
 
 

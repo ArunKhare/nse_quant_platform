@@ -6,12 +6,13 @@ evidence, not event truth, execution authority, or a decision gate.
 
 from __future__ import annotations
 
-import hashlib
-import json
+import math
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
+
+from nse_quant.data_platform.json_codec import dumps_str, sha256_canonical
 
 
 class EventReactionSettings(BaseModel):
@@ -32,10 +33,20 @@ class EventReactionSettings(BaseModel):
         return value
 
 
-def _optional_delta(baseline: float | None, observed: float | None) -> float | None:
-    if baseline is None or observed is None:
+def _finite_float(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        numeric = float(value)
+        if math.isfinite(numeric):
+            return numeric
+    return None
+
+
+def _optional_delta(baseline: object, observed: object) -> float | None:
+    base_val = _finite_float(baseline)
+    obs_val = _finite_float(observed)
+    if base_val is None or obs_val is None:
         return None
-    return observed - baseline
+    return obs_val - base_val
 
 
 def build_event_reaction(
@@ -44,24 +55,16 @@ def build_event_reaction(
     observed: dict[str, Any],
     window_minutes: int,
 ) -> dict[str, Any]:
-    baseline_spot = baseline.get("spot")
-    observed_spot = observed.get("spot")
+    baseline_spot = _finite_float(baseline.get("spot"))
+    observed_spot = _finite_float(observed.get("spot"))
 
     spot_return_pct = None
-    if (
-        isinstance(baseline_spot, (int, float))
-        and isinstance(observed_spot, (int, float))
-        and baseline_spot > 0
-    ):
+    if baseline_spot is not None and observed_spot is not None and baseline_spot > 0:
         spot_return_pct = (observed_spot - baseline_spot) / baseline_spot * 100.0
 
-    observed_high = observed.get("high")
-    observed_low = observed.get("low")
-    realized_range = (
-        observed_high - observed_low
-        if isinstance(observed_high, (int, float)) and isinstance(observed_low, (int, float))
-        else None
-    )
+    observed_high = _finite_float(observed.get("high"))
+    observed_low = _finite_float(observed.get("low"))
+    realized_range = observed_high - observed_low if observed_high is not None and observed_low is not None else None
 
     return {
         "available": spot_return_pct is not None,
@@ -78,9 +81,7 @@ def build_event_reaction(
             observed.get("expected_move_points"),
         ),
         "pcr_change": _optional_delta(baseline.get("pcr"), observed.get("pcr")),
-        "relevant_oi_change": _optional_delta(
-            baseline.get("relevant_oi"), observed.get("relevant_oi")
-        ),
+        "relevant_oi_change": _optional_delta(baseline.get("relevant_oi"), observed.get("relevant_oi")),
         "option_spread_change_pct": _optional_delta(
             baseline.get("option_spread_pct"),
             observed.get("option_spread_pct"),
@@ -114,18 +115,15 @@ class EventReactionRecorder:
             observed=observed,
             window_minutes=window_minutes,
         )
-        reaction_id = hashlib.sha256(
-            json.dumps(
-                {
-                    "event_id": event_id,
-                    "instrument": instrument,
-                    "event_ts": event_ts.isoformat(),
-                    "window_minutes": window_minutes,
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode(),
-        ).hexdigest()
+        reaction_id = sha256_canonical(
+            {
+                "event_id": event_id,
+                "instrument": instrument,
+                "event_ts": event_ts.isoformat(),
+                "window_minutes": window_minutes,
+            },
+            ensure_ascii=True,
+        )
 
         self._store.conn.execute(
             """
@@ -147,8 +145,8 @@ class EventReactionRecorder:
                 reaction["pcr_change"],
                 reaction["relevant_oi_change"],
                 reaction["option_spread_change_pct"],
-                json.dumps(reaction, sort_keys=True, separators=(",", ":")),
-                datetime.now(observed_at.tzinfo or observed_at.tzinfo),
+                dumps_str(reaction, sort_keys=True),
+                datetime.now(observed_at.tzinfo),
             ],
         )
         return {"reaction_id": reaction_id, **reaction}

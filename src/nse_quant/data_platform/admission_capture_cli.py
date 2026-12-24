@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 from datetime import UTC, datetime
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--initialize", action="store_true")
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"[a-f0-9]{64}", args.publication_id):
+    if not is_sha256_hex(args.publication_id):
         parser.error("Exact publication SHA-256 required")
     clocks: list[datetime | None] = []
     for raw in (args.knowledge_cutoff, args.economic_at):
@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Separate publication and receipt databases required")
     if not args.execute:
         print(
-            json.dumps(
+            dumps_str(
                 {
                     "status": "PLANNED",
                     "command": "capture.publication_admission@1",
@@ -98,9 +98,9 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             publication.close()
     except Exception:
-        print(json.dumps({"status": "FAILED", "reason_code": "ADMISSION_CAPTURE_FAILED"}))
+        print(dumps_str({"status": "FAILED", "reason_code": "ADMISSION_CAPTURE_FAILED"}))
         return 1
-    print(json.dumps({"execution_status": "COMMITTED", **result}, sort_keys=True))
+    print(dumps_str({"execution_status": "COMMITTED", **result}, sort_keys=True))
     return 0
 
 

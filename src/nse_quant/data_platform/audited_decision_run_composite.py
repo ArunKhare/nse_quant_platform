@@ -7,8 +7,6 @@ live trading, healing, backfill, adoption, or execution authority.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +15,15 @@ from nse_quant.data_platform.audited_decision_run_silver import (
     audited_decision_run_context,
     record_audited_decision_run,
     replay_audited_decision_run,
+)
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes as _canonical,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as _sha,
 )
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
@@ -38,20 +45,6 @@ class CompositeDecisionRunRequest:
     coverage_revision_id: str
     coverage_recording_fingerprint: str
     stages: tuple[CompositeDecisionStage, ...]
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _decision_fingerprint(stage: str, inputs: dict[str, Any], outcome: dict[str, Any]) -> str:
@@ -127,7 +120,7 @@ def record_composite_audited_decision_run(
 ) -> dict[str, Any]:
     """Record one or more immutable audited decision stages for one run."""
     _validate_request(request)
-    if type(expected_context_sha256) is not str or len(expected_context_sha256) != 64:
+    if not is_sha256_hex(expected_context_sha256):
         raise Rejected("EXACT_EXPECTED_CONTEXT_PIN_REQUIRED")
     if composite_context(request) != expected_context_sha256:
         raise Rejected("REVIEWED_COMPOSITE_DECISION_RUN_CONTEXT_CHANGED")

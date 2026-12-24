@@ -48,11 +48,10 @@ class ParquetWarehouse:
             return pd.DataFrame()
 
         frames = [pd.read_parquet(path, columns=columns) for path in selected]
-
-        frame = pd.concat(frames, ignore_index=True)
-
-        if frame.empty:
-            return frame
+        non_empty = [df for df in frames if not df.empty]
+        if not non_empty:
+            return pd.DataFrame()
+        frame = pd.concat(non_empty, ignore_index=True)
 
         frame["ts"] = pd.to_datetime(frame["ts"], utc=True)
         frame = frame[(frame["ts"].dt.date >= start) & (frame["ts"].dt.date <= end)]

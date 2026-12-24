@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from nse_quant.core.json_codec import (
+from nse_quant.data_platform.json_codec import (
     canonical_utf8_bytes,
     is_sha256_hex,
     loads,

@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as hash_pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as sha,
+)
+
 VERSION = "bronze-jsonl-envelope-recompute@1"
 COMMAND = "ingest.bronze_events@1"
-CONFIG_HASH = hashlib.sha256(
-    b"bronze-envelope-v1;10000-events;1MiB-payload;16MiB-artifact"
-).hexdigest()
+CONFIG_HASH = sha(b"bronze-envelope-v1;10000-events;1MiB-payload;16MiB-artifact")
 MAX_ARTIFACT_BYTES = 16777216
 MAX_PLAN_BYTES = 65536
 MAX_LINE_BYTES = 1500000
@@ -55,11 +62,7 @@ class JsonlRecomputeRejected(ValueError):
 
 
 def canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def strict_json(raw: str) -> Any:
@@ -83,12 +86,6 @@ def text(value: object, limit: int = 4096) -> bool:
         and 0 < len(value.encode("utf-8")) <= limit
         and value == value.strip()
         and not any(ord(c) < 32 for c in value)
-    )
-
-
-def hash_pin(value: object) -> bool:
-    return (
-        isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
     )
 
 
@@ -137,11 +134,7 @@ def recompute_jsonl(raw: bytes) -> JsonlArtifact:
             if len(line.encode()) > MAX_LINE_BYTES or len(result) >= MAX_EVENTS:
                 raise JsonlRecomputeRejected("JSONL_LINE_OR_EVENT_LIMIT")
             item = strict_json(line)
-            if (
-                not isinstance(item, dict)
-                or not REQUIRED.issubset(item)
-                or set(item) - REQUIRED - OPTIONAL
-            ):
+            if not isinstance(item, dict) or not REQUIRED.issubset(item) or set(item) - REQUIRED - OPTIONAL:
                 raise JsonlRecomputeRejected("JSONL_ENVELOPE_SCHEMA_MISMATCH")
             if type(item["envelope_version"]) is not int or item["envelope_version"] != 1:
                 raise JsonlRecomputeRejected("JSONL_ENVELOPE_VERSION_NOT_SUPPORTED")
@@ -167,11 +160,7 @@ def recompute_jsonl(raw: bytes) -> JsonlArtifact:
             total_payload += len(payload)
             if len(payload) > MAX_PAYLOAD_BYTES or total_payload > MAX_TOTAL_PAYLOAD_BYTES:
                 raise JsonlRecomputeRejected("JSONL_DECODED_PAYLOAD_LIMIT")
-            event_id = sha(
-                canonical(
-                    [item[k] for k in ("source", "capture_session_id", "source_record_id")]
-                ).encode()
-            )
+            event_id = sha(canonical([item[k] for k in ("source", "capture_session_id", "source_record_id")]).encode())
             if event_id in seen:
                 raise JsonlRecomputeRejected("JSONL_DUPLICATE_RECEIPT_ID_NOT_FRESH_BATCH")
             seen.add(event_id)
@@ -184,16 +173,12 @@ def recompute_jsonl(raw: bytes) -> JsonlArtifact:
                 "payload_hash": sha(payload),
                 "payload_format": item["payload_format"],
                 "origin_kind": item["origin_kind"],
-                "exchange_ts": (
-                    clock(item["exchange_ts"]) if item.get("exchange_ts") is not None else None
-                ),
+                "exchange_ts": (clock(item["exchange_ts"]) if item.get("exchange_ts") is not None else None),
                 "provider_event_id": item.get("provider_event_id"),
                 "instrument_ref": item.get("instrument_ref"),
             }
             encoded = canonical(envelope)
-            result.append(
-                RecomputedEnvelope(event_id, sha(encoded.encode()), sha(payload), encoded, payload)
-            )
+            result.append(RecomputedEnvelope(event_id, sha(encoded.encode()), sha(payload), encoded, payload))
         if not result:
             raise JsonlRecomputeRejected("JSONL_EMPTY_ARTIFACT")
     except JsonlRecomputeRejected:
@@ -204,21 +189,13 @@ def recompute_jsonl(raw: bytes) -> JsonlArtifact:
 
 
 def decode_import_plan(raw: bytes, *, expected_plan_sha256: str) -> JsonlImportPlan:
-    if (
-        not isinstance(raw, bytes)
-        or len(raw) > MAX_PLAN_BYTES
-        or not hash_pin(expected_plan_sha256)
-    ):
+    if not isinstance(raw, bytes) or len(raw) > MAX_PLAN_BYTES or not hash_pin(expected_plan_sha256):
         raise JsonlRecomputeRejected("JSONL_BOUNDED_EXACT_PLAN_REQUIRED")
     if sha(raw) != expected_plan_sha256:
         raise JsonlRecomputeRejected("JSONL_PLAN_HASH_MISMATCH")
     try:
         value = strict_json(raw.decode("utf-8"))
-        if (
-            not isinstance(value, dict)
-            or set(value) != PLAN_KEYS
-            or canonical(value).encode() != raw
-        ):
+        if not isinstance(value, dict) or set(value) != PLAN_KEYS or canonical(value).encode() != raw:
             raise JsonlRecomputeRejected("JSONL_PLAN_SCHEMA_OR_CANONICAL_MISMATCH")
         if (
             value["kind"] != "bronze_event_import"

@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nse_quant.data_platform.json_codec import is_sha256_hex
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 from nse_quant.data_platform.native_strategy_requirements import (
     DEFINITION_SHA256,
@@ -59,9 +60,9 @@ def _validate_coverage_identity(coverage_report: dict[str, Any]) -> None:
 
     revision_id = coverage_report.get("revision_id")
     recording_fingerprint = coverage_report.get("recording_fingerprint")
-    if type(revision_id) is not str or len(revision_id) != 64:
+    if not is_sha256_hex(revision_id):
         raise Rejected("COVERAGE_REVISION_PIN_REQUIRED")
-    if type(recording_fingerprint) is not str or len(recording_fingerprint) != 64:
+    if not is_sha256_hex(recording_fingerprint):
         raise Rejected("COVERAGE_RECORDING_FINGERPRINT_REQUIRED")
 
 

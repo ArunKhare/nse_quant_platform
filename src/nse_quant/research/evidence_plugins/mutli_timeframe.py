@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
 from nse_quant.market_data.session_candle_resampler import (
@@ -34,9 +35,7 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
         unknown = set(timeframes) - set(TIMEFRAME_RULES)
 
         if unknown:
-            raise ValueError(
-                f"Unsupported timeframes: {sorted(unknown)}. Supported: {sorted(TIMEFRAME_RULES)}"
-            )
+            raise ValueError(f"Unsupported timeframes: {sorted(unknown)}. Supported: {sorted(TIMEFRAME_RULES)}")
 
         if not timeframes:
             raise ValueError("At least one timeframe must be configured")
@@ -50,24 +49,26 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
         as_of = context.ts
         token = context.spot_instrument_token
 
-        rows = self._store.conn.execute(
-            """
-            SELECT
-                ts,
-                open,
-                high,
-                low,
-                close,
-                volume
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = '1m'
-              AND ts <= ?
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [token, as_of, self._history_limit],
-        ).fetchall()
+        store_lock = getattr(self._store, "lock", None)
+        with nullcontext() if store_lock is None else store_lock:
+            rows = self._store.conn.execute(
+                """
+                SELECT
+                    ts,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = '1m'
+                  AND ts <= ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [token, as_of, self._history_limit],
+            ).fetchall()
 
         candles = [
             {
@@ -117,9 +118,7 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
                 "source_quality": session_result.quality_summary,
             }
 
-        available_trends = [
-            result["trend"] for result in timeframe_results.values() if result["trend"] is not None
-        ]
+        available_trends = [result["trend"] for result in timeframe_results.values() if result["trend"] is not None]
 
         complete = len(available_trends) == len(self._timeframes)
 
@@ -155,7 +154,6 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
         if not first_close or first_close <= 0:
             return None
         return float(last_close / first_close - 1.0)
-
 
     def _alignment(
         self,

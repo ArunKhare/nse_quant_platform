@@ -94,8 +94,7 @@ class BacktestPortfolio:
         features: MarketFeatures,
     ) -> None:
         quote_lookup = {
-            (quote.instrument.option_type.value, quote.instrument.strike): quote
-            for quote in snapshot.quotes
+            (quote.instrument.option_type.value, quote.instrument.strike): quote for quote in snapshot.quotes
         }
 
         for trade in self.open_positions:
@@ -210,11 +209,7 @@ class BacktestPortfolio:
                     return ExitReason.STOP_LOSS
 
         # 3. IV collapse.
-        if (
-            trade.entry_atm_iv is not None
-            and features.atm_iv is not None
-            and trade.entry_atm_iv > 0
-        ):
+        if trade.entry_atm_iv is not None and features.atm_iv is not None and trade.entry_atm_iv > 0:
             iv_change_pct = (features.atm_iv - trade.entry_atm_iv) / trade.entry_atm_iv * 100
 
             if iv_change_pct <= -self.config.iv_collapse_pct:
@@ -222,7 +217,8 @@ class BacktestPortfolio:
 
         # 4. Expected-move violation.
         if (
-            trade.entry_expected_move_points is not None
+            trade.entry_spot is not None
+            and trade.entry_expected_move_points is not None
             and features.expected_move_points is not None
         ):
             allowed_move = trade.entry_expected_move_points * self.config.expected_move_buffer

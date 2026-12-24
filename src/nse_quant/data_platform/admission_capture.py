@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.feature_bundle import valid_pin
+from nse_quant.data_platform.json_codec import canonical_hash_str, loads, sha256_canonical
 from nse_quant.data_platform.publication_admission import (
     DEFINITION,
     DEFINITION_FINGERPRINT,
@@ -37,11 +36,11 @@ CONTRACT = (
 
 
 def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_canonical(value, ensure_ascii=True)
 
 
 CONTRACT_FINGERPRINT = _hash(CONTRACT)
@@ -51,15 +50,11 @@ def _name(conn: Any, table: str) -> str:
     row = conn.execute("SELECT current_database()").fetchone()
     if row is None:
         raise RuntimeError("CATALOG_UNAVAILABLE")
-    return ".".join(
-        '"' + str(part).replace('"', '""') + '"' for part in (row[0], "decision_inputs", table)
-    )
+    return ".".join('"' + str(part).replace('"', '""') + '"' for part in (row[0], "decision_inputs", table))
 
 
 def _paths(conn: Any) -> set[Path]:
-    return {
-        Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]
-    }
+    return {Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]}
 
 
 def _file_backed(conn: Any) -> bool:
@@ -103,9 +98,7 @@ def capture_publication_admission(
     if not _file_backed(publications) or not _file_backed(target):
         raise ValueError("FILE_BACKED_SOURCE_AND_RECEIPT_DATABASES_REQUIRED")
     if publications is target or any(
-        a == b or (a.exists() and b.exists() and a.samefile(b))
-        for a in _paths(publications)
-        for b in _paths(target)
+        a == b or (a.exists() and b.exists() and a.samefile(b)) for a in _paths(publications) for b in _paths(target)
     ):
         raise ValueError("SEPARATE_ADMISSION_RECEIPT_DATABASE_REQUIRED")
     if target.execute(
@@ -183,12 +176,10 @@ def capture_publication_admission(
                 raise
         if target.execute(f"SELECT version FROM {schema} LIMIT 2").fetchall() != [(1,)]:
             raise ValueError("UNSUPPORTED_ADMISSION_STORE_SCHEMA")
-        receipt = assess_publication_use(
-            publications, publication_id=publication_id, request=checked
-        )
+        receipt = assess_publication_use(publications, publication_id=publication_id, request=checked)
         raw = encode_admission_receipt(receipt)
         replayed = replay_admission_receipt(raw, expected_receipt_id=receipt.receipt_id)
-        frozen = json.loads(replayed.frozen_input_json)
+        frozen = loads(replayed.frozen_input_json)
         if (
             replayed.publication_id != publication_id
             or replayed.policy_version != POLICY_VERSION
@@ -281,8 +272,7 @@ def capture_publication_admission(
                     raise ValueError("ADMISSION_RECEIPT_VERSION_CONTENT_MISMATCH")
             else:
                 history = target.execute(
-                    f"SELECT receipt_id FROM {receipts} WHERE request_revision_id=? "
-                    "ORDER BY receipt_id LIMIT ?",
+                    f"SELECT receipt_id FROM {receipts} WHERE request_revision_id=? ORDER BY receipt_id LIMIT ?",
                     [request_revision, MAX_HISTORY + 1],
                 ).fetchall()
                 if len(history) > MAX_HISTORY:

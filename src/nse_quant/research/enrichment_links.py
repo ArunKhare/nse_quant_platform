@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from nse_quant.core.json_codec import dumps_str, sha256_canonical
+from nse_quant.data_platform.json_codec import dumps_str, sha256_canonical
 
 
 class EnrichmentLinkSettings(BaseModel):

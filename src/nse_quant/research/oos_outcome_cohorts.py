@@ -9,14 +9,14 @@ the current backtest exit observations are marks, not broker fills.
 from __future__ import annotations
 
 import csv
-import hashlib
-import json
 import math
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from nse_quant.data_platform.json_codec import sha256_canonical, sha256_hex
 
 IST = ZoneInfo("Asia/Kolkata")
 LINEAGE_COLUMNS = (
@@ -89,8 +89,7 @@ def _finite_positive(value: object, field: str) -> float:
 
 
 def _digest(value: object) -> str:
-    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
-    return hashlib.sha256(payload).hexdigest()
+    return sha256_canonical(value, ensure_ascii=True, default=str)
 
 
 def validate_backtest_session_coverage(
@@ -334,9 +333,7 @@ def assess_oos_fold_feasibility(
     try:
         train_count = positive_integer(minimum_train_sessions, "minimum_train_sessions")
         test_count = positive_integer(test_sessions, "test_sessions")
-        step_count = test_count if step_sessions is None else positive_integer(
-            step_sessions, "step_sessions"
-        )
+        step_count = test_count if step_sessions is None else positive_integer(step_sessions, "step_sessions")
     except CohortInputError as exc:
         return {
             "assessment": "not_assessed",
@@ -391,9 +388,7 @@ def assess_oos_fold_feasibility(
         "test_sessions": test_count,
         "step_sessions": step_count,
         "required_first_fold_sessions": train_count + test_count,
-        "complete_canonical_sessions_observed": sum(
-            len(segment) for segment in session_segments
-        ),
+        "complete_canonical_sessions_observed": sum(len(segment) for segment in session_segments),
         "complete_session_segments": segment_results,
         "supported_fold_count": total_folds,
         "fold_geometry_supported": supported,
@@ -461,31 +456,25 @@ def audit_backtest_cost_schedule(
             missing = sorted(set(RATE_COLUMNS) - set(reader.fieldnames or ()))
             if missing:
                 raise CohortInputError(f"cost_schedule_columns_missing:{','.join(missing)}")
-            rates = [
-                {str(key): str(value or "") for key, value in row.items() if key is not None}
-                for row in reader
-            ]
+            rates = [{str(key): str(value or "") for key, value in row.items() if key is not None} for row in reader]
         with trades_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             required = {
-                "proposal_id", "opened_at", "closed_at", "last_marked_at",
+                "proposal_id",
+                "opened_at",
+                "closed_at",
+                "last_marked_at",
             }
             missing = sorted(required - set(reader.fieldnames or ()))
             if missing:
                 raise CohortInputError(f"backtest_trade_columns_missing:{','.join(missing)}")
-            trades = [
-                {str(key): str(value or "") for key, value in row.items() if key is not None}
-                for row in reader
-            ]
+            trades = [{str(key): str(value or "") for key, value in row.items() if key is not None} for row in reader]
         with fills_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             missing = sorted(set(FILL_COLUMNS) - set(reader.fieldnames or ()))
             if missing:
                 raise CohortInputError(f"backtest_leg_fill_columns_missing:{','.join(missing)}")
-            fills = [
-                {str(key): str(value or "") for key, value in row.items() if key is not None}
-                for row in reader
-            ]
+            fills = [{str(key): str(value or "") for key, value in row.items() if key is not None} for row in reader]
 
         trade_ids = [row.get("proposal_id", "").strip() for row in trades]
         if not trade_ids or any(not item for item in trade_ids) or len(trade_ids) != len(set(trade_ids)):
@@ -520,11 +509,13 @@ def audit_backtest_cost_schedule(
                 else:
                     entry_times = {
                         _aware(row.get("fill_at"), "entry_fill_at")
-                        for row in trade_fills if row.get("fill_phase") == "ENTRY"
+                        for row in trade_fills
+                        if row.get("fill_phase") == "ENTRY"
                     }
                     exit_times = {
                         _aware(row.get("fill_at"), "exit_fill_at")
-                        for row in trade_fills if row.get("fill_phase") == "EXIT"
+                        for row in trade_fills
+                        if row.get("fill_phase") == "EXIT"
                     }
                     if entry_times != {opened} or exit_times != {closed}:
                         reason = "leg_fill_timestamps_do_not_match_trade_lifecycle"
@@ -564,7 +555,7 @@ def audit_backtest_cost_schedule(
 
         return {
             "assessment": "verified" if complete_count == len(trades) else "partial",
-            "schedule_sha256": hashlib.sha256(schedule_path.read_bytes()).hexdigest(),
+            "schedule_sha256": sha256_hex(schedule_path.read_bytes()),
             "schedule_row_count": len(rates),
             "trade_count": len(trades),
             "trade_cost_count_verified": complete_count,

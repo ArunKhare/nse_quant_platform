@@ -7,13 +7,12 @@ decision eligibility, and never enables live trading.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nse_quant.data_platform.json_codec import dumps_bytes, dumps_str, sha256_canonical
 from nse_quant.research.llm_enrichment import LLMEnrichmentSettings
 
 
@@ -23,13 +22,11 @@ class LLMEnrichmentStoreSettings(BaseModel):
 
 
 def llm_enrichment_id(item: dict[str, Any], provider: str) -> str:
-    canonical = json.dumps(
+    return sha256_canonical(
         {"item": item, "provider": provider},
-        sort_keys=True,
-        separators=(",", ":"),
+        ensure_ascii=True,
         default=str,
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    )
 
 
 class LLMEnrichmentStore:
@@ -66,12 +63,11 @@ class LLMEnrichmentStore:
             }
 
         payload_bytes = len(
-            json.dumps(
+            dumps_bytes(
                 {"item": item, "enrichment": enrichment},
                 sort_keys=True,
-                separators=(",", ":"),
                 default=str,
-            ).encode()
+            )
         )
         if payload_bytes > self._settings.max_payload_bytes:
             return {
@@ -102,11 +98,11 @@ class LLMEnrichmentStore:
                 identifier,
                 provider,
                 headline,
-                json.dumps(enrichment.get("symbols", []), sort_keys=True, separators=(",", ":")),
-                json.dumps(enrichment.get("topics", []), sort_keys=True, separators=(",", ":")),
+                dumps_str(enrichment.get("symbols", []), sort_keys=True),
+                dumps_str(enrichment.get("topics", []), sort_keys=True),
                 enrichment.get("sentiment"),
                 enrichment.get("relevance_confidence"),
-                json.dumps(enrichment, sort_keys=True, separators=(",", ":"), default=str),
+                dumps_str(enrichment, sort_keys=True, default=str),
                 now,
             ],
         )

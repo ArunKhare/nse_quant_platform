@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +10,11 @@ import duckdb
 
 from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_name
 from nse_quant.data_platform.capture_health import inspect_capture
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from nse_quant.data_platform.native_kite_capture import verify_sealed_session
 
@@ -44,12 +46,12 @@ def _instrument_coverage_report(
     if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size > 4_194_304:
         return {"status": "INSTRUMENT_MANIFEST_MISSING_OR_UNSAFE"}
     manifest_bytes = manifest_path.read_bytes()
-    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+    manifest_sha256 = sha256_hex(manifest_bytes)
     if final.get("instrument_manifest_sha256") != manifest_sha256:
         return {"status": "INSTRUMENT_MANIFEST_HASH_MISMATCH"}
     try:
-        manifest = json.loads(manifest_bytes)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        manifest = loads(manifest_bytes)
+    except (UnicodeDecodeError, JSONDecodeError):
         return {"status": "INSTRUMENT_MANIFEST_INVALID"}
     instruments = manifest.get("instruments") if isinstance(manifest, dict) else None
     if (
@@ -76,10 +78,10 @@ def _instrument_coverage_report(
     for segment in segments:
         with segment.path.open("rb") as handle:
             for raw_line in handle:
-                envelope = json.loads(raw_line)
+                envelope = loads(raw_line)
                 if envelope.get("payload_format") != "kite_decoded_tick_json@1":
                     continue
-                payload = json.loads(base64.b64decode(envelope["payload_base64"], validate=True))
+                payload = loads(base64.b64decode(envelope["payload_base64"], validate=True))
                 token_value = payload.get("instrument_token") if isinstance(payload, dict) else None
                 if type(token_value) is not int or token_value <= 0:
                     return {"status": "JOURNAL_TICK_TOKEN_INVALID"}
@@ -103,16 +105,12 @@ def _instrument_coverage_report(
         [session_id, "kite_websocket", "kite_decoded_tick_json@1"],
     ).fetchall()
     for event_id, record_id, payload_value, envelope_json in bronze_rows:
-        payload = json.loads(bytes(payload_value))
-        envelope = json.loads(envelope_json)
+        payload = loads(bytes(payload_value))
+        envelope = loads(envelope_json)
         token_value = payload.get("instrument_token") if isinstance(payload, dict) else None
         token = str(token_value) if type(token_value) is int else ""
         instrument_ref = envelope.get("instrument_ref")
-        if (
-            token not in instruments
-            or instrument_ref != instruments[token]
-            or record_id in bronze_by_record
-        ):
+        if token not in instruments or instrument_ref != instruments[token] or record_id in bronze_by_record:
             return {"status": "BRONZE_INSTRUMENT_IDENTITY_MISMATCH"}
         bronze_by_record[record_id] = (str(event_id), token, instrument_ref)
 
@@ -145,11 +143,7 @@ def _instrument_coverage_report(
     silver_by_record: dict[str, tuple[str, str, str]] = {}
     for event_id, record_id, token_value, instrument_ref in silver_rows:
         token = str(token_value)
-        if (
-            token not in instruments
-            or instrument_ref != instruments[token]
-            or record_id in silver_by_record
-        ):
+        if token not in instruments or instrument_ref != instruments[token] or record_id in silver_by_record:
             return {"status": "SILVER_INSTRUMENT_IDENTITY_MISMATCH"}
         silver_by_record[record_id] = (str(event_id), token, instrument_ref)
     if silver_by_record != {
@@ -190,9 +184,7 @@ def _instrument_coverage_report(
         "journal_tick_count": len(journal_by_record),
         "bronze_tick_count": len(bronze_by_record),
         "silver_tick_count": len(silver_by_record),
-        "zero_observation_count": sum(
-            item["observation_status"] == "ZERO_OBSERVATIONS" for item in counts.values()
-        ),
+        "zero_observation_count": sum(item["observation_status"] == "ZERO_OBSERVATIONS" for item in counts.values()),
         "instruments": counts,
         "delivery_completeness_asserted": False,
     }
@@ -230,7 +222,7 @@ def reconcile_capture_session(
             "decision_eligibility_asserted": False,
         }
 
-    start = json.loads((source / "session_start.json").read_text(encoding="utf-8"))
+    start = loads((source / "session_start.json").read_text(encoding="utf-8"))
     source_contracts = {
         ("kite_websocket", "live_provider"),
         ("kite_rest_historical", "historical_import"),
@@ -245,7 +237,7 @@ def reconcile_capture_session(
             "decision_eligibility_asserted": False,
         }
 
-    final = json.loads((source / "session_final.json").read_text(encoding="utf-8"))
+    final = loads((source / "session_final.json").read_text(encoding="utf-8"))
     session_id = str(final["capture_session_id"])
     segments = verify_sealed_session(
         source,
@@ -277,7 +269,7 @@ def reconcile_capture_session(
             not isinstance(ingestion_job_id, str)
             or not ingestion_job_id
             or not isinstance(manifest_sha256, str)
-            or re.fullmatch(r"[a-f0-9]{64}", manifest_sha256) is None
+            or not sha256_hex(manifest_sha256)
             or receipt_segments != len(segments)
             or receipt_records != expected_records
         ):
@@ -308,7 +300,7 @@ def reconcile_capture_session(
                 "decision_eligibility_asserted": False,
             }
         manifest_bytes = manifest_path.read_bytes()
-        if hashlib.sha256(manifest_bytes).hexdigest() != manifest_sha256:
+        if sha256_hex(manifest_bytes) != manifest_sha256:
             return {
                 "status": "SESSION_MANIFEST_HASH_MISMATCH",
                 "session_id": session_id,
@@ -316,12 +308,11 @@ def reconcile_capture_session(
                 "decision_eligibility_asserted": False,
             }
         try:
-            manifest = json.loads(manifest_bytes)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            manifest = loads(manifest_bytes)
+        except (UnicodeDecodeError, JSONDecodeError):
             manifest = None
         expected_manifest_segments = [
-            {"file": segment.path.name, "sha256": segment.sha256, "records": segment.records}
-            for segment in segments
+            {"file": segment.path.name, "sha256": segment.sha256, "records": segment.records} for segment in segments
         ]
         if (
             not isinstance(manifest, dict)

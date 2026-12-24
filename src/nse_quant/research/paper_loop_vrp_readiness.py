@@ -6,9 +6,11 @@ infers India VIX proxy suitability, or grants decision/execution authority.
 
 from __future__ import annotations
 
-import json
+import math
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import loads
 
 REPORT_VERSION = "paper_loop_vrp_readiness_v1"
 
@@ -20,7 +22,8 @@ def _mapping(value: Any) -> dict[str, Any]:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    numeric = float(value)
+    return numeric if math.isfinite(numeric) else None
 
 
 def _stage(status: str, reason: str, **details: Any) -> dict[str, Any]:
@@ -238,8 +241,8 @@ def render_paper_loop_vrp_readiness_markdown(report: dict[str, Any]) -> str:
         "## 1. HAR-RV readiness",
         f"- Status: **{har.get('status')}**",
         f"- Complete observations: {har.get('observations_available')} / {har.get('minimum_observations')}",
-        f"- Last complete session age: {har.get('last_complete_session_age_days')} \
-            days (maximum {har.get('max_daily_close_age_days')})",
+        f"- Last complete session age: {har.get('last_complete_session_age_days')}"
+        + "days (maximum {har.get('max_daily_close_age_days')})",
         f"- Forecast available: {har.get('forecast_available')}",
         f"- Calibration samples: {har.get('calibration_samples')} / {har.get('calibration_minimum_samples')}",
         f"- Calibration margin: {har.get('calibration_margin')}",
@@ -268,8 +271,8 @@ def render_paper_loop_vrp_readiness_markdown(report: dict[str, Any]) -> str:
         [
             "",
             "## Authority boundary",
-            "This report is observational. It does not establish proxy suitability, decision eligibility, \
-                publication authority or trading authority. An unavailable VRP is not a negative VRP.",
+            "This report is observational. It does not establish proxy suitability, decision eligibility,"
+            + "publication authority or trading authority. An unavailable VRP is not a negative VRP.",
             "",
         ]
     )
@@ -278,7 +281,7 @@ def render_paper_loop_vrp_readiness_markdown(report: dict[str, Any]) -> str:
 
 def load_paper_loop_payload(path: str | Path) -> dict[str, Any]:
     """Load the exact JSON artifact emitted by the paper-loop runner."""
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    value = loads(Path(path).read_bytes())
     if not isinstance(value, dict):
         raise ValueError("PAPER_LOOP_RESULT_OBJECT_REQUIRED")
     return value

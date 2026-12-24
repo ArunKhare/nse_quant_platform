@@ -1,12 +1,6 @@
-"""Institutional regime skew component.
-
-Computes point-in-time put/call IV skew from a chain snapshot for the
-institutional regime plugin. This is observational evidence only; it does not
-authorize execution or create a decision gate.
-"""
-
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -32,7 +26,7 @@ def compute_skew(
             "decision_eligibility_asserted": False,
         }
 
-    if put_iv <= 0 or call_iv <= 0:
+    if not math.isfinite(put_iv) or not math.isfinite(call_iv) or put_iv <= 0 or call_iv <= 0:
         return {
             "available": False,
             "complete": False,

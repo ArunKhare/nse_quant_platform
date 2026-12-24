@@ -57,7 +57,8 @@ def validate_parquet_file(
         columns = {
             row[0]
             for row in conn.execute(
-                f"DESCRIBE SELECT * FROM read_parquet('{parquet_path}')"
+                "DESCRIBE SELECT * FROM read_parquet(?)",
+                [parquet_path],
             ).fetchall()
         }
 
@@ -69,7 +70,7 @@ def validate_parquet_file(
             return result
 
         stats = conn.execute(
-            f"""
+            """
             SELECT
                 count(*) AS rows,
                 count(DISTINCT ts) AS snapshots,
@@ -77,9 +78,9 @@ def validate_parquet_file(
                 count(*) FILTER (
                     WHERE underlying <> ?
                 ) AS unexpected_underlying_rows
-            FROM read_parquet('{parquet_path}')
+            FROM read_parquet(?)
             """,
-            [underlying],
+            [underlying, parquet_path],
         ).fetchone()
 
         if stats is None:
@@ -113,7 +114,7 @@ def validate_parquet_file(
             result["issues"].append(f"low_iv_coverage: {iv_coverage:.2%}")
 
         duplicate_result = conn.execute(
-            f"""
+            """
             SELECT count(*)
             FROM (
                 SELECT
@@ -129,10 +130,11 @@ def validate_parquet_file(
                             tradingsymbol
                         ORDER BY ts
                     ) AS row_number
-                FROM read_parquet('{parquet_path}')
+                FROM read_parquet(?)
             )
             WHERE row_number > 1
-            """
+            """,
+            [parquet_path],
         ).fetchone()
         duplicate_rows = duplicate_result[0] if duplicate_result else 0
 

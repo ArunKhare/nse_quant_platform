@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,7 +27,8 @@ def compute_beta(stock_returns: pd.Series, benchmark_returns: pd.Series, *, wind
     var_b = cov[1, 1]
     if var_b == 0:
         return None
-    return float(cov[0, 1] / var_b)
+    result = float(cov[0, 1] / var_b)
+    return result if math.isfinite(result) else None
 
 
 def compute_correlation(stock_returns: pd.Series, benchmark_returns: pd.Series, *, window: int = 252) -> float | None:
@@ -37,7 +39,8 @@ def compute_correlation(stock_returns: pd.Series, benchmark_returns: pd.Series, 
     if len(aligned) < 2:
         return None
     corr = np.corrcoef(aligned.iloc[:, 0], aligned.iloc[:, 1])
-    return float(corr[0, 1])
+    result = float(corr[0, 1])
+    return result if math.isfinite(result) else None
 
 
 def compute_relative_strength(

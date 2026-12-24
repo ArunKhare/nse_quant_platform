@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +11,7 @@ from nse_quant.data_platform.delegation_review import (
     DelegationTarget,
     assess_delegation_review_set,
 )
+from nse_quant.data_platform.json_codec import is_sha256_hex, sha256_canonical
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.bronze_support_reader import BronzeSupportPin
@@ -94,9 +92,7 @@ def inspect_delegation_native_binding(
         expected_checkpoint_id,
         expected_history_fingerprint,
     )
-    review = assess_delegation_review_set(
-        declarations, expected_model=expected_model, expected_target=target
-    )
+    review = assess_delegation_review_set(declarations, expected_model=expected_model, expected_target=target)
     if not review.internal_review_constraints_satisfied:
         return DelegationNativeBinding(VERSION, "review_required", review.reason_codes, review)
     result = native.revalidate_checkpoint_native_policy(
@@ -131,7 +127,7 @@ def inspect_delegation_native_binding(
         and result.expected_checkpoint_id == expected_checkpoint_id
         and result.expected_history_fingerprint == expected_history_fingerprint
         and isinstance(result.evidence_fingerprint, str)
-        and re.fullmatch(r"[a-f0-9]{64}", result.evidence_fingerprint) is not None
+        and is_sha256_hex(result.evidence_fingerprint)
         and result.canonical_underlying_id is None
         and all(
             flag is False
@@ -157,19 +153,15 @@ def inspect_delegation_native_binding(
             review,
             result,
         )
-    digest = hashlib.sha256(
-        json.dumps(
-            [
-                VERSION,
-                asdict(target),
-                review.evidence_fingerprint,
-                result.evidence_fingerprint,
-            ],
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode()
-    ).hexdigest()
+    digest = sha256_canonical(
+        [
+            VERSION,
+            asdict(target),
+            review.evidence_fingerprint,
+            result.evidence_fingerprint,
+        ],
+        ensure_ascii=True,
+    )
     return DelegationNativeBinding(
         VERSION,
         "internal_review_evidence_bound_to_native_checkpoint",

@@ -96,13 +96,15 @@ class LLMEnrichmentAdapter:
             }
 
         filtered_symbols = [
-            symbol
-            for symbol in symbols
-            if isinstance(symbol, str) and symbol in self._settings.allowed_symbols
+            symbol for symbol in symbols if isinstance(symbol, str) and symbol in self._settings.allowed_symbols
         ]
 
         confidence = raw.get("confidence")
-        if not isinstance(confidence, (int, float)) or not (0.0 <= float(confidence) <= 1.0):
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not (0.0 <= float(confidence) <= 1.0)
+        ):
             return {
                 "available": False,
                 "complete": False,

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--revalidate", action="store_true")
     args = parser.parse_args(argv)
     for pin in (args.publication_id, args.receipt_id):
-        if re.fullmatch(r"[a-f0-9]{64}", pin) is None:
+        if is_sha256_hex(pin) is None:
             parser.error("Exact lowercase SHA256 pins required")
     clocks: list[datetime | None] = []
     for raw in (args.knowledge_cutoff, args.economic_at):
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Both point-in-time axes required")
     if not args.revalidate:
         print(
-            json.dumps(
+            dumps_str(
                 {
                     "status": "PLANNED",
                     "read_only": True,
@@ -74,10 +74,10 @@ def main(argv: list[str] | None = None) -> int:
                 receipt_id=args.receipt_id,
                 request=AdmissionRequest(args.use_case, clocks[0], clocks[1]),
             )
-        print(json.dumps(asdict(result), sort_keys=True))
+        print(dumps_str(asdict(result), sort_keys=True))
         return 0 if result.status == "matched_research_input" else 2
     except Exception:
-        print(json.dumps({"status": "ERROR", "reason_code": "ADMISSION_REVALIDATION_FAILED"}))
+        print(dumps_str({"status": "ERROR", "reason_code": "ADMISSION_REVALIDATION_FAILED"}))
         return 1
 
 

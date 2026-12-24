@@ -79,11 +79,7 @@ class OptionQuote(Quote):
 
     @property
     def mid(self) -> float | None:
-        return (
-            (self.bid + self.ask) / 2
-            if self.bid and self.ask and self.ask >= self.bid > 0
-            else self.ltp
-        )
+        return (self.bid + self.ask) / 2 if self.bid and self.ask and self.ask >= self.bid > 0 else self.ltp
 
     @property
     def spread_pct(self) -> float | None:
@@ -105,9 +101,7 @@ class ChainSnapshot(BaseModel):
     is_market_open: bool = True
 
     def atm_strike(self) -> float:
-        return min(
-            self.quotes, key=lambda q: abs(q.instrument.strike - self.spot)
-        ).instrument.strike
+        return min(self.quotes, key=lambda q: abs(q.instrument.strike - self.spot)).instrument.strike
 
     @property
     def snapshot_date(self) -> date:
@@ -159,7 +153,7 @@ class Leg(BaseModel):
         return self.lots * self.instrument.lot_size
 
     @property
-    def signed_quantity(self):
+    def signed_quantity(self) -> int:
         return self.quantity if self.side == OrderSide.BUY else -self.quantity
 
 

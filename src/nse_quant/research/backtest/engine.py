@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import time
@@ -17,7 +16,7 @@ from nse_quant.core.models import (
     MarketFeatures,
     TradeProposal,
 )
-from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.strategy.iron_condor import IronCondorMonitor
 
 from .config import BacktestConfig
@@ -25,14 +24,6 @@ from .data import HistoricalDataLoader
 from .portfolio import BacktestPortfolio
 
 IST = ZoneInfo("Asia/Kolkata")
-
-settings = get_settings("config/settings.test.yaml")
-
-print(
-    "settings:",
-    f"min_iv_rank={settings.analytics.min_iv_rank}",
-    f"max_spread_pct={settings.get_effective_risk_settings('iron_condor_monitor').max_spread_pct}",
-)
 
 
 @dataclass
@@ -211,9 +202,7 @@ class BacktestEngine:
                     "spot": decision["spot"],
                     "quote_count": decision["quote_count"],
                     "has_proposal": decision["proposal"] is not None,
-                    "proposal_id": (
-                        decision["proposal"]["proposal_id"] if decision["proposal"] else None
-                    ),
+                    "proposal_id": (decision["proposal"]["proposal_id"] if decision["proposal"] else None),
                     "gate_count": len(decision["gates"]),
                     "all_gates_passed": all(gate["passed"] for gate in decision["gates"]),
                     "failed_gates": ",".join(failed_gates),
@@ -248,15 +237,9 @@ class BacktestEngine:
                     "exit_debit": trade.exit_debit,
                     "realized_pnl": trade.realized_pnl,
                     "exit_reason": (trade.exit_reason.value if trade.exit_reason else None),
-                    "proposal_net_credit": (
-                        trade.proposal.metadata.get("net_credit") if trade.proposal else None
-                    ),
-                    "proposal_target_price": (
-                        trade.proposal.target_price if trade.proposal else None
-                    ),
-                    "proposal_stop_loss_price": (
-                        trade.proposal.stop_loss_price if trade.proposal else None
-                    ),
+                    "proposal_net_credit": (trade.proposal.metadata.get("net_credit") if trade.proposal else None),
+                    "proposal_target_price": (trade.proposal.target_price if trade.proposal else None),
+                    "proposal_stop_loss_price": (trade.proposal.stop_loss_price if trade.proposal else None),
                 }
             )
             for leg_index, leg in enumerate(trade.legs):
@@ -322,7 +305,7 @@ class BacktestEngine:
         }
 
         (output_dir / "summary.json").write_text(
-            json.dumps(summary, indent=2, default=str),
+            dumps_str(summary, indent_2=True, default=str),
             encoding="utf-8",
         )
 

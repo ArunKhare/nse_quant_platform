@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import itertools
-import json
+import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pandas as pd
 
+from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.research.backtest.config import BacktestConfig
 from nse_quant.research.backtest.engine import BacktestEngine
 from nse_quant.research.backtest.report import generate_backtest_report
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -109,11 +112,7 @@ def summarize_engine_run(
         winning_trades=len(wins),
         losing_trades=len(losses),
         win_rate=len(wins) / len(pnl) if pnl else None,
-        profit_factor=(
-            gross_profit / gross_loss
-            if gross_loss > 0
-            else (None if gross_profit == 0 else float("inf"))
-        ),
+        profit_factor=(gross_profit / gross_loss if gross_loss > 0 else (None if gross_profit == 0 else float("inf"))),
         total_realized_pnl=float(sum(pnl)),
         final_equity=final_equity,
         total_return=final_equity / initial_equity - 1.0,
@@ -142,8 +141,7 @@ def run_parameter_experiments(
     snapshots = snapshot_loader()
 
     print(
-        f"Loaded {len(snapshots)} research-grade snapshots; "
-        f"running {len(grid.combinations())} experiments",
+        f"Loaded {len(snapshots)} research-grade snapshots; running {len(grid.combinations())} experiments",
     )
 
     prepared_steps = warmup_engine.prepare_replay(snapshots)
@@ -217,10 +215,7 @@ def save_experiment_results(
             {
                 **row,
                 **parameters,
-                **{
-                    f"exit_reason_{reason.lower()}": reasons.get(reason, 0)
-                    for reason in EXIT_REASON_COLUMNS
-                },
+                **{f"exit_reason_{reason.lower()}": reasons.get(reason, 0) for reason in EXIT_REASON_COLUMNS},
             }
         )
 
@@ -239,7 +234,7 @@ def save_experiment_results(
 
     summary_path = output_dir / "parameter_experiments_summary.json"
     summary_path.write_text(
-        json.dumps(summary, indent=2, default=str),
+        dumps_str(summary, indent_2=True, default=str),
         encoding="utf-8",
     )
 

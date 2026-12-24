@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import date, time
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,8 @@ from nse_quant.research.parquet_warehouse import ParquetWarehouse
 from nse_quant.research.warehouse_validation import validate_warehouse
 
 from .config import BacktestConfig
+
+logger = logging.getLogger(__name__)
 
 OPTION_TYPE_MAP = {
     "CE": OptionType.CE,
@@ -37,7 +40,7 @@ class HistoricalDataLoader:
         )
 
         valid = validation[validation["status"] == "ok"]
-        print(validation.to_string(index=False))
+        logger.debug("Warehouse validation:\n%s", validation.to_string(index=False))
         return [
             Path(path)
             for path in valid["file"]

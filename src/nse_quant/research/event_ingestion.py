@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from nse_quant.core.json_codec import dumps_bytes, dumps_str
+from nse_quant.data_platform.json_codec import dumps_bytes, dumps_str
 
 
 class EventIngestionSettings(BaseModel):

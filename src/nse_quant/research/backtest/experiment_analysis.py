@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 
 import pandas as pd
+
+from nse_quant.data_platform.json_codec import dumps_str
 
 REQUIRED_COLUMNS = {
     "experiment_id",
@@ -35,8 +36,7 @@ def flatten_parameters(frame: pd.DataFrame) -> pd.DataFrame:
 
     if "parameters" not in frame.columns:
         raise ValueError(
-            "Experiment results must contain either flattened parameter "
-            "columns or a 'parameters' column.",
+            "Experiment results must contain either flattened parameter columns or a 'parameters' column.",
         )
 
     parsed = frame["parameters"].apply(
@@ -72,9 +72,7 @@ def rank_experiments(
     frame = results.copy()
 
     frame["promotion_eligible"] = (
-        (frame["trade_count"] >= min_trades)
-        & (frame["snapshot_count"] >= min_snapshots)
-        & frame["win_rate"].notna()
+        (frame["trade_count"] >= min_trades) & (frame["snapshot_count"] >= min_snapshots) & frame["win_rate"].notna()
     )
 
     frame["research_grade_eligible"] = (
@@ -185,7 +183,7 @@ def save_analysis_report(
 
     report_path = output_dir / "experiment_analysis.json"
     report_path.write_text(
-        json.dumps(report, indent=2, default=str),
+        dumps_str(report, indent_2=True, default=str),
         encoding="utf-8",
     )
 
@@ -199,7 +197,4 @@ def summarize_exit_reasons(frame: pd.DataFrame) -> dict[str, int]:
         if column.startswith("exit_reason_") and pd.api.types.is_numeric_dtype(frame[column])
     ]
 
-    return {
-        column.removeprefix("exit_reason_").upper(): int(frame[column].sum())
-        for column in reason_columns
-    }
+    return {column.removeprefix("exit_reason_").upper(): int(frame[column].sum()) for column in reason_columns}

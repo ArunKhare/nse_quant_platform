@@ -176,9 +176,7 @@ class ExpiryCalendarNormalizer:
                 )
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 reason = str(exc) if str(exc).isupper() else "CALENDAR_SOURCE_INVALID"
-                output.append(
-                    _source_record(row, record_key=key, effective_from=None, normalized=None, reason=reason)
-                )
+                output.append(_source_record(row, record_key=key, effective_from=None, normalized=None, reason=reason))
         return tuple(output)
 
 
@@ -250,9 +248,7 @@ class MatchedForwardNormalizer:
             key = f"forward:{subject}:{row['source_record_id']}"
             try:
                 doc = _strict_document(row["payload"])
-                if set(doc) != {
-                    "expiry_close", "underlying", "forward", "source", "source_time", "received_at"
-                }:
+                if set(doc) != {"expiry_close", "underlying", "forward", "source", "source_time", "received_at"}:
                     raise ValueError("FORWARD_FIELDS_MISMATCH")
                 expiry = _clock(doc["expiry_close"])
                 underlying = _identifier(doc["underlying"], "FORWARD_UNDERLYING_INVALID")
@@ -311,9 +307,16 @@ class NSEExpiryCalendarNormalizer:
 
     @staticmethod
     def _expiry(value: str) -> date:
+        cleaned = value.strip()
+        if cleaned.isdigit():
+            nse_epoch_seconds = int(cleaned)
+            # NSE contract master timestamps are seconds since 1980-01-01 00:00:00 IST (Unix +315513000s)
+            unix_seconds = nse_epoch_seconds + 315_513_000
+            if 946_684_800 <= unix_seconds <= 4_102_444_800:
+                return datetime.fromtimestamp(unix_seconds, tz=IST).date()
         for fmt in ("%Y-%m-%d", "%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y"):
             try:
-                return datetime.strptime(value.strip(), fmt).date()
+                return datetime.strptime(cleaned, fmt).date()
             except ValueError:
                 continue
         raise ValueError("NSE_CONTRACT_EXPIRY_INVALID")
@@ -359,8 +362,7 @@ class NSEExpiryCalendarNormalizer:
                     if len(set(reader.fieldnames)) != len(reader.fieldnames):
                         raise ValueError("NSE_CONTRACT_MASTER_DUPLICATE_HEADER")
                     rows = [
-                        {str(key).strip(): str(value or "").strip() for key, value in item.items()}
-                        for item in reader
+                        {str(key).strip(): str(value or "").strip() for key, value in item.items()} for item in reader
                     ]
                 except UnicodeDecodeError as exc:
                     raise ValueError("NSE_CONTRACT_MASTER_ENCODING_INVALID") from exc
@@ -370,10 +372,20 @@ class NSEExpiryCalendarNormalizer:
                     if symbol != subject:
                         continue
                     instrument = self._field(
-                        item, ("INSTRUMENT", "Instrument", "FinInstrmTp", "INSTRUMENT_TYPE")
+                        item, ("INSTRUMENT", "Instrument", "FinInstrmNm", "FinInstrmTp", "INSTRUMENT_TYPE")
                     ).upper()
                     if instrument not in {
-                        "FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUT", "CE", "PE", "IDF", "STF", "IDO", "STO"
+                        "FUTIDX",
+                        "FUTSTK",
+                        "OPTIDX",
+                        "OPTSTK",
+                        "FUT",
+                        "CE",
+                        "PE",
+                        "IDF",
+                        "STF",
+                        "IDO",
+                        "STO",
                     }:
                         continue
                     expiry = self._expiry(
@@ -390,9 +402,7 @@ class NSEExpiryCalendarNormalizer:
                 if available > received:
                     raise ValueError("NSE_CONTRACT_MASTER_NOT_AVAILABLE_AT_RECEIPT")
                 closes = [
-                    datetime.combine(expiry, time(15, 30), tzinfo=IST)
-                    .astimezone(UTC)
-                    .isoformat()
+                    datetime.combine(expiry, time(15, 30), tzinfo=IST).astimezone(UTC).isoformat()
                     for expiry in sorted(expiries)
                 ]
                 normalized = {

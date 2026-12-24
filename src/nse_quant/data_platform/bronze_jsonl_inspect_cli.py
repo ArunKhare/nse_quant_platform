@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 from dataclasses import asdict
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -17,11 +17,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args(argv)
-    if re.fullmatch(r"[a-f0-9]{64}", args.plan_sha256) is None:
+    if is_sha256_hex(args.plan_sha256) is None:
         parser.error("Exact reviewed original-plan SHA256 required")
     if not args.inspect:
         print(
-            json.dumps(
+            dumps_str(
                 {
                     "status": "PLANNED",
                     "read_only": True,
@@ -31,9 +31,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
-    if not all(
-        Path(p).is_file() for p in (args.bronze_db, args.support_file, args.original_plan_file)
-    ):
+    if not all(Path(p).is_file() for p in (args.bronze_db, args.support_file, args.original_plan_file)):
         parser.error("Existing Bronze, support request and exact original plan files required")
     try:
         import duckdb
@@ -59,12 +57,10 @@ def main(argv: list[str] | None = None) -> int:
                 plan_bytes=plan_bytes,
                 expected_plan_sha256=args.plan_sha256,
             )
-        print(json.dumps(asdict(result), sort_keys=True))
+        print(dumps_str(asdict(result), sort_keys=True))
         return 0 if result.status == "verified_jsonl_recomputation" else 2
     except Exception:
-        print(
-            json.dumps({"status": "ERROR", "reason_code": "JSONL_RECOMPUTATION_INSPECTION_FAILED"})
-        )
+        print(dumps_str({"status": "ERROR", "reason_code": "JSONL_RECOMPUTATION_INSPECTION_FAILED"}))
         return 1
 
 

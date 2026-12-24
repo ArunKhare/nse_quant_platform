@@ -6,11 +6,12 @@ QuantStats HTML report and a JSON summary.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pandas as pd
 import quantstats as qs
+
+from nse_quant.data_platform.json_codec import dumps_str
 
 REQUIRED_EQUITY_COLUMNS = {"ts", "equity"}
 
@@ -71,9 +72,7 @@ def load_trade_performance(path: Path) -> dict[str, int | float | None]:
         "trade_count": int(len(pnl)),
         "win_rate": float(len(wins) / len(pnl)) if len(pnl) else None,
         "profit_factor": (
-            gross_profit / gross_loss
-            if gross_loss > 0
-            else (None if gross_profit == 0 else float("inf"))
+            gross_profit / gross_loss if gross_loss > 0 else (None if gross_profit == 0 else float("inf"))
         ),
     }
 
@@ -186,7 +185,7 @@ def generate_backtest_report(
     }
 
     summary_path.write_text(
-        json.dumps(payload, indent=2, default=str),
+        dumps_str(payload, indent_2=True, default=str),
         encoding="utf-8",
     )
 

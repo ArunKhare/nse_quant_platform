@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from nse_quant.data_platform.json_codec import is_sha256_hex as _pin
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 from nse_quant.data_platform.native_strategy_requirements import (
     DEFINITION_SHA256,
@@ -31,10 +32,6 @@ class DecisionRunReconciliationRequest:
     stages: tuple[str, ...]
     stage_revisions: dict[str, str]
     stage_recording_fingerprints: dict[str, str]
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _validate_coverage(coverage_report: dict[str, Any]) -> None:

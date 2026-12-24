@@ -12,7 +12,6 @@ Full public API expected by tests and scripts:
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
@@ -20,6 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.research.regime_policy import select_regime_policy
 
 
@@ -86,7 +86,10 @@ def build_folds(
 ) -> list[WalkForwardFold]:
     if end_date <= start_date:
         raise ValueError("end_date must be after start_date")
-
+    if train_days < 1 or test_days < 1 or step_days < 1:
+        raise ValueError("train_days, test_days, and step_days must be positive")
+    if end_date <= start_date:
+        raise ValueError("end_date must be after start_date")
     folds: list[WalkForwardFold] = []
     fold_id = 0
     cursor = start_date
@@ -272,11 +275,16 @@ def save_walk_forward_results(
             for result in results
         ],
     }
-    results_path.write_text(json.dumps(results_payload, indent=2, default=str), encoding="utf-8")
+    results_path.write_text(
+        dumps_str(results_payload, indent_2=True, default=str),
+        encoding="utf-8",
+    )
 
     summary_payload = summarize_fold_results(results)
-    summary_path.write_text(json.dumps(summary_payload, indent=2, default=str), encoding="utf-8")
-
+    summary_path.write_text(
+        dumps_str(summary_payload, indent_2=True, default=str),
+        encoding="utf-8",
+    )
     return results_path, summary_path
 
 

@@ -33,8 +33,18 @@ FORWARD_DATASET = "forward_observation"
 NSE_PROVIDER_ID = "nse_fo_contract_master"
 KITE_FORWARD_PROVIDER_ID = "kite_matched_futures_forward"
 MAX_CONTRACT_MASTER_BYTES = 16_000_000
-NSE_CONTRACT_MASTER_URL = "https://nsearchives.nseindia.com/content/fo/{filename}"
-NSE_OFFICIAL_HOSTS = frozenset({"nsearchives.nseindia.com", "www.nseindia.com", "nseindia.com"})
+NSE_CONTRACT_MASTER_URL = "https://nsearchives.nseindia.in/content/fo/{filename}"
+NSE_OFFICIAL_HOSTS = frozenset(
+    {
+        "nsearchives.nseindia.in",
+        "www.nseindia.in",
+        "nseindia.in",
+        "nsearchives.nseindia.com",
+        "www.nseindia.com",
+        "nseindia.com",
+    }
+)
+
 _MARKET_CLOSE = time(15, 30)
 _KITE_QUOTE_BATCH_SIZE = 200
 
