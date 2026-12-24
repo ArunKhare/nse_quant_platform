@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    is_sha256_hex as valid_pin,
+    sha256_hex as digest,
+)
 
 BUNDLE_VERSION = "quote-feature-bundle@1"
 GOLD_READER_VERSION = "gold-provider-price-consumer@1"
@@ -56,15 +61,7 @@ FEATURE_NAMES = (
 
 
 def canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-def digest(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def valid_pin(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def _json(raw: str) -> Any:

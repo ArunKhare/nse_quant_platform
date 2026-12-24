@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
 
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    dumps_str,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_kite_capture import verify_sealed_session
 
 
@@ -26,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         if source == target or source in target.parents:
             parser.error("Ingestion outputs must be outside the sealed capture session")
     segments = verify_sealed_session(source)
-    final = json.loads((source / "session_final.json").read_text(encoding="utf-8"))
+    final = loads((source / "session_final.json").read_text(encoding="utf-8"))
     import duckdb
 
     conn = duckdb.connect(str(source / "audit.duckdb"), read_only=True)
@@ -51,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         "code_revision": args.code_revision,
     }
     if not args.execute:
-        print(json.dumps({"status": "PLANNED", "plan": plan}, indent=2))
+        print(dumps_str({"status": "PLANNED", "plan": plan}, indent_2=True))
         return 0
     if not args.code_revision.strip() or not args.actor.strip():
         parser.error("Execution requires actor and code revision")
@@ -91,14 +96,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         manifests = ManifestStore(args.manifest_root)
-        payload = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+        payload = canonical_hash_bytes(plan)
         manifests.put(payload)
         parent = ledger.plan_job(
             command_name="ingest.kite_segments@1",
             actor_id=args.actor,
-            scope_ref="sha256:" + hashlib.sha256(payload).hexdigest(),
+            scope_ref="sha256:" + sha256_hex(payload),
             code_revision=args.code_revision,
-            config_hash=hashlib.sha256(b"verified-kite-segments-v1").hexdigest(),
+            config_hash=sha256_hex(b"verified-kite-segments-v1"),
         )
         receipts = []
         with ledger.execution(parent):
@@ -106,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
             for segment in segments:
                 with segment.path.open("rb") as handle:
                     raw = handle.read(8_388_609)
-                if len(raw) > 8_388_608 or hashlib.sha256(raw).hexdigest() != segment.sha256:
+                if len(raw) > 8_388_608 or sha256_hex(raw) != segment.sha256:
                     raise ValueError("Segment changed after verification")
                 events = parse_events(raw)
                 if len(events) != segment.records:
@@ -132,10 +137,10 @@ def main(argv: list[str] | None = None) -> int:
                 child = ledger.plan_job(
                     command_name="ingest.kite_segment@1",
                     actor_id=args.actor,
-                    scope_ref="sha256:" + hashlib.sha256(step_plan).hexdigest(),
+                    scope_ref="sha256:" + sha256_hex(step_plan),
                     code_revision=args.code_revision,
                     parent_job_id=parent,
-                    config_hash=hashlib.sha256(b"verified-kite-segments-v1").hexdigest(),
+                    config_hash=sha256_hex(b"verified-kite-segments-v1"),
                 )
                 with ledger.execution(child):
                     key = f"kite:{final['capture_session_id']}:{segment.path.name}:{segment.sha256}"
@@ -147,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     item = {"child_job_id": child, "receipt": asdict(receipt)}
                     receipts.append(item)
-                    manifests.put(json.dumps(item, sort_keys=True).encode())
+                    manifests.put(dumps_str(item, sort_keys=True).encode())
             table = qualified_bronze_name(conn, "event_variants")
             conflicting = conn.execute(
                 f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
@@ -169,8 +174,8 @@ def main(argv: list[str] | None = None) -> int:
                 "conflicting_id_count": conflicting[0],
                 "receipts": receipts,
             }
-            manifests.put(json.dumps(result, sort_keys=True).encode())
-        print(json.dumps(result, indent=2))
+            manifests.put(dumps_str(result, sort_keys=True).encode())
+        print(dumps_str(result, indent_2=True))
         return 0
     finally:
         conn.close()
