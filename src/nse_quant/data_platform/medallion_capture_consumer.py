@@ -1919,66 +1919,6 @@ class MedallionCaptureConsumer:
                     )
                     """
                 )
-                # Enriched compatibility option-stream payloads remain Bronze-only.
-                # Native option-chain Silver/Research Gold is the analytical path.
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS medallion_audit.option_stream_bronze_migrations (
-                        source_capture_event_id VARCHAR NOT NULL,
-                        source_envelope_hash VARCHAR NOT NULL,
-                        source_batch_key VARCHAR NOT NULL,
-                        source_batch_fingerprint VARCHAR NOT NULL,
-                        source_first_job_id VARCHAR NOT NULL,
-                        source_recorded_at TIMESTAMPTZ NOT NULL,
-                        source_ingest_sequence BIGINT,
-                        source_batch_committed_at TIMESTAMPTZ,
-                        target_batch_key VARCHAR NOT NULL,
-                        target_batch_fingerprint VARCHAR NOT NULL,
-                        target_first_job_id VARCHAR NOT NULL,
-                        migration_job_id VARCHAR NOT NULL,
-                        status VARCHAR NOT NULL,
-                        migrated_at TIMESTAMPTZ NOT NULL,
-                        PRIMARY KEY (source_capture_event_id, source_envelope_hash)
-                    )
-                    """
-                )
-                conn.execute(
-                    "ALTER TABLE medallion_audit.option_stream_bronze_migrations "
-                    "ADD COLUMN IF NOT EXISTS source_ingest_sequence BIGINT"
-                )
-                conn.execute(
-                    "ALTER TABLE medallion_audit.option_stream_bronze_migrations "
-                    "ADD COLUMN IF NOT EXISTS source_batch_committed_at TIMESTAMPTZ"
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS medallion_audit.option_stream_historical_bronze_migrations (
-                        source_capture_event_id VARCHAR NOT NULL,
-                        source_envelope_hash VARCHAR NOT NULL,
-                        source_batch_key VARCHAR NOT NULL,
-                        source_batch_fingerprint VARCHAR NOT NULL,
-                        source_first_job_id VARCHAR NOT NULL,
-                        source_recorded_at TIMESTAMPTZ NOT NULL,
-                        source_ingest_sequence BIGINT,
-                        source_batch_committed_at TIMESTAMPTZ,
-                        target_batch_key VARCHAR NOT NULL,
-                        target_batch_fingerprint VARCHAR NOT NULL,
-                        target_first_job_id VARCHAR NOT NULL,
-                        migration_job_id VARCHAR NOT NULL,
-                        status VARCHAR NOT NULL,
-                        migrated_at TIMESTAMPTZ NOT NULL,
-                        PRIMARY KEY (source_capture_event_id, source_envelope_hash)
-                    )
-                    """
-                )
-                conn.execute(
-                    "ALTER TABLE medallion_audit.option_stream_historical_bronze_migrations "
-                    "ADD COLUMN IF NOT EXISTS source_ingest_sequence BIGINT"
-                )
-                conn.execute(
-                    "ALTER TABLE medallion_audit.option_stream_historical_bronze_migrations "
-                    "ADD COLUMN IF NOT EXISTS source_batch_committed_at TIMESTAMPTZ"
-                )
                 initialize_analytics_warmup_store(conn)
                 rbi_session_freeze_store.initialize(conn)
                 conn.execute(

@@ -215,7 +215,6 @@ has passed parity and rollback acceptance.
 |---|---|---|
 | `storage.db_path` | Legacy `DuckDBStore` default path and regime-policy evaluation reader | All remaining readers/writers use governed named stores; legacy DB parity and rollback accepted. |
 | `storage.db_memory_limit`, `storage.db_threads` | `DuckDBStore` connection initialization | Retire the legacy DuckDB connection path. |
-| `storage.parquet_dir` | Warehouse load, validation and backtest scripts | Warehouse consumers move to the governed analytical storage path. |
 | `storage.dashboard_host`, `storage.dashboard_port` | Platform and Dash dashboard launchers | Dashboard deployment contract replaces these settings. |
 | `market_data.index_instrument_tokens` | Provider instrument resolution and index quote/capture consumers | Provider-neutral instrument registry fully owns index token resolution. |
 

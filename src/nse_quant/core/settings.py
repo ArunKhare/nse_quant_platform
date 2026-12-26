@@ -52,7 +52,6 @@ class StorageSettings(StrictSettingsModel):
     # Transitional legacy monolithic DB path. New operational writers must use
     # the charter-owned named-store factories instead.
     db_path: Path = Path("data/nse_quant.duckdb")
-    parquet_dir: Path = Path("data/parquet")
     dashboard_host: str = "127.0.0.1"
     dashboard_port: int = 8050
     db_memory_limit: str = "512MB"
@@ -927,7 +926,7 @@ class EvidenceSettings(StrictSettingsModel):
 
 
 class DebugSettings(StrictSettingsModel):
-    enable_option_stream_diagnostics: bool = False
+    pass
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -1636,11 +1635,10 @@ class Settings(BaseSettings):
 
 
 def _apply_trading_data_root(settings: Settings) -> Settings:
-    """Rebase every configured storage/Medallion root beneath TRADING_DATA_ROOT.
+    """Rebase configured Medallion roots beneath TRADING_DATA_ROOT.
 
     The environment variable is deliberately a process-level deployment
-    override. Without it, existing YAML paths remain unchanged for backwards
-    compatibility.
+    override. Without it, existing YAML paths remain unchanged.
     """
     configured_root = os.environ.get("TRADING_DATA_ROOT")
     if not configured_root:
@@ -1648,14 +1646,6 @@ def _apply_trading_data_root(settings: Settings) -> Settings:
 
     root = Path(configured_root).expanduser()
     medallion_root = root / "medallion"
-    storage = settings.storage.model_copy(
-        update={
-            # db_path is a legacy monolithic-store setting. Do not silently
-            # rebase it to a new monolithic database: operational processes
-            # must migrate to the three charter-owned store factories.
-            "parquet_dir": root / "parquet",
-        }
-    )
     medallion = settings.medallion.model_copy(
         update={
             "root_path": medallion_root,
@@ -1664,7 +1654,7 @@ def _apply_trading_data_root(settings: Settings) -> Settings:
             "gold": settings.medallion.gold.model_copy(update={"root_path": medallion_root / "gold"}),
         }
     )
-    return settings.model_copy(update={"storage": storage, "medallion": medallion})
+    return settings.model_copy(update={"medallion": medallion})
 
 
 def load_settings(path: str | Path | None = None) -> Settings:

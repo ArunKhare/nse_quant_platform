@@ -4,7 +4,7 @@
 
 - All 8 evidence plugins implemented in src/nse_quant/research/evidence_plugins/ (event_risk, technical_indicators, volume_flow, option_positioning, institutional_regime, market_structure, market_context, execution_quality).
 
-- Walk-forward implemented (scripts/run_walk_forward_backtest.py, src/nse_quant/research/walk_forward.py, tests/research/test_walk_forward*.py).
+- Walk-forward library and tests remain in src/nse_quant/research/backtest/walk_forward.py and tests/research/test_walk_forward*.py; the legacy warehouse-backed CLI was retired.
 - positions Silver and strategy_positions Silver now added (legacy_positions_silver_store.py, legacy_strategy_positions_silver_store.py + tests + docs).
 
 ## Remaining gates

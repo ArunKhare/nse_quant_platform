@@ -57,10 +57,7 @@ class StubEngine:
         )()
 
     def prepare_replay(self, snapshots: list) -> list:
-        return [
-            {"snapshot": snapshot, "features": {}, "proposal": None, "gates": []}
-            for snapshot in snapshots
-        ]
+        return [{"snapshot": snapshot, "features": {}, "proposal": None, "gates": []} for snapshot in snapshots]
 
     def run(
         self,
@@ -122,7 +119,6 @@ def test_max_drawdown_uses_running_peak():
 
 def test_run_parameter_experiments_creates_isolated_runs(tmp_path):
     base_config = BacktestConfig(
-        warehouse_dir=tmp_path / "warehouse",
         output_dir=tmp_path / "backtests",
         start_date=date(2026, 10, 21),
         end_date=date(2026, 10, 23),
@@ -146,7 +142,7 @@ def test_run_parameter_experiments_creates_isolated_runs(tmp_path):
         base_config=base_config,
         grid=grid,
         engine_factory=engine_factory,
-        snapshot_loader=stub_snapshot_loader,
+        snapshots=stub_snapshot_loader(),
     )
 
     assert len(results) == 2
@@ -178,7 +174,6 @@ def test_run_parameter_experiments_creates_isolated_runs(tmp_path):
 
 def test_save_experiment_results_writes_outputs(tmp_path):
     base_config = BacktestConfig(
-        warehouse_dir=tmp_path / "warehouse",
         output_dir=tmp_path / "backtests",
         start_date=date(2026, 10, 21),
         end_date=date(2026, 10, 23),
@@ -189,7 +184,7 @@ def test_save_experiment_results_writes_outputs(tmp_path):
         base_config=base_config,
         grid=ParameterGrid(),
         engine_factory=StubEngine,
-        snapshot_loader=stub_snapshot_loader,
+        snapshots=stub_snapshot_loader(),
     )
 
     results_path, summary_path = save_experiment_results(
@@ -206,7 +201,6 @@ def test_save_experiment_results_writes_outputs(tmp_path):
 
 def test_experiment_result_records_exit_reason_counts(tmp_path):
     base_config = BacktestConfig(
-        warehouse_dir=tmp_path / "warehouse",
         output_dir=tmp_path / "backtests",
         start_date=date(2026, 10, 21),
         end_date=date(2026, 10, 23),
@@ -248,7 +242,7 @@ def test_experiment_result_records_exit_reason_counts(tmp_path):
         base_config=base_config,
         grid=ParameterGrid(),
         engine_factory=ReasonEngine,
-        snapshot_loader=stub_snapshot_loader,
+        snapshots=stub_snapshot_loader(),
     )
 
     assert results[0].exit_reason_counts == {

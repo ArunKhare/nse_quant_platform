@@ -1,5 +1,7 @@
 # MD-02 — Bronze source preservation and sidecar consolidation
 
+> **Retirement update (2026-12-26):** The legacy Parquet warehouse, native IV30 sidecar migration implementation, and their migration/reconciliation CLIs have been retired. The procedures and file references below are archival evidence only and are no longer executable or part of the supported runtime.
+
 **MD-02 implementation status (2026-12-01):** implementation and local Windows QA are user-confirmed complete. MD2-03 through MD2-06 are the separate source-inventory, replay-parity, lineage and recovery acceptance gates; their executable acceptance runner is `scripts/migration/accept_medallion_migration.py`. Running that runner against the operator's actual reports and data roots remains an explicit operational action. This document does not authorize sidecar retirement, writer cutover, decision eligibility or live execution.
 
 ## 1. Scope and ownership

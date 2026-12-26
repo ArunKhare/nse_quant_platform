@@ -45,7 +45,6 @@ decision_event_transport:
 storage:
   # Legacy monolithic compatibility path; not an operational-store target.
   db_path: data/nse_quant.duckdb
-  parquet_dir: data/parquet
   dashboard_host: 127.0.0.1
   dashboard_port: 8050
   db_memory_limit: 2048MB

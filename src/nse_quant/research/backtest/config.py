@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 
 
 class BacktestConfig(BaseModel):
-    warehouse_dir: Path = Path("data/exports")
     output_dir: Path = Path("data/research/backtests")
     underlying: str = "NIFTY"
     start_date: date

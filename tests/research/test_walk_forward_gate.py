@@ -1,11 +1,6 @@
-# import sys
-# from pathlib import Path
 from types import SimpleNamespace
 
-# SCRIPTS = Path(__file__).resolve().parents[2]/"scripts"
-# if str(SCRIPTS) not in sys.path:
-#     sys.path.insert(0,SCRIPTS)
-from scripts.run_walk_forward_backtest import (
+from nse_quant.research.backtest.walk_forward import (
     resolve_experiment_permission,
 )
 

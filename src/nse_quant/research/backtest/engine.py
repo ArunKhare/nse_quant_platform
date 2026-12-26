@@ -20,7 +20,6 @@ from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.strategy.iron_condor import IronCondorMonitor
 
 from .config import BacktestConfig
-from .data import HistoricalDataLoader
 from .portfolio import BacktestPortfolio
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -58,7 +57,6 @@ class BacktestEngine:
         strategy: IronCondorMonitor | None = None,
     ) -> None:
         self.config = config
-        self.loader = HistoricalDataLoader(config)
         self.strategy = strategy or IronCondorMonitor()
         self.portfolio = BacktestPortfolio(
             initial_capital=self.config.initial_capital,
@@ -76,7 +74,7 @@ class BacktestEngine:
 
         if prepared_steps is None:
             if snapshots is None:
-                snapshots = self.loader.load_market_hour_snapshots()
+                raise ValueError("snapshots or prepared replay data must be provided")
 
             prepared_steps = self.prepare_replay(snapshots)
 

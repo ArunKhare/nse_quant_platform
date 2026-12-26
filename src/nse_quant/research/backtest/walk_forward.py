@@ -1,6 +1,6 @@
 """Walk-forward validation over point-in-time market regimes.
 
-Full public API expected by tests and scripts:
+Full public API expected by tests and callers:
 - group_snapshots_by_date
 - build_snapshot_folds
 - run_walk_forward_experiments
@@ -13,14 +13,41 @@ Full public API expected by tests and scripts:
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.research.regime_policy import select_regime_policy
+
+
+class ResearchExperimentSettings(Protocol):
+    enable_parameter_experiments: bool
+
+
+class ExperimentSettings(Protocol):
+    @property
+    def research(self) -> ResearchExperimentSettings: ...
+
+
+def resolve_experiment_permission(
+    *,
+    settings: ExperimentSettings,
+    readiness: Mapping[str, object],
+    allow_unready_diagnostic: bool,
+) -> tuple[bool, str]:
+    flag_enabled = settings.research.enable_parameter_experiments
+    readiness_ready = bool(readiness.get("ready", False))
+
+    if flag_enabled and readiness_ready:
+        return True, "research_ready"
+
+    if allow_unready_diagnostic:
+        return True, "diagnostic_override"
+
+    return False, "blocked"
 
 
 @dataclass(frozen=True)
@@ -218,14 +245,13 @@ def run_walk_forward_experiments(
     base_config: Any,
     grid: Any,
     engine_factory: Callable[[Any], Any],
-    snapshot_loader: Callable[[], list[Any]],
+    snapshots: list[Any],
     train_days: int,
     test_days: int,
     min_train_trades: int,
     min_test_trades: int = 1,
 ) -> list[FoldResult]:
     """Run walk-forward experiments over snapshot-derived folds."""
-    snapshots = snapshot_loader()
     snapshot_dates = [_extract_snapshot_date(snapshot) for snapshot in snapshots]
     folds = build_snapshot_folds(
         snapshot_dates=snapshot_dates,

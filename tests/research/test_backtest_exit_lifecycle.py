@@ -70,10 +70,7 @@ def make_snapshot(
         underlying="NIFTY",
         spot=spot,
         expiry=EXPIRY,
-        quotes=[
-            make_quote(strike, option_type, price, ts)
-            for (strike, option_type), price in prices.items()
-        ],
+        quotes=[make_quote(strike, option_type, price, ts) for (strike, option_type), price in prices.items()],
     )
 
 
@@ -331,7 +328,6 @@ def test_stop_loss_requires_negative_pnl():
     assert trade.realized_pnl == pytest.approx(-30.0)
 
 
-
 def test_target_stop_wait_for_complete_fresh_option_mark():
     portfolio = make_portfolio()
     trade = open_trade(portfolio)
@@ -356,6 +352,15 @@ def test_target_stop_wait_for_complete_fresh_option_mark():
     assert trade.exit_leg_marks == {}
     assert exit_reason is None
 
+
+def test_backtest_engine_requires_explicit_snapshots_or_prepared_data():
+    config = BacktestConfig(
+        start_date=ENTRY_TS.date(),
+        end_date=ENTRY_TS.date(),
+    )
+
+    with pytest.raises(ValueError, match="snapshots or prepared replay data must be provided"):
+        BacktestEngine(config).run()
 
 
 def test_backtest_save_exports_leg_observations_and_pinned_lineage(tmp_path):

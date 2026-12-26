@@ -2,6 +2,7 @@
 
 > **Current-state reconciliation — 2026-12-12**  
 > Inspected branch: `chore/legacy-analytics-retirement-20261210`. The enriched `kite_live_option_stream:` producer has been removed from the active Kite runtime, and the unified Medallion owner no longer discovers or imports the enriched option-stream Bronze sidecar. Historical reconciliation/backfill of that enriched lineage is explicitly waived; existing sidecar and legacy Silver/Gold files are archival and are not deleted by repository changes.  
+> **Retirement update (2026-12-26):** The legacy option-stream migration receipt tables and migration procedures described below are archival. The owner no longer creates these tables, and the retired migration utilities are not supported or executable.
 >  
 > Native provider option-chain capture, raw capture journals and captured RV lineage remain preserved. Native option-chain Silver and immutable Research Gold Black-76 are the supported analytical path; derived IV/Greeks, features and regimes are recalculated through Medallion rather than migrated from enriched legacy outputs. The standalone option-stream Silver/Gold worker and historical enriched import utilities are not production runtime components.  
 >  

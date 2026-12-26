@@ -1,10 +1,5 @@
 r"""generate Backtest Quant Report
 cmd example : python scripts\generate_backtest_report.py --run-id 2026-10-25 --risk-free-rate 0.7
-Before:  create the latest backtest report with
-cmd example : uv run python scripts/run_backtest.py `
-  --start-date 2026-10-21 `
-  --end-date 2026-10-23 `
-  --run-id 2026-10-21_2026-10-23
 """
 
 from __future__ import annotations

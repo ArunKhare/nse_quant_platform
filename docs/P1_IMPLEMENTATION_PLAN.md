@@ -1,5 +1,7 @@
 # P1 Architecture Implementation Plan
 
+> **Retirement update (2026-12-26):** The legacy Parquet warehouse and warehouse-backed backtest CLIs have been removed. This plan is historical where it describes those paths; backtest and experiment callers now provide snapshots explicitly.
+
 > **Current-state reconciliation — 2026-12-11**  
 > Inspected branch: `chore/legacy-analytics-retirement-20261210`  
 > Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
@@ -400,10 +402,9 @@ claim is authorized by this audit.
   immutable per-family/build evaluations. It does not provide a governed
   strategy-library lifecycle, strategy approval state, experiment-family
   lifecycle or experiment-version approval.
-- `BacktestConfig` and `scripts/run_backtest.py` accept strategy-version,
-  experiment-family and experiment-version identifiers, but the identifiers
-  are optional at the backtest entry point. Their presence alone is not proof
-  that a strategy or experiment has passed a readiness review.
+- `BacktestConfig` retains optional strategy-version, experiment-family and
+  experiment-version identifiers. Backtest and experiment APIs require
+  caller-supplied snapshots; identifiers alone do not prove readiness.
 - The legacy `research.backtest_readiness` implementation scans Parquet
   warehouse globs and counts distinct dates with option, IV and regime rows.
   It does not verify a governed NSE session calendar, complete per-session
@@ -1768,10 +1769,9 @@ minimum is 100 snapshots per session, matching `BacktestConfig.min_snapshots`;
 minimum. Missing, below-minimum or out-of-calendar decision sessions fail
 closed; they cannot silently count toward the 360/63 fold geometry.
 Per-session snapshot counts and the decisions CSV hash are recorded in the
-cohort manifest. The single-run `scripts/run_backtest.py`
-CLI exposes `--strategy-version-id`, `--experiment-family-id` and
-`--experiment-version-id`; the OOS exporter intentionally rejects runs that
-were not launched with all three immutable identifiers.
+cohort manifest. The retired single-run warehouse CLI is not available; the
+OOS exporter intentionally rejects runs that do not carry all three immutable
+identifiers.
 
 The modeled cost engine consumes leg/order-level fill observations and a
 separate effective-dated charge schedule. The schedule must provide explicit

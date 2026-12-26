@@ -580,58 +580,6 @@ def _option_chain_coverage(
             "sessions": [],
         }
 
-    migrated_artifacts = (
-        conn.execute(
-            """
-        SELECT 1
-        FROM bronze.event_variants event
-        WHERE event.source='native_option_chain_snapshot_artifact'
-          AND event.capture_event_id IN (
-              SELECT capture_event_id FROM silver.native_option_chain_snapshots
-              WHERE underlying=? AND recorded_at<=?
-          )
-        LIMIT 1
-        """,
-            [underlying, as_of.astimezone(UTC)],
-        ).fetchone()
-        is not None
-    )
-    if migrated_artifacts:
-        migration_table = "native_iv30_bronze_migrations"
-        if not _table_exists(conn, "medallion_audit", migration_table):
-            return {
-                "source_available": True,
-                "schema_compatible": False,
-                "all_observed_snapshots_replay_verified": False,
-                "capture_completeness_asserted": False,
-                "missing_tables": [f"medallion_audit.{migration_table}"],
-                "reason": "OPTION_CHAIN_MIGRATION_RECEIPT_TABLE_NOT_PRESENT",
-                "sessions": [],
-            }
-        migration_columns = _columns(conn, "medallion_audit", migration_table)
-        required_migration_columns = {
-            "source_capture_event_id",
-            "source_envelope_hash",
-            "source_database_sha256",
-            "source_recording_fingerprint",
-            "source_batch_fingerprint",
-            "target_batch_key",
-            "target_batch_fingerprint",
-            "target_first_job_id",
-            "migration_job_id",
-            "status",
-        }
-        if not required_migration_columns <= migration_columns:
-            return {
-                "source_available": True,
-                "schema_compatible": False,
-                "all_observed_snapshots_replay_verified": False,
-                "capture_completeness_asserted": False,
-                "incompatible_tables": [f"medallion_audit.{migration_table}"],
-                "reason": "OPTION_CHAIN_MIGRATION_RECEIPT_SCHEMA_MISMATCH",
-                "sessions": [],
-            }
-
     start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
     end_at = datetime.combine(sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC)
     rows = conn.execute(
@@ -1203,48 +1151,21 @@ def _native_iv30_coverage(
                 ).fetchall()
                 if len(event_source_rows) != 1:
                     raise ValueError("NATIVE_IV30_BRONZE_EVENT_MISSING_OR_AMBIGUOUS")
-                if event_source_rows[0][0] == "native_option_chain_snapshot_artifact":
-                    if not _table_exists(conn, "medallion_audit", "native_iv30_bronze_migrations"):
-                        raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPTS_MISSING")
-                    migration_columns = _columns(conn, "medallion_audit", "native_iv30_bronze_migrations")
-                    if (
-                        not {
-                            "source_database_sha256",
-                            "source_capture_event_id",
-                            "source_envelope_hash",
-                            "source_recording_fingerprint",
-                            "source_batch_key",
-                            "source_batch_fingerprint",
-                            "source_first_job_id",
-                            "source_recorded_at",
-                            "source_ingest_sequence",
-                            "source_batch_committed_at",
-                            "target_batch_key",
-                            "target_batch_fingerprint",
-                            "target_first_job_id",
-                            "migration_job_id",
-                            "status",
-                            "migrated_at",
-                        }
-                        <= migration_columns
-                    ):
-                        raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPT_SCHEMA_MISMATCH")
-                else:
-                    if not _table_exists(conn, "medallion_audit", "capture_session_receipts"):
-                        raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPTS_MISSING")
-                    capture_columns = _columns(conn, "medallion_audit", "capture_session_receipts")
-                    if (
-                        not {
-                            "capture_session_id",
-                            "ingestion_job_id",
-                            "manifest_sha256",
-                            "segment_count",
-                            "record_count",
-                            "ingested_at",
-                        }
-                        <= capture_columns
-                    ):
-                        raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPT_SCHEMA_MISMATCH")
+                if not _table_exists(conn, "medallion_audit", "capture_session_receipts"):
+                    raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPTS_MISSING")
+                capture_columns = _columns(conn, "medallion_audit", "capture_session_receipts")
+                if (
+                    not {
+                        "capture_session_id",
+                        "ingestion_job_id",
+                        "manifest_sha256",
+                        "segment_count",
+                        "record_count",
+                        "ingested_at",
+                    }
+                    <= capture_columns
+                ):
+                    raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPT_SCHEMA_MISMATCH")
                 fingerprint, payload = read_recording_owner(
                     conn,
                     source_label=str(pin["source_label"]),

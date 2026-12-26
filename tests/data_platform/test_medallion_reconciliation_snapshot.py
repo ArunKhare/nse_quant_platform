@@ -19,8 +19,6 @@ def _make_owner_database(path: Path) -> None:
             "jobs",
             "job_events",
             "capture_session_receipts",
-            "option_stream_bronze_migrations",
-            "native_iv30_bronze_migrations",
         ):
             conn.execute(f'CREATE TABLE medallion_audit."{table}" (id INTEGER)')
         conn.execute("CREATE TABLE medallion_audit.owner_write_probe (id INTEGER)")

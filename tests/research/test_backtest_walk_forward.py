@@ -102,7 +102,6 @@ def test_group_snapshots_by_date():
 
 def test_walk_forward_marks_insufficient_train_trades(tmp_path):
     base_config = BacktestConfig(
-        warehouse_dir=tmp_path / "warehouse",
         output_dir=tmp_path / "backtests",
         start_date=date(2026, 10, 21),
         end_date=date(2026, 10, 27),
@@ -119,7 +118,7 @@ def test_walk_forward_marks_insufficient_train_trades(tmp_path):
         base_config=base_config,
         grid=ParameterGrid(),
         engine_factory=StubEngine,
-        snapshot_loader=lambda: snapshots,
+        snapshots=snapshots,
         train_days=2,
         test_days=1,
         min_train_trades=10,
@@ -133,7 +132,6 @@ def test_walk_forward_marks_insufficient_train_trades(tmp_path):
 
 def test_save_walk_forward_results(tmp_path):
     base_config = BacktestConfig(
-        warehouse_dir=tmp_path / "warehouse",
         output_dir=tmp_path / "backtests",
         start_date=date(2026, 10, 21),
         end_date=date(2026, 10, 27),
@@ -150,7 +148,7 @@ def test_save_walk_forward_results(tmp_path):
         base_config=base_config,
         grid=ParameterGrid(),
         engine_factory=StubEngine,
-        snapshot_loader=lambda: snapshots,
+        snapshots=snapshots,
         train_days=2,
         test_days=1,
         min_train_trades=10,

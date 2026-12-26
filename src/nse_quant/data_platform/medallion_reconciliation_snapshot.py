@@ -32,8 +32,6 @@ _REQUIRED_TABLES = {
     ("medallion_audit", "jobs"),
     ("medallion_audit", "job_events"),
     ("medallion_audit", "capture_session_receipts"),
-    ("medallion_audit", "option_stream_bronze_migrations"),
-    ("medallion_audit", "native_iv30_bronze_migrations"),
 }
 
 

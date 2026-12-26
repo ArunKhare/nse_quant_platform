@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from nse_quant.core.models import ChainSnapshot
 from nse_quant.data_platform.json_codec import dumps_str
 from nse_quant.research.backtest.config import BacktestConfig
 from nse_quant.research.backtest.engine import BacktestEngine
@@ -58,7 +59,6 @@ class ExperimentResult:
 
 
 EngineFactory = Callable[[BacktestConfig], BacktestEngine]
-SnapshotLoader = Callable[[], list]
 
 
 def calculate_max_drawdown(equity: pd.Series) -> float:
@@ -127,18 +127,11 @@ def run_parameter_experiments(
     base_config: BacktestConfig,
     grid: ParameterGrid,
     engine_factory: EngineFactory,
-    snapshot_loader: SnapshotLoader | None = None,
+    snapshots: list[ChainSnapshot],
 ) -> list[ExperimentResult]:
     results: list[ExperimentResult] = []
 
-    # Load and validate the warehouse once, then reuse the same
-    # research-grade snapshot stream for every parameter combination.
     warmup_engine = engine_factory(base_config)
-
-    if snapshot_loader is None:
-        snapshot_loader = warmup_engine.loader.load_market_hour_snapshots
-
-    snapshots = snapshot_loader()
 
     print(
         f"Loaded {len(snapshots)} research-grade snapshots; running {len(grid.combinations())} experiments",
