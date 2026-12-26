@@ -2,25 +2,23 @@
 
 from __future__ import annotations
 
-import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex, sha256_hex
 from nse_quant.data_platform.underlying_assertion import (
     DEFINITION,
     DEFINITION_FINGERPRINT,
     MAX_ARTIFACT_BYTES,
     MAX_ASSERTION_BYTES,
     UnderlyingAssertionRequest,
-    canonical,
     check_supporting_bytes,
     decode_underlying_assertion,
     digest,
     encode_underlying_assertion,
     make_underlying_assertion,
-    pin,
     strict_json,
 )
 
@@ -46,9 +44,7 @@ def _name(connection: Any, schema: str, table: str) -> str:
 
 
 def _paths(connection: Any) -> set[Path]:
-    return {
-        Path(r[2]).resolve() for r in connection.execute("PRAGMA database_list").fetchall() if r[2]
-    }
+    return {Path(r[2]).resolve() for r in connection.execute("PRAGMA database_list").fetchall() if r[2]}
 
 
 def _file_backed(connection: Any) -> bool:
@@ -80,9 +76,7 @@ def _support(bronze: Any, request: UnderlyingAssertionRequest) -> None:
     ).fetchone()
     if row is None or row[1] is None or row[2] is None:
         raise ValueError("UNDERLYING_SUPPORT_MISSING_OR_UNBOUNDED")
-    if row[0] != request.evidence_payload_hash or hashlib.sha256(row[2].encode()).hexdigest() != (
-        request.bronze_envelope_hash
-    ):
+    if row[0] != request.evidence_payload_hash or sha256_hex(row[2].encode()) != request.bronze_envelope_hash:
         raise ValueError("UNDERLYING_SUPPORT_ENVELOPE_OR_PAYLOAD_PIN_MISMATCH")
     envelope = strict_json(row[2])
     expected_keys = {
@@ -103,11 +97,10 @@ def _support(bronze: Any, request: UnderlyingAssertionRequest) -> None:
         or set(envelope) != expected_keys
         or type(envelope.get("envelope_version")) is not int
         or envelope["envelope_version"] != 1
-        or canonical(envelope) != row[2]
+        or canonical_hash_bytes(envelope).decode("utf-8") != row[2]
         or any(not isinstance(x, str) or not x for x in row[3:])
         or envelope.get("payload_hash") != request.evidence_payload_hash
-        or [envelope.get(k) for k in ("source", "capture_session_id", "source_record_id")]
-        != list(row[3:])
+        or [envelope.get(k) for k in ("source", "capture_session_id", "source_record_id")] != list(row[3:])
         or digest(list(row[3:])) != request.bronze_capture_event_id
     ):
         raise ValueError("UNDERLYING_SUPPORT_ENVELOPE_LINK_MISMATCH")
@@ -140,18 +133,14 @@ def record_underlying_assertion(
     if not _file_backed(bronze) or not _file_backed(target):
         raise ValueError("FILE_BACKED_ASSERTION_DATABASES_REQUIRED")
     if bronze is target or any(
-        a == b or (a.exists() and b.exists() and a.samefile(b))
-        for a in _paths(bronze)
-        for b in _paths(target)
+        a == b or (a.exists() and b.exists() and a.samefile(b)) for a in _paths(bronze) for b in _paths(target)
     ):
         raise ValueError("SEPARATE_ASSERTION_DATABASE_REQUIRED")
     inventory = target.execute(
-        "SELECT table_schema,table_name FROM information_schema.tables "
-        "WHERE table_catalog=current_database() LIMIT 32"
+        "SELECT table_schema,table_name FROM information_schema.tables WHERE table_catalog=current_database() LIMIT 32"
     ).fetchall()
     if len(inventory) == 32 or any(
-        s != "medallion_audit" and (s != "identity_evidence" or t not in OWNED)
-        for s, t in inventory
+        s != "medallion_audit" and (s != "identity_evidence" or t not in OWNED) for s, t in inventory
     ):
         raise ValueError("DEDICATED_UNDERLYING_ASSERTION_DATABASE_REQUIRED")
     ledger = AuditLedger(target)
@@ -171,13 +160,8 @@ def record_underlying_assertion(
             try:
                 schema = tables["assertions"].rsplit(".", 1)[0]
                 target.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-                target.execute(
-                    f"CREATE TABLE IF NOT EXISTS {tables['schema_versions']} "
-                    "(version INTEGER PRIMARY KEY)"
-                )
-                known = target.execute(
-                    f"SELECT version FROM {tables['schema_versions']}"
-                ).fetchall()
+                target.execute(f"CREATE TABLE IF NOT EXISTS {tables['schema_versions']} (version INTEGER PRIMARY KEY)")
+                known = target.execute(f"SELECT version FROM {tables['schema_versions']}").fetchall()
                 if known and known != [(1,)]:
                     raise ValueError("UNSUPPORTED_UNDERLYING_ASSERTION_SCHEMA")
                 if not known:
@@ -208,9 +192,7 @@ def record_underlying_assertion(
             except BaseException:
                 target.execute("ROLLBACK")
                 raise
-        if target.execute(
-            f"SELECT version FROM {tables['schema_versions']} LIMIT 2"
-        ).fetchall() != [(1,)]:
+        if target.execute(f"SELECT version FROM {tables['schema_versions']} LIMIT 2").fetchall() != [(1,)]:
             raise ValueError("UNSUPPORTED_UNDERLYING_ASSERTION_SCHEMA")
         bronze.execute("BEGIN TRANSACTION")
         try:
@@ -222,8 +204,18 @@ def record_underlying_assertion(
         target.execute("BEGIN TRANSACTION")
         try:
             for registry, version, fingerprint, content in (
-                ("contracts", VERSION, CONTRACT_FINGERPRINT, canonical(CONTRACT)),
-                ("definitions", assertion.version, DEFINITION_FINGERPRINT, canonical(DEFINITION)),
+                (
+                    "contracts",
+                    VERSION,
+                    CONTRACT_FINGERPRINT,
+                    canonical_hash_bytes(CONTRACT).decode("utf-8"),
+                ),
+                (
+                    "definitions",
+                    assertion.version,
+                    DEFINITION_FINGERPRINT,
+                    canonical_hash_bytes(DEFINITION).decode("utf-8"),
+                ),
             ):
                 prior_registry = target.execute(
                     f"SELECT CASE WHEN length(fingerprint)=64 THEN fingerprint END,"
@@ -257,7 +249,7 @@ def record_underlying_assertion(
                     "ORDER BY assertion_id LIMIT ?",
                     [assertion.subject_scope_id, MAX_HISTORY + 1],
                 ).fetchall()
-                if any(not pin(r[0]) for r in history):
+                if any(not is_sha256_hex(r[0]) for r in history):
                     raise ValueError("UNDERLYING_ASSERTION_HISTORY_PINS_INVALID")
                 if len(history) > MAX_HISTORY:
                     raise ValueError("UNDERLYING_ASSERTION_HISTORY_LIMIT")
@@ -266,7 +258,7 @@ def record_underlying_assertion(
                     [
                         assertion.assertion_id,
                         *expected,
-                        canonical([r[0] for r in history]),
+                        canonical_hash_bytes([r[0] for r in history]).decode("utf-8"),
                         datetime.now(UTC),
                         job,
                     ],

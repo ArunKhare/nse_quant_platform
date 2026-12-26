@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import json
 import math
 import re
@@ -19,6 +18,10 @@ from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_surface_reference_resolver import SilverAssessmentPin
 from nse_quant.data_platform.reference_data_silver import (
     NormalizedReferenceRecord,
@@ -52,7 +55,7 @@ def rbi_session_freeze_id(*, session_id: str, underlying: str) -> str:
     ):
         raise ValueError("RBI_TBILL_PROXY_SESSION_IDENTITY_REQUIRED")
     identity = f"{METHODOLOGY_ID}|{underlying}|{session_id}".encode()
-    return hashlib.sha256(identity).hexdigest()
+    return sha256_hex(identity)
 
 
 def _unpack_response_bundle(raw: bytes) -> tuple[bytes, bytes]:
@@ -163,7 +166,7 @@ class RBI91DayTBillYieldNormalizer:
                     raise ValueError("RBI_TBILL_PROXY_NONFINITE_JSON")
 
                 try:
-                    doc = json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+                    doc = loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                     raise ValueError("RBI_TBILL_PROXY_JSON_INVALID") from exc
                 required = {
@@ -190,12 +193,8 @@ class RBI91DayTBillYieldNormalizer:
                     raise ValueError("RBI_TBILL_PROXY_PUBLICATION_BEFORE_AUCTION")
                 if type(doc["tenor_days"]) is not int or doc["tenor_days"] != TENOR_DAYS:
                     raise ValueError("RBI_TBILL_PROXY_TENOR_MISMATCH")
-                cutoff_price = _number(
-                    doc["cutoff_price"], positive=True, code="RBI_TBILL_PROXY_CUTOFF_PRICE_INVALID"
-                )
-                cutoff_ytm = _number(
-                    doc["cutoff_ytm_percent"], positive=False, code="RBI_TBILL_PROXY_YTM_INVALID"
-                )
+                cutoff_price = _number(doc["cutoff_price"], positive=True, code="RBI_TBILL_PROXY_CUTOFF_PRICE_INVALID")
+                cutoff_ytm = _number(doc["cutoff_ytm_percent"], positive=False, code="RBI_TBILL_PROXY_YTM_INVALID")
                 if not -100.0 < cutoff_ytm <= 100.0:
                     raise ValueError("RBI_TBILL_PROXY_YTM_OUT_OF_RANGE")
 
@@ -263,11 +262,11 @@ class RBI91DayTBillYieldNormalizer:
                     not isinstance(source_hash, str)
                     or _SHA256.fullmatch(source_hash) is None
                     or len(source_bytes) == 0
-                    or hashlib.sha256(source_bytes).hexdigest() != source_hash
+                    or sha256_hex(source_bytes) != source_hash
                 ):
                     raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_HASH_MISMATCH")
                 _result_bytes, notice_bytes = _unpack_response_bundle(source_bytes)
-                if hashlib.sha256(notice_bytes).hexdigest() != notice_hash:
+                if sha256_hex(notice_bytes) != notice_hash:
                     raise ValueError("RBI_TBILL_PROXY_AUCTION_NOTICE_HASH_MISMATCH")
 
                 normalized = {
@@ -329,11 +328,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         or not session_id.strip()
     ):
         raise ValueError("RBI_TBILL_PROXY_SESSION_AND_SOURCE_PINS_REQUIRED")
-    if (
-        not isinstance(session_start, datetime)
-        or session_start.tzinfo is None
-        or session_start.utcoffset() is None
-    ):
+    if not isinstance(session_start, datetime) or session_start.tzinfo is None or session_start.utcoffset() is None:
         raise ValueError("RBI_TBILL_PROXY_SESSION_START_AWARE_REQUIRED")
     freeze_at = session_start.astimezone(UTC)
     if not isinstance(expiry_closes, Sequence) or isinstance(expiry_closes, (str, bytes)):
@@ -361,9 +356,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         or assessment.get("decision_eligibility_asserted") is not False
     ):
         raise ValueError("RBI_TBILL_PROXY_ASSESSMENT_CONTRACT_MISMATCH")
-    matches = [
-        row for row in assessment.get("records", ()) if row.get("source_record_id") == source_record_id
-    ]
+    matches = [row for row in assessment.get("records", ()) if row.get("source_record_id") == source_record_id]
     if len(matches) != 1:
         raise ValueError("RBI_TBILL_PROXY_SOURCE_RECORD_PIN_MISMATCH")
     selected = matches[0]
@@ -374,7 +367,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         raise ValueError("RBI_TBILL_PROXY_NORMALIZED_PAYLOAD_INVALID")
     try:
         payload_raw = bytes.fromhex(payload_hex)
-        observation = json.loads(payload_raw)
+        observation = loads(payload_raw)
     except (ValueError, TypeError) as exc:
         raise ValueError("RBI_TBILL_PROXY_NORMALIZED_PAYLOAD_INVALID") from exc
     if not isinstance(observation, dict) or _canonical(observation) != payload_raw:
@@ -424,7 +417,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         for expiry in sorted(close_keys)
     }
     artifact = _canonical({"kind": "rate", "data": rate_map})
-    artifact_sha256 = hashlib.sha256(artifact).hexdigest()
+    artifact_sha256 = sha256_hex(artifact)
     metadata = {
         "quality_status": QUALITY_STATUS,
         "rate_methodology_id": METHODOLOGY_ID,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import time
@@ -17,6 +16,7 @@ from nse_quant.data_platform.json_codec import (
     JSONDecodeError,
     canonical_hash_bytes,
     loads,
+    sha256_hex,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import canonical as native_canonical
 
@@ -47,7 +47,7 @@ def _canonical(value: object) -> bytes:
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pin(value: object) -> bool:

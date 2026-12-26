@@ -10,10 +10,14 @@ rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_canonical,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
 VERSION = "native-authority-evidence-completeness-report-audit-trail-acceptance@1"
@@ -29,19 +33,6 @@ REQUIRED_OBLIGATIONS = (
     "orphan_check",
     "final_audit",
 )
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
 
 
 def accept_authority_evidence_completeness_report_audit_trail(
@@ -64,7 +55,7 @@ def accept_authority_evidence_completeness_report_audit_trail(
     fingerprint = validated.get("round_trip_fingerprint")
     if not _pin(fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_ROUND_TRIP_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(audit_trail)).hexdigest() != fingerprint:
+    if sha256_canonical(audit_trail, ensure_ascii=False) != fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_ROUND_TRIP_FINGERPRINT_MISMATCH")
     report = audit_trail.get("report")
     if type(report) is not dict:
@@ -88,6 +79,6 @@ def accept_authority_evidence_completeness_report_audit_trail(
         "acceptance_completed": True,
         "version": VERSION,
         "accepted": accepted,
-        "acceptance_fingerprint": hashlib.sha256(_canonical_bytes(accepted)).hexdigest(),
+        "acceptance_fingerprint": sha256_canonical(accepted, ensure_ascii=False),
         "decision_eligibility_asserted": False,
     }

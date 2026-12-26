@@ -8,7 +8,6 @@ asserts decision eligibility.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -17,6 +16,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_surface_reference_normalizers import (
     RATE_CONVENTION,
     ExpiryCalendarNormalizer,
@@ -60,7 +63,7 @@ def _canonical(value: object) -> bytes:
 
 def _artifact(kind: str, data: object) -> tuple[bytes, str]:
     raw = _canonical({"kind": kind, "data": data})
-    return raw, hashlib.sha256(raw).hexdigest()
+    return raw, sha256_hex(raw)
 
 
 def _accepted_record(
@@ -85,7 +88,7 @@ def _accepted_record(
         raise ValueError("NATIVE_SURFACE_REFERENCE_NORMALIZED_PAYLOAD_INVALID")
     try:
         raw = bytes.fromhex(payload_hex)
-        value = json.loads(raw)
+        value = loads(raw)
     except (ValueError, TypeError) as exc:
         raise ValueError("NATIVE_SURFACE_REFERENCE_NORMALIZED_PAYLOAD_INVALID") from exc
     if not isinstance(value, dict) or _canonical(value) != raw:
@@ -293,10 +296,7 @@ def resolve_native_surface_reference_artifacts_with_rbi_proxy(
     freeze_at = session_start.astimezone(UTC)
     if freeze_at > cutoff:
         raise ValueError("NATIVE_SURFACE_REFERENCE_SESSION_FREEZE_AFTER_AS_OF")
-    if (
-        not isinstance(forward_source_record_ids, Mapping)
-        or not 1 <= len(forward_source_record_ids) <= MAX_EXPIRIES
-    ):
+    if not isinstance(forward_source_record_ids, Mapping) or not 1 <= len(forward_source_record_ids) <= MAX_EXPIRIES:
         raise ValueError("NATIVE_SURFACE_REFERENCE_FORWARD_SELECTION_INVALID")
     expiry_keys = set(forward_source_record_ids)
     if any(
@@ -328,9 +328,7 @@ def resolve_native_surface_reference_artifacts_with_rbi_proxy(
         dataset="expiry_calendar",
         subject=calendar_subject,
     )
-    calendar_available = _aware_utc(
-        calendar.get("available_at"), "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOCK_INVALID"
-    )
+    calendar_available = _aware_utc(calendar.get("available_at"), "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOCK_INVALID")
     closes = calendar.get("closes")
     if calendar_available > cutoff or not isinstance(closes, list) or not 1 <= len(closes) <= MAX_EXPIRIES:
         raise ValueError("NATIVE_SURFACE_REFERENCE_CALENDAR_NOT_AVAILABLE_OR_INVALID")

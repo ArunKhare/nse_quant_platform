@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import stat
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-artifact-recovery-inventory@1"
 MAX_ENTRIES = 256
@@ -49,7 +52,7 @@ class ResearchIvArtifactInventory:
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _canonical(value: object) -> bytes:
@@ -115,11 +118,7 @@ def _pass(root: Path) -> tuple[tuple[ArtifactInventoryEntry, ...], tuple[object,
         elif not stat.S_ISREG(info.st_mode):
             kind = "NONREGULAR_ENTRY_REVIEW"
         elif match is None:
-            kind = (
-                "PENDING_REMNANT_REVIEW"
-                if name.startswith(".pending-iv-")
-                else "FOREIGN_ENTRY_REVIEW"
-            )
+            kind = "PENDING_REMNANT_REVIEW" if name.startswith(".pending-iv-") else "FOREIGN_ENTRY_REVIEW"
         elif not 0 < info.st_size <= MAX_ARTIFACT_BYTES:
             kind = "ARTIFACT_SIZE_REVIEW"
         else:
@@ -168,9 +167,7 @@ def inventory_research_iv_artifacts(root: Path) -> ResearchIvArtifactInventory:
     if _root_state(root) != identity:
         raise IvArtifactInventoryReviewRequired("IV_INVENTORY_ROOT_CHANGED")
     stable = first == second and first_state == second_state
-    status = (
-        "observed_artifact_inventory_not_recovery_authorization" if stable else "review_required"
-    )
+    status = "observed_artifact_inventory_not_recovery_authorization" if stable else "review_required"
     fingerprint = _sha(
         _canonical(
             [

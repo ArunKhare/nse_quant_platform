@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -10,6 +9,10 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "statement-key-scope-policy@1"
 DOMAIN = b"nse-quant/statement-key-scope-policy/ed25519/v1\x00"
@@ -29,8 +32,7 @@ def _pin(value: object) -> bool:
 def _id(value: object, limit: int) -> bool:
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0," + str(limit - 1) + "}", value)
-        is not None
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0," + str(limit - 1) + "}", value) is not None
     )
 
 
@@ -128,8 +130,8 @@ def assess_signed_scope_policy(
     ):
         raise ScopePolicyRejected("EXPLICIT_POLICY_PINS_KEY_SIGNATURE_AND_QUERY_REQUIRED")
     query = ScopeQuery(**query.__dict__)
-    digest = hashlib.sha256(raw).hexdigest()
-    key_digest = hashlib.sha256(governance_public_key).hexdigest()
+    digest = sha256_hex(raw)
+    key_digest = sha256_hex(governance_public_key)
     if digest != expected_policy_sha256 or key_digest != expected_governance_key_sha256:
         raise ScopePolicyRejected("SCOPE_POLICY_OR_GOVERNANCE_KEY_PIN_MISMATCH")
     try:

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "pinned-statement-ed25519@1"
 DOMAIN = b"nse-quant/underlying-statement-signature/ed25519/v1\x00"
@@ -63,9 +66,9 @@ def verify_pinned_statement_signature(
         or re.fullmatch(r"[a-f0-9]{64}", expected_public_key_sha256) is None
     ):
         raise ValueError("EXPLICIT_LOWERCASE_PUBLIC_KEY_SHA256_REQUIRED")
-    payload_hash = hashlib.sha256(payload).hexdigest()
-    key_hash = hashlib.sha256(public_key).hexdigest()
-    signature_hash = hashlib.sha256(signature).hexdigest()
+    payload_hash = sha256_hex(payload)
+    key_hash = sha256_hex(public_key)
+    signature_hash = sha256_hex(signature)
     if key_hash != expected_public_key_sha256:
         return SignatureEvidence(
             VERSION,

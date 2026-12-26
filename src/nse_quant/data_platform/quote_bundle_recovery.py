@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import asdict, dataclass
@@ -14,6 +13,10 @@ from nse_quant.data_platform.feature_bundle import (
     MAX_BUNDLE_BYTES,
     decode_quote_bundle,
     valid_pin,
+)
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
 )
 from nse_quant.data_platform.reference_supersession import AssessmentNode, resolve_supersession
 
@@ -81,17 +84,14 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _ref(value: object) -> str:
     if (
         isinstance(value, str)
         and 1 <= len(value) <= 128
-        and all(
-            char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-."
-            for char in value
-        )
+        and all(char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-." for char in value)
     ):
         return value
     return "sha256:" + _hash(value)
@@ -152,9 +152,7 @@ def inspect_bundle_recovery(
             f"SELECT fingerprint,contract_json FROM {contracts} "
             "WHERE dataset_name='gold.quote_bundle_stages' AND contract_version='1'"
         ).fetchone()
-        binding = staging.execute(
-            f"SELECT version,artifact_root FROM {settings} ORDER BY version LIMIT 2"
-        ).fetchall()
+        binding = staging.execute(f"SELECT version,artifact_root FROM {settings} ORDER BY version LIMIT 2").fetchall()
         audit = staging.execute(f"SELECT version FROM {audit_versions} LIMIT 2").fetchall()
         row = staging.execute(
             f"SELECT input_revision_id,staging_version,feature_version,membership_fingerprint,"
@@ -186,12 +184,7 @@ def inspect_bundle_recovery(
     def note(code: str, reference: str = bundle_id) -> None:
         findings.append(RecoveryFinding(code, reference))
 
-    bound = (
-        dedicated
-        and binding == [(1, str(root))]
-        and audit == [(1,)]
-        and BUNDLE_VERSION == "quote-feature-bundle@1"
-    )
+    bound = dedicated and binding == [(1, str(root))] and audit == [(1,)] and BUNDLE_VERSION == "quote-feature-bundle@1"
     if not bound:
         note("SCHEMA_OR_ROOT_BINDING_REVIEW_REQUIRED")
         complete = directory_complete = False
@@ -227,7 +220,7 @@ def inspect_bundle_recovery(
                         with target.open("rb") as handle:
                             raw = handle.read(min(policy.max_artifact_bytes + 1, size + 1))
                         observed_bytes = len(raw)
-                        observed_hash = hashlib.sha256(raw).hexdigest()
+                        observed_hash = sha256_hex(raw)
                         if len(raw) != size:
                             artifact_status = "CHANGED_DURING_READ"
                             note("ARTIFACT_CHANGED_DURING_INSPECTION")
@@ -241,9 +234,7 @@ def inspect_bundle_recovery(
                                 note("ARTIFACT_CONTENT_REVIEW_REQUIRED")
                 except FileNotFoundError:
                     artifact_status = "MISSING"
-                    note(
-                        "REGISTERED_ARTIFACT_MISSING" if row is not None else "TARGET_NOT_OBSERVED"
-                    )
+                    note("REGISTERED_ARTIFACT_MISSING" if row is not None else "TARGET_NOT_OBSERVED")
                 except OSError:
                     artifact_status = "IO_ERROR"
                     note("ARTIFACT_IO_REVIEW_REQUIRED")
@@ -258,12 +249,7 @@ def inspect_bundle_recovery(
                             note("DIRECTORY_PREFIX_COVERAGE_LIMIT")
                             break
                         if entry.name.startswith(".pending-bundle-"):
-                            reference = (
-                                "sha256:"
-                                + hashlib.sha256(
-                                    entry.name.encode("utf-8", errors="surrogatepass")
-                                ).hexdigest()
-                            )
+                            reference = "sha256:" + sha256_hex(entry.name.encode("utf-8", errors="surrogatepass"))
                             pending.append(reference)
                             note("PENDING_FILE_REVIEW_CANDIDATE_NOT_INGESTIBLE", reference)
             except OSError:
@@ -340,9 +326,7 @@ def inspect_bundle_recovery(
         first_seen = False
         config = _hash([versions, str(root)])
         for audit_row in job_rows:
-            (job, command, job_scope, job_config, state, attached, actor, revision, any_link) = (
-                audit_row
-            )
+            (job, command, job_scope, job_config, state, attached, actor, revision, any_link) = audit_row
             reference = _ref(job)
             if row is not None and job == row[11] and attached:
                 first_seen = True
@@ -391,7 +375,7 @@ def inspect_bundle_recovery(
 
             nodes: list[AssessmentNode] = []
             for identity, links_json in history:
-                parsed = json.loads(links_json, object_pairs_hook=no_duplicates)
+                parsed = loads(links_json, object_pairs_hook=no_duplicates)
                 if not isinstance(parsed, list):
                     raise ValueError("INVALID_HISTORY_LINKS")
                 nodes.append(AssessmentNode(identity, row[0], tuple(parsed)))
@@ -402,9 +386,7 @@ def inspect_bundle_recovery(
         except (ValueError, TypeError, RecursionError):
             note("HISTORY_EVIDENCE_REVIEW_REQUIRED")
     complete = complete and directory_complete
-    ordered = tuple(
-        sorted(set(findings), key=lambda finding: (finding.reason_code, finding.evidence_ref))
-    )
+    ordered = tuple(sorted(set(findings), key=lambda finding: (finding.reason_code, finding.evidence_ref)))
     steps: tuple[str, ...] = (
         "PRESERVE_EXISTING_EVIDENCE",
         "REVIEW_TARGET_METADATA_ARTIFACT_AND_AUDIT",
@@ -413,11 +395,7 @@ def inspect_bundle_recovery(
     )
     if not ordered and complete:
         steps = ("NO_REPAIR_PROPOSED", "USE_STAGED_CONSUMER_FOR_CURRENT_SOURCE_VERIFICATION")
-    status = (
-        "INCOMPLETE_REVIEW_REQUIRED"
-        if not complete
-        else ("REVIEW_REQUIRED" if ordered else "NO_TARGET_FINDINGS")
-    )
+    status = "INCOMPLETE_REVIEW_REQUIRED" if not complete else ("REVIEW_REQUIRED" if ordered else "NO_TARGET_FINDINGS")
     plan = BundleRecoveryPlan(
         "",
         PLANNER_VERSION,
@@ -437,6 +415,4 @@ def inspect_bundle_recovery(
         steps,
         policy,
     )
-    return BundleRecoveryPlan(
-        **dict(asdict(plan), policy=policy, findings=ordered, plan_id=_hash(asdict(plan)))
-    )
+    return BundleRecoveryPlan(**dict(asdict(plan), policy=policy, findings=ordered, plan_id=_hash(asdict(plan))))

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import csv
 import gzip
-import hashlib
 import io
 import json
 import math
@@ -17,6 +16,10 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.reference_data_silver import NormalizedReferenceRecord
 
 VERSION = "native-surface-reference-normalizers@1"
@@ -48,7 +51,7 @@ def _strict_document(raw: object) -> dict[str, Any]:
         raise ValueError("SOURCE_JSON_NONFINITE_NUMBER")
 
     try:
-        value = json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+        value = loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("SOURCE_JSON_INVALID") from exc
     if not isinstance(value, dict):
@@ -342,7 +345,7 @@ class NSEExpiryCalendarNormalizer:
                     or not parts[1]
                     or len(parts[1].encode()) > 48
                     or len(parts[2]) != 64
-                    or hashlib.sha256(raw).hexdigest() != parts[2]
+                    or sha256_hex(raw) != parts[2]
                 ):
                     raise ValueError("NSE_CONTRACT_MASTER_SOURCE_ID_OR_HASH_INVALID")
                 if raw[:2] == b"\x1f\x8b":

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -10,8 +9,11 @@ from typing import Any
 
 from nse_quant.data_platform.json_codec import (
     canonical_hash_str,
-    is_sha256_hex as _pin,
+    loads,
     sha256_canonical,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
 )
 
 VERSION = "provider-derivative-description@1"
@@ -69,17 +71,13 @@ def _json(text: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_DESCRIPTION_JSON")
 
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(text, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _decimal(value: object) -> str | None:
     if value is None:
         return None
-    if (
-        not isinstance(value, str)
-        or len(value) > 64
-        or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value)
-    ):
+    if not isinstance(value, str) or len(value) > 64 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
         raise ValueError("INVALID_DESCRIPTION_DECIMAL")
     whole, _, fraction = value.partition(".")
     whole = whole.lstrip("0") or "0"
@@ -147,10 +145,7 @@ def describe_derivative_row(
         text = row[field]
         if not isinstance(text, str) or len(text) > 4096 or any(ord(c) < 32 for c in text):
             raise ValueError("DESCRIPTION_TEXT_SCHEMA_INVALID")
-    if (
-        not re.fullmatch(r"[0-9]{1,20}", row["exchange_token"])
-        or int(row["exchange_token"]) >= 2**32
-    ):
+    if not re.fullmatch(r"[0-9]{1,20}", row["exchange_token"]) or int(row["exchange_token"]) >= 2**32:
         raise ValueError("DESCRIPTION_EXCHANGE_TOKEN_INVALID")
     strike = _decimal(row["strike_decimal"])
     tick = _decimal(row["tick_size_decimal"])
@@ -220,9 +215,7 @@ def encode_derivative_description(value: DerivativeDescription) -> bytes:
     return raw
 
 
-def decode_derivative_description(
-    raw: bytes, *, expected_description_id: str
-) -> DerivativeDescription:
+def decode_derivative_description(raw: bytes, *, expected_description_id: str) -> DerivativeDescription:
     """Strict offline consistency only; no provenance/identity authority restoration."""
     if not isinstance(raw, bytes) or len(raw) > MAX_DESCRIPTION_BYTES:
         raise ValueError("DESCRIPTION_BYTE_LIMIT")

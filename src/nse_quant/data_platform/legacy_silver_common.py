@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 Rejected = ValueError
 
@@ -18,7 +21,7 @@ def canonical(value: object) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -40,16 +43,8 @@ def clock(value: object) -> datetime:
 
 
 def separate(source: Any, target: Any) -> None:
-    source_paths = {
-        Path(row[2]).resolve()
-        for row in source.execute("PRAGMA database_list").fetchall()
-        if row[2]
-    }
-    target_paths = {
-        Path(row[2]).resolve()
-        for row in target.execute("PRAGMA database_list").fetchall()
-        if row[2]
-    }
+    source_paths = {Path(row[2]).resolve() for row in source.execute("PRAGMA database_list").fetchall() if row[2]}
+    target_paths = {Path(row[2]).resolve() for row in target.execute("PRAGMA database_list").fetchall() if row[2]}
     if source is target or any(
         source_path == target_path or source_path.samefile(target_path)
         for source_path in source_paths

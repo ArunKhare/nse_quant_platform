@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-stage-recovery-reconciliation@1"
 MAX_PLAN_BYTES = 262144
@@ -68,10 +71,7 @@ def classify_recovery_entries(
     for name_pin, name, kind, size, content, matches in entries:
         if name == bound_name:
             exact = (
-                kind == "PINNED_BYTES_UNASSESSED"
-                and size == bound_size
-                and content == bound_sha256
-                and matches is True
+                kind == "PINNED_BYTES_UNASSESSED" and size == bound_size and content == bound_sha256 and matches is True
             )
             disposition = "RECORDED_ARTIFACT_RETAIN" if exact else "BOUND_ARTIFACT_REVIEW"
         elif kind == "PINNED_BYTES_UNASSESSED":
@@ -111,9 +111,7 @@ def plan_research_iv_stage_recovery(
     if not record.pin(stage_build_id_pin) or not record.pin(expected_stage_fingerprint):
         raise ValueError("IV_RECOVERY_EXACT_REVIEWED_PINS_REQUIRED")
     # The reader checks the complete original audit and actual canonical artifact.
-    before = store.read_research_iv_first_stage(
-        staging, build_id_pin=stage_build_id_pin, artifact_root=artifact_root
-    )
+    before = store.read_research_iv_first_stage(staging, build_id_pin=stage_build_id_pin, artifact_root=artifact_root)
     if (
         type(before) is not store.ResearchIvFirstStage
         or before.evidence_fingerprint != expected_stage_fingerprint
@@ -132,9 +130,7 @@ def plan_research_iv_stage_recovery(
         raise ValueError("IV_RECOVERY_STAGE_BINDING_ID_MISMATCH")
     first = inventory.inventory_research_iv_artifacts(artifact_root)
     second = inventory.inventory_research_iv_artifacts(artifact_root)
-    after = store.read_research_iv_first_stage(
-        staging, build_id_pin=stage_build_id_pin, artifact_root=artifact_root
-    )
+    after = store.read_research_iv_first_stage(staging, build_id_pin=stage_build_id_pin, artifact_root=artifact_root)
     stable = asdict(before) == asdict(after) and first == second
     stable = stable and first.unchanged_observed and second.unchanged_observed
     entries = classify_recovery_entries(
@@ -176,9 +172,7 @@ def plan_research_iv_stage_recovery(
     )
     # Commit all four complete observations to the evidence digest, not just summary IDs.
     evidence = _canonical([VERSION, asdict(before), asdict(first), asdict(second), asdict(after)])
-    result = ResearchIvRecoveryPlan(
-        **body, evidence_fingerprint=hashlib.sha256(evidence).hexdigest()
-    )
+    result = ResearchIvRecoveryPlan(**body, evidence_fingerprint=sha256_hex(evidence))
     if len(_canonical(asdict(result))) > MAX_PLAN_BYTES:
         raise ValueError("IV_RECOVERY_PLAN_BYTE_LIMIT")
     return result

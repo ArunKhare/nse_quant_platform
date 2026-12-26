@@ -8,11 +8,13 @@ rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 from nse_quant.risk.native_portfolio_risk import (
     PortfolioRiskSettings,
@@ -36,17 +38,11 @@ def _pin(value: object) -> bool:
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def validate_native_portfolio_risk_decision_input_bundle(

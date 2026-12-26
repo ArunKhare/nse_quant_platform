@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -16,6 +15,10 @@ from nse_quant.data_platform.gold_quote_features import (
     build_quote_price_candidate,
 )
 from nse_quant.data_platform.gold_quote_store import COMMAND, STORE_VERSION
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.reference_supersession import (
     MAX_ASSESSMENTS,
     AssessmentNode,
@@ -33,7 +36,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _json(raw: str) -> Any:
@@ -48,7 +51,7 @@ def _json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _name(conn: Any, schema: str, table: str) -> str:
@@ -289,9 +292,7 @@ def read_quote_price_build(
             or value["decision_eligibility_asserted"] is not False
         ):
             return blocked("GOLD_RESULT_IDENTITY_MISMATCH", active)
-        if value["event_ts"] != _instant(record[9]) or value["last_trade_time"] != (
-            _instant(record[10])
-        ):
+        if value["event_ts"] != _instant(record[9]) or value["last_trade_time"] != (_instant(record[10])):
             return blocked("GOLD_EVENT_TIME_MISMATCH", active)
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
         return blocked("MALFORMED_GOLD_RESULT", active)

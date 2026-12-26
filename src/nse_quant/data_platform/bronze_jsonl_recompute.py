@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import base64
-import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.json_codec import (
     canonical_hash_str,
+    loads,
 )
 from nse_quant.data_platform.json_codec import (
     is_sha256_hex as hash_pin,
@@ -77,7 +77,7 @@ def strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise JsonlRecomputeRejected("JSONL_NONFINITE_VALUE")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def text(value: object, limit: int = 4096) -> bool:

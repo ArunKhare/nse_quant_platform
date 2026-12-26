@@ -7,6 +7,8 @@ import json
 from contextlib import ExitStack
 from pathlib import Path
 
+from nse_quant.data_platform.json_codec import sha256_hex
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -32,7 +34,6 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("S2_EXPLICIT_LIVE_SOURCES_AND_NO_EOD_SUBSTITUTION_REQUIRED")
     import duckdb
 
-    from nse_quant.analytics.s2_iv30_features import sha
     from nse_quant.data_platform import s2_iv30_feature_reader as reader
     from nse_quant.data_platform.s2_series_cli import _write_new
 
@@ -55,7 +56,13 @@ def main(argv: list[str] | None = None) -> int:
             )
     _write_new(args.output, raw)
     print(
-        json.dumps(dict(status="RESEARCH_FEATURE_NOT_PUBLISHED", digest=sha(raw), decision_eligibility_asserted=False))
+        json.dumps(
+            dict(
+                status="RESEARCH_FEATURE_NOT_PUBLISHED",
+                digest=sha256_hex(raw),
+                decision_eligibility_asserted=False,
+            )
+        )
     )
     return 0
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
 
 
 class Layer(StrEnum):
@@ -71,4 +73,4 @@ class DatasetContract:
 
     @property
     def fingerprint(self) -> str:
-        return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()
+        return sha256_hex(self.canonical_json().encode("utf-8"))

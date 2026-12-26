@@ -11,6 +11,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex
+
 VERSION = "research-iv-current-stress-archive-inspection@1"
 SERVICE_VERSION = "research-iv-spot-stress-archive-current-revalidation@1"
 PATH_NAMES = (
@@ -47,7 +49,7 @@ MAX_SUMMARY_BYTES = 16384
 
 
 def _pin(value: object) -> bool:
-    return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return is_sha256_hex(value)
 
 
 @contextmanager
@@ -88,11 +90,7 @@ def _study_metadata(value: Any) -> dict[str, Any]:
         or value.status != "computed_fixed_iv_hypothetical_spot_stress"
         or not _pin(value.evidence_fingerprint)
         or value.current_source_checked is not False
-        or any(
-            getattr(value, k) is not False
-            for k in DENIAL_FLAGS
-            if k != "atomic_cross_database_snapshot_asserted"
-        )
+        or any(getattr(value, k) is not False for k in DENIAL_FLAGS if k != "atomic_cross_database_snapshot_asserted")
         or any(getattr(value, k) is not None for k in NULL_FIELDS)
     ):
         raise ValueError("CURRENT_STRESS_INSPECTION_STUDY_METADATA_CONTRACT")
@@ -129,10 +127,7 @@ def _summary(result: Any, record_pin: str, fingerprint: str) -> tuple[str, int]:
         or any(getattr(result, k) is not None for k in NULL_FIELDS)
         or type(result.reason_codes) is not tuple
         or not 1 <= len(result.reason_codes) <= 16
-        or any(
-            type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None
-            for c in result.reason_codes
-        )
+        or any(type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in result.reason_codes)
         or len(set(result.reason_codes)) != len(result.reason_codes)
     ):
         raise ValueError("CURRENT_STRESS_INSPECTION_RESULT_CONTRACT")
@@ -178,7 +173,7 @@ def _summary(result: Any, record_pin: str, fingerprint: str) -> tuple[str, int]:
         **{k: getattr(result, k) for k in (*OBSERVATION_FLAGS, *DENIAL_FLAGS)},
         **dict.fromkeys(NULL_FIELDS),
     )
-    raw = json.dumps(output, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    raw = canonical_hash_bytes(output).decode("utf-8")
     if len(raw.encode()) > MAX_SUMMARY_BYTES:
         raise ValueError("CURRENT_STRESS_INSPECTION_SUMMARY_BYTE_LIMIT")
     return raw, 0 if positive else 2
@@ -193,9 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
     if not _pin(args.stress_record_id_pin) or not _pin(args.recording_fingerprint):
-        parser.error(
-            "Exact lowercase reviewed stress-record ID and full recording fingerprint required"
-        )
+        parser.error("Exact lowercase reviewed stress-record ID and full recording fingerprint required")
     paths = tuple(getattr(args, name.replace("-", "_")) for name in PATH_NAMES)
     if any(not 0 < len(p) <= 4096 or any(ord(c) < 32 for c in p) for p in paths):
         parser.error("Bounded nonempty literal database paths required")

@@ -9,6 +9,9 @@ from typing import Any
 from nse_quant.data_platform import legacy_silver_common as common
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as CODEC_VERSION,
 )
@@ -58,7 +61,7 @@ def _document(payload: bytes) -> dict[str, Any]:
     if not isinstance(payload, bytes) or not payload:
         raise Rejected("SNAPSHOT_BYTES_REQUIRED")
     try:
-        document = json.loads(payload)
+        document = loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise Rejected("MALFORMED_SNAPSHOT") from exc
     return document
@@ -199,7 +202,7 @@ def read_recording_bytes(
         raw = bytes(row[6])
         document = replay_snapshot(raw, expected_snapshot_id=snapshot_id)
         try:
-            envelope = json.loads(row[10])
+            envelope = loads(row[10])
             envelope_received_at = datetime.fromisoformat(envelope["received_at"])
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise Rejected("NATIVE_SNAPSHOT_ENVELOPE_MISMATCH") from exc
@@ -211,7 +214,8 @@ def read_recording_bytes(
             or row[7:10] != (snapshot_id, CODEC_VERSION, row[9])
             or row[11] != scope
             or not isinstance(envelope, dict)
-            or set(envelope) != {
+            or set(envelope)
+            != {
                 "envelope_version",
                 "source",
                 "capture_session_id",
@@ -224,7 +228,8 @@ def read_recording_bytes(
                 "provider_event_id",
                 "instrument_ref",
             }
-            or envelope != {
+            or envelope
+            != {
                 "envelope_version": 1,
                 "source": SOURCE,
                 "capture_session_id": scope,

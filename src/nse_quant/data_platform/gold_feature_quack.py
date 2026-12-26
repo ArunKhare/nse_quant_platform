@@ -7,8 +7,6 @@ or operational database and never asserts decision eligibility.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import re
 import threading
@@ -20,6 +18,11 @@ from nse_quant.data_platform.decision_eligibility import (
     validate_decision_eligibility,
 )
 from nse_quant.data_platform.gold_feature_retrieval import retrieve_gold_feature
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 from nse_quant.market_data.quack_snapshot_boundary import (
     GOLD_FEATURE_READ_SQL,
     QuackSnapshotSession,
@@ -53,9 +56,7 @@ BRONZE_PIN_KEYS = frozenset(
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _strict_json(raw: str) -> Any:
@@ -70,7 +71,7 @@ def _strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("GOLD_FEATURE_NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _pin(value: object) -> bool:
@@ -90,10 +91,7 @@ def validate_gold_feature_receipt(receipt: object) -> tuple[dict[str, Any], byte
     """Validate the exact retrieval receipt before it enters the serving slot."""
     if not isinstance(receipt, dict) or set(receipt) != RECEIPT_KEYS:
         raise ValueError("GOLD_FEATURE_RECEIPT_SCHEMA_MISMATCH")
-    if (
-        receipt["status"] != "FEATURE_AVAILABLE"
-        or not _pin(receipt["bundle_sha256"])
-    ):
+    if receipt["status"] != "FEATURE_AVAILABLE" or not _pin(receipt["bundle_sha256"]):
         raise ValueError("GOLD_FEATURE_RECEIPT_NOT_SERVABLE")
     try:
         validate_decision_eligibility(
@@ -156,7 +154,7 @@ def validate_gold_feature_receipt(receipt: object) -> tuple[dict[str, Any], byte
     available_at = _aware(bundle["available_at"])
     if available_at > as_of:
         raise ValueError("GOLD_FEATURE_NOT_AVAILABLE_AS_OF")
-    if hashlib.sha256(_canonical(bundle)).hexdigest() != receipt["bundle_sha256"]:
+    if sha256_hex(_canonical(bundle)) != receipt["bundle_sha256"]:
         raise ValueError("GOLD_FEATURE_BUNDLE_HASH_MISMATCH")
     raw = _canonical(receipt)
     if len(raw) > MAX_RECEIPT_BYTES:
@@ -181,13 +179,10 @@ class GoldFeatureSnapshotPublisher:
     def initialize(self) -> None:
         self._owned()
         self._connection.execute(
-            "CREATE TABLE gold_feature_snapshot_slot "
-            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+            "CREATE TABLE gold_feature_snapshot_slot (slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
         )
 
-    def publish_from_gold(
-        self, gold: Any, *, underlying: str, as_of: datetime
-    ) -> str:
+    def publish_from_gold(self, gold: Any, *, underlying: str, as_of: datetime) -> str:
         """Retrieve and serve a verified point-in-time bundle from the Gold owner."""
         self._owned()
         receipt = retrieve_gold_feature(gold, underlying=underlying, as_of=as_of)
@@ -203,9 +198,7 @@ class GoldFeatureSnapshotPublisher:
         self._connection.execute("BEGIN TRANSACTION")
         try:
             self._connection.execute("DELETE FROM gold_feature_snapshot_slot")
-            self._connection.execute(
-                "INSERT INTO gold_feature_snapshot_slot VALUES (1, ?)", [payload]
-            )
+            self._connection.execute("INSERT INTO gold_feature_snapshot_slot VALUES (1, ?)", [payload])
             rows = self._connection.execute(GOLD_FEATURE_READ_SQL).fetchmany(2)
             if len(rows) != 1 or rows[0][0] != payload:
                 raise ValueError("GOLD_FEATURE_SNAPSHOT_READBACK_MISMATCH")
@@ -213,7 +206,7 @@ class GoldFeatureSnapshotPublisher:
         except BaseException:
             self._connection.execute("ROLLBACK")
             raise
-        return hashlib.sha256(_canonical(bundle)).hexdigest()
+        return sha256_hex(_canonical(bundle))
 
 
 def serve_gold_feature_snapshot(

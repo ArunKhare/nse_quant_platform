@@ -9,34 +9,23 @@ POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes as _canonical,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as _sha,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
 VERSION = "native-authoritative-identity-time-boundary@1"
 COMMAND = "validate.native_authoritative_identity_time_boundary@1"
 MAX_DOCUMENT_BYTES = 262_144
 AUTHORITATIVE_REQUIREMENT = "authoritative_identity_and_time"
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _required(document: dict[str, Any], key: str) -> object:

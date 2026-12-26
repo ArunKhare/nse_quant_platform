@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "research-iv-bundle-archive-record@1"
 ASSEMBLY_VERSION = "native-research-iv-bundle-assembly@1"
@@ -68,7 +72,7 @@ def canonical(value: object) -> str:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -92,7 +96,7 @@ def checked(raw: str, limit: int) -> Any:
     if type(raw) is not str or not 0 < len(raw.encode()) <= limit:
         raise ValueError("IV_BUNDLE_ARCHIVE_BYTE_LIMIT")
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
+        value = loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
         if canonical(value) != raw:
             raise ValueError("IV_BUNDLE_ARCHIVE_CANONICAL_BYTES_REQUIRED")
     except (UnicodeError, RecursionError, OverflowError, json.JSONDecodeError):
@@ -159,8 +163,7 @@ def result_value(raw: str, requests_json: str) -> dict[str, Any]:
                 or set(observed) != REVALIDATION_FIELDS
                 or observed["version"] != "research-iv-current-source-revalidation@1"
                 or observed["build_id"] != request["build_id"]
-                or observed["expected_archive_fingerprint"]
-                != request["expected_archive_fingerprint"]
+                or observed["expected_archive_fingerprint"] != request["expected_archive_fingerprint"]
                 or observed["status"] not in ("review_required", "matched_current_research_iv")
                 or observed["canonical_contract_id"] is not None
                 or any(observed[key] is not False for key in FLAGS & REVALIDATION_FIELDS)

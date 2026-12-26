@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform.json_codec import canonical_hash_str
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.kite_decoder import DECODER_VERSION, DecodedFrame, decode
 
 READER_VERSION = "kite-frame-consumer@1"
@@ -28,7 +30,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _valid_hash(value: object) -> bool:
@@ -54,7 +56,7 @@ def _strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _instant(value: object) -> str:
@@ -147,7 +149,7 @@ def read_kite_frame(
     if job != (
         "normalize.kite_binary@1",
         "sha256:" + revision_id,
-        hashlib.sha256(DECODER_VERSION.encode()).hexdigest(),
+        sha256_hex(DECODER_VERSION.encode()),
     ) or state != ("SUCCEEDED",):
         return blocked("NORMALIZATION_AUDIT_NOT_VERIFIED")
     if row[8] is None:
@@ -199,8 +201,8 @@ def read_kite_frame(
             type(envelope["envelope_version"]) is not int
             or envelope["envelope_version"] != 1
             or _canonical(envelope) != source[2]
-            or hashlib.sha256(source[2].encode()).hexdigest() != envelope_hash
-            or hashlib.sha256(payload).hexdigest() != payload_hash
+            or sha256_hex(source[2].encode()) != envelope_hash
+            or sha256_hex(payload) != payload_hash
             or source[1] != payload_hash
             or envelope["payload_hash"] != payload_hash
             or _hash([envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]) != event_id

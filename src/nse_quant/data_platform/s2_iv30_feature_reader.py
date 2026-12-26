@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from nse_quant.analytics import s2_iv30_features as kernel
 from nse_quant.data_platform import s2_series_materialization as series
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 
 
 def _load(
@@ -62,7 +64,7 @@ def read_eod_feature(
     raw, rows, provenance = _load(
         reader, kind=series.EOD, observation_id=observation_id, expected_sha256=expected_sha256, as_of=as_of
     )
-    history = kernel.canonical(json.loads(raw)["content"])
+    history = kernel.canonical(loads(raw)["content"])
     result = kernel.build_eod_feature(
         history,
         expected_history_sha256=kernel.sha(history),
@@ -102,7 +104,7 @@ def read_live_feature(
         bronze=bronze,
         vix_silver=vix_silver,
     )
-    revisions = json.loads(raw)["content"]["revisions"]
+    revisions = loads(raw)["content"]["revisions"]
     samples = {revision: vix.replay_vix_silver(bronze, vix_silver, revision_id=revision) for revision in revisions}
     result = kernel.build_live_feature(samples, provenance=provenance, as_of=as_of, max_age_seconds=max_age_seconds)
     repeated, after, _ = _load(

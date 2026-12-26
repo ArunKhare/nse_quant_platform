@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.native_reference_decode import canonical, digest
 
 SOURCE = "kite_instruments_http"
@@ -39,7 +42,7 @@ def strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise GateRejected("NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 class GateRejected(ValueError):
@@ -94,8 +97,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
 
         def read(event: str, envelope: str, label: str, limit: int) -> dict[str, Any]:
             variants = conn.execute(
-                f"SELECT envelope_hash FROM {table} WHERE capture_event_id=? "
-                "ORDER BY envelope_hash LIMIT 33",
+                f"SELECT envelope_hash FROM {table} WHERE capture_event_id=? ORDER BY envelope_hash LIMIT 33",
                 [event],
             ).fetchall()
             evidence[label + "_variants"] = [v[0] for v in variants]
@@ -130,9 +132,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
                 "envelope_json",
             )
             value = dict(zip(keys, row, strict=True))
-            evidence[label + "_lineage"] = [
-                value[k] for k in ("id", "envelope", "hash", "batch", "job")
-            ]
+            evidence[label + "_lineage"] = [value[k] for k in ("id", "envelope", "hash", "batch", "job")]
             if value["payload"] is None or value["envelope_json"] is None:
                 raise GateRejected("BRONZE_RESOURCE_LIMIT")
             payload = bytes(value["payload"])
@@ -173,12 +173,8 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
                 or envelope_value["source_record_id"] != value["record"]
                 or envelope_value["payload_format"] != value["format"]
                 or envelope_value["origin_kind"] != value["origin"]
-                or instant(datetime.fromisoformat(envelope_value["received_at"]))
-                != instant(value["received"])
-                or any(
-                    envelope_value[k] is not None
-                    for k in ("exchange_ts", "provider_event_id", "instrument_ref")
-                )
+                or instant(datetime.fromisoformat(envelope_value["received_at"])) != instant(value["received"])
+                or any(envelope_value[k] is not None for k in ("exchange_ts", "provider_event_id", "instrument_ref"))
             ):
                 raise GateRejected("BRONZE_INTEGRITY_FAILURE")
             value["payload"] = payload
@@ -187,9 +183,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
             return value
 
         body = read(pins.body_capture_event_id, pins.body_envelope_hash, "body", 8_388_609)
-        metadata_row = read(
-            pins.metadata_capture_event_id, pins.metadata_envelope_hash, "metadata", 32768
-        )
+        metadata_row = read(pins.metadata_capture_event_id, pins.metadata_envelope_hash, "metadata", 32768)
         if (
             body["source"] != SOURCE
             or metadata_row["source"] != SOURCE
@@ -237,8 +231,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
             f"SELECT command_name,scope_ref,config_hash FROM {jobs} WHERE job_id=?", [body["job"]]
         ).fetchone()
         state = conn.execute(
-            f"SELECT event_index,state FROM {events} WHERE job_id=? "
-            "ORDER BY event_index DESC LIMIT 1",
+            f"SELECT event_index,state FROM {events} WHERE job_id=? ORDER BY event_index DESC LIMIT 1",
             [body["job"]],
         ).fetchone()
         evidence["acquisition_job"] = [
@@ -321,10 +314,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
             raise GateRejected("HTTP_RESPONSE_NOT_COMPLETE")
         if any(metadata[k] is not None for k in ("provider_published_at", "platform_published_at")):
             raise GateRejected("UNSUPPORTED_PUBLICATION_METADATA")
-        if (
-            metadata.get("receipt_time_semantics")
-            != "LOCAL_CAPTURE_END_NOT_EXCHANGE_OR_PUBLICATION"
-        ):
+        if metadata.get("receipt_time_semantics") != "LOCAL_CAPTURE_END_NOT_EXCHANGE_OR_PUBLICATION":
             raise GateRejected("UNSUPPORTED_RECEIPT_SEMANTICS")
         for key in (
             "request_started_at",
@@ -341,9 +331,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
         if not isinstance(selected, list) or len(selected) > 32:
             raise GateRejected("INVALID_SELECTED_HEADERS")
         if any(
-            not isinstance(p, list)
-            or len(p) != 2
-            or any(not isinstance(v, str) or len(v) > 2048 for v in p)
+            not isinstance(p, list) or len(p) != 2 or any(not isinstance(v, str) or len(v) > 2048 for v in p)
             for p in selected
         ):
             raise GateRejected("INVALID_SELECTED_HEADERS")
@@ -374,10 +362,7 @@ def inspect_reference_pair(conn: Any, pins: ReferencePins) -> PairEvidence:
             or (transfers and transfers[0].lower() != "chunked")
             or (
                 lengths
-                and (
-                    not re.fullmatch(r"[0-9]{1,20}", lengths[0].strip())
-                    or int(lengths[0]) != len(body["payload"])
-                )
+                and (not re.fullmatch(r"[0-9]{1,20}", lengths[0].strip()) or int(lengths[0]) != len(body["payload"]))
             )
         ):
             raise GateRejected("HTTP_FRAMING_NOT_VERIFIED")

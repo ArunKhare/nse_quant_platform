@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
 from nse_quant.data_platform.json_codec import (
     canonical_hash_str,
+    loads,
+)
+from nse_quant.data_platform.json_codec import (
     is_sha256_hex as pin,
+)
+from nse_quant.data_platform.json_codec import (
     sha256_hex as sha,
 )
 
@@ -51,14 +55,13 @@ def strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise StatementDocumentRejected("STATEMENT_DOCUMENT_NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _identifier(value: object, limit: int) -> bool:
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0," + str(limit - 1) + "}", value)
-        is not None
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0," + str(limit - 1) + "}", value) is not None
     )
 
 
@@ -82,10 +85,7 @@ def _fields(
         )
         or not isinstance(asset_kind, str)
         or not isinstance(assertion, str)
-        or (
-            asset_kind not in {"INDEX", "EQUITY"}
-            or assertion not in {"ASSERTED", "DISPUTED", "WITHDRAWN"}
-        )
+        or (asset_kind not in {"INDEX", "EQUITY"} or assertion not in {"ASSERTED", "DISPUTED", "WITHDRAWN"})
     ):
         raise StatementDocumentRejected("STATEMENT_DOCUMENT_FIELD_VALUES_NOT_SUPPORTED")
 

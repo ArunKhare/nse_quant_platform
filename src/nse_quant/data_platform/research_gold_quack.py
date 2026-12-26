@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import re
 import threading
 from datetime import date, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.research_gold_option_chain import (
     VERSION,
     retrieve_research_gold_option_chain,
@@ -22,9 +25,7 @@ from nse_quant.market_data.quack_snapshot_boundary import (
 )
 
 MAX_ARTIFACT_BYTES = 65 * 1024 * 1024
-RECEIPT_KEYS = frozenset(
-    {"status", "artifact", "artifact_sha256", "decision_eligibility_asserted"}
-)
+RECEIPT_KEYS = frozenset({"status", "artifact", "artifact_sha256", "decision_eligibility_asserted"})
 ARTIFACT_KEYS = frozenset(
     {
         "version",
@@ -42,13 +43,36 @@ ARTIFACT_KEYS = frozenset(
 )
 OBSERVATION_KEYS = frozenset(
     {
-        "revision_id", "source_ordinal", "bronze_snapshot_id",
-        "bronze_capture_event_id", "bronze_envelope_hash",
-        "bronze_recording_fingerprint", "bronze_source_label", "ts",
-        "underlying", "expiry", "strike", "option_type", "tradingsymbol",
-        "instrument_token", "lot_size", "spot", "ltp", "bid", "ask",
-        "volume", "oi", "iv", "delta", "gamma", "vega", "theta",
-        "quote_status", "payload_json", "quality_status", "quality_reason",
+        "revision_id",
+        "source_ordinal",
+        "bronze_snapshot_id",
+        "bronze_capture_event_id",
+        "bronze_envelope_hash",
+        "bronze_recording_fingerprint",
+        "bronze_source_label",
+        "ts",
+        "underlying",
+        "expiry",
+        "strike",
+        "option_type",
+        "tradingsymbol",
+        "instrument_token",
+        "lot_size",
+        "spot",
+        "ltp",
+        "bid",
+        "ask",
+        "volume",
+        "oi",
+        "iv",
+        "delta",
+        "gamma",
+        "vega",
+        "theta",
+        "quote_status",
+        "payload_json",
+        "quality_status",
+        "quality_reason",
         "recorded_at",
     }
 )
@@ -69,20 +93,11 @@ REVISION_KEYS = frozenset(
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and re.fullmatch(r"[a-f0-9]{64}", value) is not None
-    )
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
 def _aware(value: object) -> datetime:
@@ -118,15 +133,17 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         or not _pin(artifact["artifact_id"])
         or not isinstance(artifact["silver_revision_ids"], list)
         or not all(_pin(item) for item in artifact["silver_revision_ids"])
-        or artifact["silver_revision_ids"]
-        != sorted(set(artifact["silver_revision_ids"]))
+        or artifact["silver_revision_ids"] != sorted(set(artifact["silver_revision_ids"]))
         or not isinstance(artifact["source_revisions"], list)
         or not isinstance(artifact["observations"], list)
         or not artifact["observations"]
         or not isinstance(artifact["quality"], dict)
-        or set(artifact["quality"]) != {
-            "valid_observation_count", "quarantined_observation_count",
-            "quarantined_rows_included", "imputation_performed",
+        or set(artifact["quality"])
+        != {
+            "valid_observation_count",
+            "quarantined_observation_count",
+            "quarantined_rows_included",
+            "imputation_performed",
         }
         or type(artifact["quality"]["valid_observation_count"]) is not int
         or artifact["quality"]["valid_observation_count"] != len(artifact["observations"])
@@ -136,10 +153,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         or artifact["quality"]["quarantined_observation_count"] < 0
     ):
         raise ValueError("RESEARCH_GOLD_ARTIFACT_NOT_SERVABLE")
-    if (
-        hashlib.sha256(_canonical(artifact)).hexdigest()
-        != receipt["artifact_sha256"]
-    ):
+    if sha256_hex(_canonical(artifact)) != receipt["artifact_sha256"]:
         raise ValueError("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
     available_at = _aware(artifact["available_at"])
     try:
@@ -156,7 +170,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         "end_date": artifact["end_date"],
         "silver_revision_ids": artifact["silver_revision_ids"],
     }
-    if hashlib.sha256(_canonical(identity)).hexdigest() != artifact["artifact_id"]:
+    if sha256_hex(_canonical(identity)) != artifact["artifact_id"]:
         raise ValueError("RESEARCH_GOLD_ARTIFACT_ID_MISMATCH")
     source_revisions = artifact["source_revisions"]
     if len(source_revisions) != len(artifact["silver_revision_ids"]):
@@ -193,8 +207,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         manifest[item["revision_id"]] = item
     if (
         set(manifest) != set(artifact["silver_revision_ids"])
-        or [item["revision_id"] for item in source_revisions]
-        != artifact["silver_revision_ids"]
+        or [item["revision_id"] for item in source_revisions] != artifact["silver_revision_ids"]
         or sum(item["quarantined_count"] for item in source_revisions)
         != artifact["quality"]["quarantined_observation_count"]
     ):
@@ -214,11 +227,9 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
             observation.get("underlying") != artifact["underlying"]
             or observation.get("quality_status") != "VALID"
             or observation.get("bronze_snapshot_id") != source["bronze_snapshot_id"]
-            or observation.get("bronze_capture_event_id")
-            != source["bronze_capture_event_id"]
+            or observation.get("bronze_capture_event_id") != source["bronze_capture_event_id"]
             or observation.get("bronze_envelope_hash") != source["bronze_envelope_hash"]
-            or observation.get("bronze_recording_fingerprint")
-            != source["bronze_recording_fingerprint"]
+            or observation.get("bronze_recording_fingerprint") != source["bronze_recording_fingerprint"]
             or observation.get("bronze_source_label") != source["bronze_source_label"]
         ):
             raise ValueError("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
@@ -295,7 +306,7 @@ class ResearchGoldSnapshotPublisher:
         except BaseException:
             self._connection.execute("ROLLBACK")
             raise
-        return hashlib.sha256(_canonical(artifact)).hexdigest()
+        return sha256_hex(_canonical(artifact))
 
 
 def serve_research_gold_option_chain(
@@ -332,7 +343,7 @@ def _strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("RESEARCH_GOLD_NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def read_research_gold_option_chain_snapshot(

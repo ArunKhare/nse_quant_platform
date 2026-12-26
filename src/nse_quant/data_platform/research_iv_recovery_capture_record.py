@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "research-iv-recovery-capture-record@1"
 SERVICE_VERSION = "research-iv-stage-recovery-reconciliation@1"
@@ -56,7 +60,7 @@ def canonical(value: object) -> str:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -76,7 +80,7 @@ def decode(raw: str) -> dict[str, Any]:
     if type(raw) is not str or not 0 < len(raw.encode()) <= MAX_RECORD_BYTES:
         raise ValueError("IV_RECOVERY_CAPTURE_RECORD_BYTE_LIMIT")
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_nonfinite)
+        value = loads(raw, object_pairs_hook=_pairs, parse_constant=_nonfinite)
         if (
             type(value) is not dict
             or set(value) != {"version", "artifact_root", "plan"}
@@ -110,11 +114,7 @@ def decode(raw: str) -> dict[str, Any]:
         ):
             raise ValueError("IV_RECOVERY_CAPTURE_RESEARCH_PLAN_REQUIRED")
         reasons = plan["reason_codes"]
-        if (
-            type(reasons) is not list
-            or not 1 <= len(reasons) <= 3
-            or any(type(c) is not str for c in reasons)
-        ):
+        if type(reasons) is not list or not 1 <= len(reasons) <= 3 or any(type(c) is not str for c in reasons):
             raise ValueError("IV_RECOVERY_CAPTURE_REASONS_REQUIRED")
         negative_codes = {
             "IV_RECOVERY_EVIDENCE_CHANGED",
@@ -123,9 +123,7 @@ def decode(raw: str) -> dict[str, Any]:
         }
         positive = plan["status"] == "reconciled_retain_only"
         expected = {"IV_RECOVERY_RECONCILED_NOT_EXECUTION_AUTHORIZATION"}
-        if len(set(reasons)) != len(reasons) or not set(reasons) <= (
-            expected if positive else negative_codes
-        ):
+        if len(set(reasons)) != len(reasons) or not set(reasons) <= (expected if positive else negative_codes):
             raise ValueError("IV_RECOVERY_CAPTURE_REASON_CONTRACT")
         entries = plan["entries"]
         if type(entries) is not list or len(entries) > 256:

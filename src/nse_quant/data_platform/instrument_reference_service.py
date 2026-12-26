@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,6 +13,10 @@ from nse_quant.data_platform.instrument_reference import (
     parse_instruments,
     resolve_token,
     snapshot_json,
+)
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
 )
 
 SOURCE = "kite_instruments_offline"
@@ -60,9 +62,7 @@ def import_reference_artifact(
         ledger.initialize()
     store.verify_target()
     now = datetime.now(UTC)
-    tentative = BronzeEvent(
-        SOURCE, import_session_id, source_record_id, now, raw, FORMAT, "historical_import"
-    )
+    tentative = BronzeEvent(SOURCE, import_session_id, source_record_id, now, raw, FORMAT, "historical_import")
     variants = conn.execute(
         f"SELECT received_at,payload_hash FROM {store.object_name('event_variants')} "
         "WHERE capture_event_id=? ORDER BY ingest_sequence",
@@ -71,9 +71,7 @@ def import_reference_artifact(
     if len(variants) > 1:
         raise ValueError("RECEIPT_CONFLICT_REQUIRES_REVIEW")
     received = variants[0][0] if variants and variants[0][1] == tentative.payload_hash else now
-    event = BronzeEvent(
-        SOURCE, import_session_id, source_record_id, received, raw, FORMAT, "historical_import"
-    )
+    event = BronzeEvent(SOURCE, import_session_id, source_record_id, received, raw, FORMAT, "historical_import")
     scope = fingerprint([event.capture_event_id, event.envelope_hash, event.payload_hash])
     job = _job(ledger, "ingest.kite_instrument_artifact@1", scope, actor_id, code_revision)
     with ledger.execution(job):
@@ -134,13 +132,11 @@ def normalize_reference(
     raw = bytes(raw)
     if len(raw) > MAX_ARTIFACT_BYTES:
         raise ValueError("ARTIFACT_BYTE_LIMIT")
-    envelope = json.loads(envelope_json)
+    envelope = loads(envelope_json)
     if (
-        hashlib.sha256(raw).hexdigest() != payload_hash
-        or hashlib.sha256(envelope_json.encode()).hexdigest() != envelope_hash
-        or fingerprint(
-            [envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]
-        )
+        sha256_hex(raw) != payload_hash
+        or sha256_hex(envelope_json.encode()) != envelope_hash
+        or fingerprint([envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]])
         != capture_event_id
         or envelope.get("payload_hash") != payload_hash
         or envelope.get("source") != provider
@@ -260,16 +256,13 @@ def lookup_reference(
     raw, envelope_json = bytes(original[0]), original[1]
     if (
         len(raw) > MAX_ARTIFACT_BYTES
-        or hashlib.sha256(raw).hexdigest() != payload_hash
-        or hashlib.sha256(envelope_json.encode()).hexdigest() != envelope_hash
+        or sha256_hex(raw) != payload_hash
+        or sha256_hex(envelope_json.encode()) != envelope_hash
     ):
         raise ValueError("BRONZE_INTEGRITY_FAILURE")
-    envelope = json.loads(envelope_json)
+    envelope = loads(envelope_json)
     if (
-        fingerprint(
-            [envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]
-        )
-        != event
+        fingerprint([envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]) != event
         or envelope.get("payload_hash") != payload_hash
         or envelope.get("source") != SOURCE
         or envelope.get("payload_format") != FORMAT
@@ -279,6 +272,4 @@ def lookup_reference(
     snapshot = parse_instruments(raw)
     if snapshot_json(snapshot) != encoded:
         raise ValueError("REFERENCE_VERSION_CONTENT_MISMATCH")
-    return resolve_token(
-        snapshot, reference_revision_id=reference_revision_id, instrument_token=instrument_token
-    )
+    return resolve_token(snapshot, reference_revision_id=reference_revision_id, instrument_token=instrument_token)

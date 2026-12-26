@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -17,6 +16,10 @@ from nse_quant.data_platform.feature_bundle import (
     decode_quote_bundle,
     encode_quote_bundle,
     valid_pin,
+)
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
 )
 from nse_quant.data_platform.quote_bundle_assembly import (
     BundleAssemblyRejected,
@@ -38,7 +41,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _json(raw: str) -> Any:
@@ -53,7 +56,7 @@ def _json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_STAGE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _name(conn: Any, schema: str, table: str) -> str:
@@ -64,9 +67,7 @@ def _name(conn: Any, schema: str, table: str) -> str:
 
 
 def _paths(conn: Any) -> set[Path]:
-    return {
-        Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]
-    }
+    return {Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]}
 
 
 @dataclass(frozen=True)
@@ -103,13 +104,9 @@ def _snapshot(conn: Any, bundle_id: str) -> _Snapshot:
             is None
         )
         binding = tuple(
-            conn.execute(
-                f"SELECT version,artifact_root FROM {settings} ORDER BY version LIMIT 2"
-            ).fetchall()
+            conn.execute(f"SELECT version,artifact_root FROM {settings} ORDER BY version LIMIT 2").fetchall()
         )
-        audit_versions = tuple(
-            conn.execute(f"SELECT version FROM {versions} ORDER BY version LIMIT 2").fetchall()
-        )
+        audit_versions = tuple(conn.execute(f"SELECT version FROM {versions} ORDER BY version LIMIT 2").fetchall())
         pin = conn.execute(
             f"SELECT input_revision_id FROM {stages} WHERE build_id=?",
             [bundle_id],
@@ -208,8 +205,7 @@ def read_staged_quote_bundle(
             raise ValueError("SEPARATE_BUNDLE_STAGING_DATABASE_REQUIRED")
         all_paths.update(paths)
     if any(
-        path == artifacts.root or artifacts.root in path.parents or path in artifacts.root.parents
-        for path in all_paths
+        path == artifacts.root or artifacts.root in path.parents or path in artifacts.root.parents for path in all_paths
     ):
         raise ValueError("ARTIFACT_ROOT_MUST_BE_SEPARATE_FROM_DATABASES")
 
@@ -222,11 +218,7 @@ def read_staged_quote_bundle(
     if snap.binding != ((1, str(artifacts.root)),) or snap.audit_versions != ((1,),):
         return blocked("STAGE_SCHEMA_OR_ROOT_BINDING_NOT_VERIFIED")
     if snap.group is None:
-        return blocked(
-            "ORPHAN_ARTIFACT_REVIEW_REQUIRED"
-            if artifacts.exists(bundle_id)
-            else "STAGED_BUNDLE_NOT_FOUND"
-        )
+        return blocked("ORPHAN_ARTIFACT_REVIEW_REQUIRED" if artifacts.exists(bundle_id) else "STAGED_BUNDLE_NOT_FOUND")
     if len(snap.history) > MAX_ASSESSMENTS:
         return blocked("STAGE_HISTORY_LIMIT")
     try:
@@ -340,7 +332,7 @@ def read_staged_quote_bundle(
             bundle_id,
             str(artifacts.root),
             asdict(snap),
-            hashlib.sha256(raw).hexdigest(),
+            sha256_hex(raw),
         ]
     )
     return StagedQuoteBundleEvidence(

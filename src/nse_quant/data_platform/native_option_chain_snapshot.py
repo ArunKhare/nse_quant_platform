@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "native-option-chain-snapshot@1"
 MAX_QUOTES = 1000
@@ -52,7 +56,7 @@ def canonical(value: Any) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _aware(value: object) -> datetime:
@@ -186,7 +190,7 @@ def replay_snapshot(raw: bytes, *, expected_snapshot_id: str) -> dict[str, Any]:
     if not pin(expected_snapshot_id) or sha(raw) != expected_snapshot_id:
         raise Rejected("SNAPSHOT_HASH_MISMATCH")
     try:
-        document = json.loads(raw)
+        document = loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise Rejected("MALFORMED_SNAPSHOT") from exc
     validate_document(document.get("snapshot") if isinstance(document, dict) else None)

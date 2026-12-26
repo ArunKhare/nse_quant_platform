@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import json
 import re
 from dataclasses import dataclass
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "statement-signature-artifact@1"
 PAYLOAD_FORMAT = "statement_signature_json@1"
@@ -92,7 +95,7 @@ def parse_signature_artifact(raw: bytes) -> SignatureArtifact:
         raise SignatureArtifactRejected("SIGNATURE_ARTIFACT_MALFORMED") from None
     return SignatureArtifact(
         VERSION,
-        hashlib.sha256(raw).hexdigest(),
+        sha256_hex(raw),
         value["assertion_id"],
         value["record_id"],
         value["payload_sha256"],

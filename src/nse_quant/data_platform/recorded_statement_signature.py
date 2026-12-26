@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.identity_statement_reader import RecordedStatementContent
@@ -19,12 +22,9 @@ def check_payload_pin(payload: bytes, expected_sha256: str) -> str:
     """Bound exact original bytes before native work. No inferred format or authority."""
     if type(payload) is not bytes or not 0 < len(payload) <= 1048576:
         raise ValueError("BOUNDED_ORIGINAL_STATEMENT_BYTES_REQUIRED")
-    if (
-        not isinstance(expected_sha256, str)
-        or re.fullmatch(r"[a-f0-9]{64}", expected_sha256) is None
-    ):
+    if not isinstance(expected_sha256, str) or re.fullmatch(r"[a-f0-9]{64}", expected_sha256) is None:
         raise ValueError("EXACT_STATEMENT_PAYLOAD_SHA256_REQUIRED")
-    actual = hashlib.sha256(payload).hexdigest()
+    actual = sha256_hex(payload)
     if actual != expected_sha256:
         raise ValueError("STATEMENT_SIGNATURE_PAYLOAD_PIN_MISMATCH")
     return actual
@@ -84,9 +84,7 @@ def inspect_recorded_statement_signature(
         sha,
     )
 
-    if native.VERSION != "recorded-identity-statement-content@1" or (
-        crypto.VERSION != "pinned-statement-ed25519@1"
-    ):
+    if native.VERSION != "recorded-identity-statement-content@1" or (crypto.VERSION != "pinned-statement-ed25519@1"):
         raise ValueError("UNSUPPORTED_RECORDED_SIGNATURE_DEPENDENCY_VERSION")
     if type(request) is not kernel.UnderlyingAssertionRequest or not pin(assertion_id):
         raise ValueError("EXACT_TYPED_RECORDED_SIGNATURE_REQUEST_REQUIRED")

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from dataclasses import asdict
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import is_sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--assertion-id", required=True)
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args(argv)
-    if re.fullmatch(r"[a-f0-9]{64}", args.assertion_id) is None:
+    if not is_sha256_hex(args.assertion_id):
         parser.error("Exact assertion SHA256 pin required")
     if not args.inspect:
         print(
@@ -43,9 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(asdict(result), sort_keys=True))
         return 0 if result.registry_history_verified else 2
     except Exception:
-        print(
-            json.dumps({"status": "ERROR", "reason_code": "UNDERLYING_RECORDING_INSPECTION_FAILED"})
-        )
+        print(json.dumps({"status": "ERROR", "reason_code": "UNDERLYING_RECORDING_INSPECTION_FAILED"}))
         return 1
 
 

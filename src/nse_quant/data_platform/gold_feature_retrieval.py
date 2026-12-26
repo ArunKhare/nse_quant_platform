@@ -8,7 +8,6 @@ acquisition, or trading authority is asserted.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import datetime
 from typing import Any
@@ -18,6 +17,11 @@ import duckdb
 from nse_quant.data_platform.decision_eligibility import (
     EligibilityRejected,
     validate_decision_eligibility,
+)
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
 )
 
 FEATURE_SET = "option_chain_features@1"
@@ -42,11 +46,11 @@ class Rejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _sha(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
+    return sha256_hex(value)
 
 
 def _pin(value: object) -> bool:
@@ -173,7 +177,7 @@ def retrieve_gold_feature(
     if _sha(context) != stored_hash:
         raise Rejected("GOLD_CONTEXT_HASH_MISMATCH")
     try:
-        document = json.loads(context)
+        document = loads(context)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise Rejected("GOLD_CONTEXT_MALFORMED") from exc
 
@@ -257,7 +261,7 @@ def replay_gold_feature(
     if _sha(context) != stored_hash or context != record:
         raise Rejected("GOLD_CONTEXT_REPLAY_MISMATCH")
     try:
-        document = json.loads(context)
+        document = loads(context)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise Rejected("GOLD_CONTEXT_MALFORMED") from exc
 

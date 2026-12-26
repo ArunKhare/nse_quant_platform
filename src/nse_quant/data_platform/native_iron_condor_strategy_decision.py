@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import sha256_canonical
 from nse_quant.data_platform.native_strategy_input_coverage import (
     Rejected,
     is_sha256_hex,
@@ -153,8 +152,8 @@ def evaluate_native_strategy_decision(
         reasons.append("MINIMUM_CREDIT_NOT_POSITIVE")
 
     logger.info(
-        "Evaluated native iron-condor decision action=%s reasons=%s iv_rank=%.2f \
-            iv_rv_spread=%.4f expected_move_pct=%.4f",
+        "Evaluated native iron-condor decision action=%s reasons=%s iv_rank=%.2f "
+        "iv_rv_spread=%.4f expected_move_pct=%.4f",
         action,
         reasons,
         iv_rank,
@@ -182,4 +181,4 @@ def native_strategy_decision_fingerprint(
     outcome: dict[str, Any],
 ) -> str:
     """Return the deterministic strategy-stage decision fingerprint."""
-    return hashlib.sha256(canonical_hash_bytes(["strategy", inputs, outcome], ensure_ascii=False)).hexdigest()
+    return sha256_canonical(["strategy", inputs, outcome], ensure_ascii=False)

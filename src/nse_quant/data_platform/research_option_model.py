@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import platform
 import re
@@ -13,6 +11,8 @@ from decimal import Decimal
 import scipy
 from scipy.optimize import brentq
 from scipy.special import ndtr
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex
 
 VERSION = "research-european-bsm-iv@1"
 SIGMA_LOW = 0.000001
@@ -25,18 +25,15 @@ MAX_ITERATIONS = 256
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return canonical_hash_bytes(value)
 
 
 def _digest(value: object) -> str:
-    return hashlib.sha256(_canonical(value)).hexdigest()
+    return sha256_hex(_canonical(value))
 
 
 def decimal_input(value: str) -> float:
-    if (
-        not isinstance(value, str)
-        or re.fullmatch(r"-?(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,12})?", value) is None
-    ):
+    if not isinstance(value, str) or re.fullmatch(r"-?(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,12})?", value) is None:
         raise ValueError("BOUNDED_PLAIN_DECIMAL_SCENARIO_INPUT_REQUIRED")
     return float(Decimal(value))
 
@@ -101,8 +98,7 @@ def price_and_greeks(
     This helper does not infer economic time, instrument terms or model suitability.
     """
     if any(
-        type(x) not in (int, float) or not math.isfinite(x)
-        for x in (spot, strike, years, rate, dividend, volatility)
+        type(x) not in (int, float) or not math.isfinite(x) for x in (spot, strike, years, rate, dividend, volatility)
     ) or (
         not 1e-8 <= spot <= 1e9
         or not 1e-8 <= strike <= 1e9
@@ -115,9 +111,7 @@ def price_and_greeks(
     ):
         raise ValueError("FINITE_BOUNDED_RESEARCH_BSM_INPUTS_REQUIRED")
     root_t = math.sqrt(years)
-    d1 = (math.log(spot / strike) + (rate - dividend + volatility**2 / 2) * years) / (
-        volatility * root_t
-    )
+    d1 = (math.log(spot / strike) + (rate - dividend + volatility**2 / 2) * years) / (volatility * root_t)
     d2 = d1 - volatility * root_t
     discounted_spot = spot * math.exp(-dividend * years)
     discounted_strike = strike * math.exp(-rate * years)
@@ -134,18 +128,14 @@ def price_and_greeks(
         price = call
         delta = math.exp(-dividend * years) * float(ndtr(d1))
         theta = (
-            diffusion
-            - rate * discounted_strike * float(ndtr(d2))
-            + dividend * discounted_spot * float(ndtr(d1))
+            diffusion - rate * discounted_strike * float(ndtr(d2)) + dividend * discounted_spot * float(ndtr(d1))
         ) / 365.0
         rho = years * discounted_strike * float(ndtr(d2))
     else:
         price = put
         delta = -math.exp(-dividend * years) * float(ndtr(-d1))
         theta = (
-            diffusion
-            + rate * discounted_strike * float(ndtr(-d2))
-            - dividend * discounted_spot * float(ndtr(-d1))
+            diffusion + rate * discounted_strike * float(ndtr(-d2)) - dividend * discounted_spot * float(ndtr(-d1))
         ) / 365.0
         rho = -years * discounted_strike * float(ndtr(-d2))
     result = BsmValues(

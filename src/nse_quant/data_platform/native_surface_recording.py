@@ -12,6 +12,9 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze_owner as read_medallion_option_chain_snapshot_bronze_owner,
 )
@@ -35,7 +38,7 @@ PIN_FIELDS = {"source_label", "snapshot_id", "capture_event_id", "envelope_hash"
 
 
 def _object(raw: bytes) -> dict[str, Any]:
-    doc = json.loads(raw)
+    doc = loads(raw)
     if not isinstance(doc, dict) or common.canonical(doc) != raw:
         raise ValueError("CANONICAL_OBJECT_REQUIRED")
     return doc
@@ -161,7 +164,7 @@ def assemble(
         if set(pins) != PIN_FIELDS:
             raise ValueError("EXACT_NATIVE_SNAPSHOT_PINS_REQUIRED")
         for raw in snapshot_reader(bronze, **pins):
-            row = json.loads(raw)["stored_fields"]
+            row = loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]
             current = (row["underlying"], _clock(row["ts"]))

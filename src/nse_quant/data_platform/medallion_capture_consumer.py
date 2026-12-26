@@ -7,7 +7,6 @@ unified Medallion DuckDB for writes and imports only clean, audited, sealed sess
 from __future__ import annotations
 
 import errno
-import hashlib
 import json
 import logging
 import os
@@ -58,6 +57,9 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, BronzeReceipt, qualified_bronze_name
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_gold import (
     initialize_har_rv_gold,
@@ -133,7 +135,7 @@ _CAPTURE_COMMANDS = {
     "capture.kite_decoded_ticks@1",
     "capture.kite_source_observations@1",
 }
-_INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
+_INGEST_CONFIG_HASH = sha256_hex(b"medallion-kite-segment-ingest-v1")
 _SESSION_RETRY_BACKOFF_SECONDS = (30.0, 120.0, 600.0, 1800.0)
 _OPEN_CAPTURE_SESSION_LOG_INTERVAL_SECONDS = 30.0
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
@@ -458,7 +460,7 @@ class MedallionCaptureConsumer:
             raise CaptureFailure("Capture segment became a symlink after verification")
         with segment.path.open("rb") as handle:
             raw = handle.read(8_388_609)
-        if len(raw) > 8_388_608 or hashlib.sha256(raw).hexdigest() != segment.sha256:
+        if len(raw) > 8_388_608 or sha256_hex(raw) != segment.sha256:
             raise CaptureFailure("Capture segment changed after verification")
         events = parse_events(raw)
         if len(events) != segment.records:
@@ -503,7 +505,7 @@ class MedallionCaptureConsumer:
                 raise CaptureFailure("Symlinked acknowledgement is not accepted")
             raw = ack_path.read_bytes()
             ack = orjson.loads(raw)
-            ack_sha256 = hashlib.sha256(raw).hexdigest()
+            ack_sha256 = sha256_hex(raw)
             preserved.append(
                 {
                     "file": ack_path.name,
@@ -652,7 +654,7 @@ class MedallionCaptureConsumer:
             "sha256": segment.sha256,
         }
         segment_bytes = orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
-        expected_scope = "sha256:" + hashlib.sha256(segment_bytes).hexdigest()
+        expected_scope = "sha256:" + sha256_hex(segment_bytes)
         if command_name != "medallion.ingest_kite_segment@1" or scope_ref != expected_scope:
             raise CaptureFailure("CAPTURE_SEGMENT_AUDIT_RECEIPT_INVALID")
         if audit_state != "SUCCEEDED":
@@ -756,7 +758,7 @@ class MedallionCaptureConsumer:
             "sha256": segment.sha256,
         }
         segment_bytes = orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
-        expected_scope = "sha256:" + hashlib.sha256(segment_bytes).hexdigest()
+        expected_scope = "sha256:" + sha256_hex(segment_bytes)
         audit = conn.execute(
             """
             SELECT j.command_name, j.scope_ref,
@@ -817,7 +819,7 @@ class MedallionCaptureConsumer:
             "code_revision": self.code_revision,
         }
         plan_bytes = orjson.dumps(plan, option=orjson.OPT_SORT_KEYS)
-        plan_hash = hashlib.sha256(plan_bytes).hexdigest()
+        plan_hash = sha256_hex(plan_bytes)
         manifests.put(plan_bytes)
         parent = ledger.plan_job(
             command_name="medallion.ingest_kite_session@1",
@@ -920,7 +922,7 @@ class MedallionCaptureConsumer:
                         child = ledger.plan_job(
                             command_name="medallion.ingest_kite_segment@1",
                             actor_id=self.actor,
-                            scope_ref="sha256:" + hashlib.sha256(segment_bytes).hexdigest(),
+                            scope_ref="sha256:" + sha256_hex(segment_bytes),
                             code_revision=self.code_revision,
                             parent_job_id=parent,
                             config_hash=_INGEST_CONFIG_HASH,
@@ -3649,9 +3651,9 @@ class MedallionCaptureConsumer:
             "artifact_sha256": {key: value[1] for key, value in artifacts.items()},
             "policy": policy,
         }
-        observation_id = hashlib.sha256(
+        observation_id = sha256_hex(
             json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-        ).hexdigest()
+        )
         receipt = native_surface_recording.persist_medallion(
             conn,
             observation_id=observation_id,
@@ -4023,10 +4025,10 @@ class MedallionCaptureConsumer:
                     )
                     if freshness_assessment is not None:
                         assert freshness_settings is not None
-                        audit_id = hashlib.sha256(
+                        audit_id = sha256_hex(
                             f"{symbol}|{captured_at.isoformat()}|"
                             f"{freshness_assessment['policy_sha256']}|{pin_document}".encode()
-                        ).hexdigest()
+                        )
                         conn.execute(
                             """
                             INSERT INTO medallion_audit.decision_context_freshness_audit
@@ -4132,10 +4134,10 @@ class MedallionCaptureConsumer:
             )
             if freshness_assessment is not None:
                 assert freshness_settings is not None
-                audit_id = hashlib.sha256(
+                audit_id = sha256_hex(
                     f"{symbol}|{captured_at.isoformat()}|"
                     f"{freshness_assessment['policy_sha256']}|{pin_document}".encode()
-                ).hexdigest()
+                )
                 conn.execute(
                     """
                     INSERT INTO medallion_audit.decision_context_freshness_audit
@@ -4276,7 +4278,7 @@ class MedallionCaptureConsumer:
                 separators=(",", ":"),
                 allow_nan=False,
             )
-            coverage_id = hashlib.sha256(document.encode("utf-8")).hexdigest()
+            coverage_id = sha256_hex(document.encode("utf-8"))
             conn.execute("BEGIN TRANSACTION")
             try:
                 conn.execute(

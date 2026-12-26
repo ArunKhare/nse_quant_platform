@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import platform
@@ -10,6 +9,10 @@ import re
 from dataclasses import asdict, dataclass, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import TYPE_CHECKING
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.research_iv_spot_vol_surface import ResearchIvSpotVolSurface
@@ -71,9 +74,7 @@ def decompose_vega_residual(
         for v in (base_volatility, shifted_volatility)
     ):
         raise ValueError("JOINT_ATTRIBUTION_BOUNDED_FLOAT_SIGMAS_REQUIRED")
-    with localcontext(
-        Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-    ):
+    with localcontext(Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
         change = Decimal.from_float(shifted_volatility) - Decimal.from_float(base_volatility)
         text = format(change, "f")
     dsigma = float(change)
@@ -204,22 +205,15 @@ def attribute_research_iv_spot_vol_surface(
     if not 0 < len(raw) <= surface_api.MAX_SURFACE_BYTES:
         raise ValueError("JOINT_ATTRIBUTION_SOURCE_BYTE_LIMIT")
     unsigned = surface_api.canonical(asdict(replace(surface, evidence_fingerprint="")))
-    if hashlib.sha256(unsigned).hexdigest() != surface.evidence_fingerprint:
+    if sha256_hex(unsigned) != surface.evidence_fingerprint:
         raise ValueError("JOINT_ATTRIBUTION_SOURCE_FINGERPRINT_MISMATCH")
-    if (
-        type(surface.base_volatility) is not float
-        or surface.base_volatility_hex != surface.base_volatility.hex()
-    ):
+    if type(surface.base_volatility) is not float or surface.base_volatility_hex != surface.base_volatility.hex():
         raise ValueError("JOINT_ATTRIBUTION_BASE_SIGMA_BITS_REQUIRED")
     columns: dict[int, surface_api.SurfaceVolColumn] = {}
     for column, shift in zip(surface.columns, vols, strict=True):
-        if (
-            type(column) is not surface_api.SurfaceVolColumn
-            or column.volatility
-            != surface_api.shifted_volatility(
-                surface.base_volatility,
-                shift,
-            )
+        if type(column) is not surface_api.SurfaceVolColumn or column.volatility != surface_api.shifted_volatility(
+            surface.base_volatility,
+            shift,
         ):
             raise ValueError("JOINT_ATTRIBUTION_EXACT_VOLATILITY_AXIS_REQUIRED")
         columns[shift] = column
@@ -235,9 +229,7 @@ def attribute_research_iv_spot_vol_surface(
             or cell.full_model_price_change != cell.values.price - surface.baseline.price
         ):
             raise ValueError("JOINT_ATTRIBUTION_COMPLETE_CELL_SCOPE_REQUIRED")
-        with localcontext(
-            Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-        ):
+        with localcontext(Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
             expected_spot = spot_api.shocked_spot_decimal(surface.spot_decimal, cell.spot_shock_bps)
             nominal = format(Decimal(cell.vol_shift_bps) / Decimal(10000), "f")
         if cell.shocked_spot_decimal != expected_spot:
@@ -256,21 +248,19 @@ def attribute_research_iv_spot_vol_surface(
             spot_taylor_price_change=spot.delta_gamma_approximation,
             full_model_price_change=cell.full_model_price_change,
         )
-        attributed.append(
-            JointAttributionCell(cell.spot_shock_bps, cell.vol_shift_bps, nominal, spot, joint)
-        )
+        attributed.append(JointAttributionCell(cell.spot_shock_bps, cell.vol_shift_bps, nominal, spot, joint))
     result = ResearchIvJointAttribution(
         VERSION,
         METHOD,
         surface.evidence_fingerprint,
-        hashlib.sha256(raw).hexdigest(),
+        sha256_hex(raw),
         surface.scipy_version,
         surface.python_version,
         platform.python_version(),
         tuple(attributed),
         "",
     )
-    fingerprint = hashlib.sha256(canonical(asdict(result))).hexdigest()
+    fingerprint = sha256_hex(canonical(asdict(result)))
     result = replace(result, evidence_fingerprint=fingerprint)
     if len(canonical(asdict(result))) > MAX_ATTRIBUTION_BYTES:
         raise ValueError("JOINT_ATTRIBUTION_RESULT_BYTE_LIMIT")

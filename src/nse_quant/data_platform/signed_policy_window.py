@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.policy_window import (
     PolicyPosition,
     PolicyWindowCheck,
@@ -94,7 +97,7 @@ def inspect_signed_policy_window(
         )
         observations.append(result)
         # Only project AFTER the actual whole canonical signed document validated.
-        value = json.loads(item.policy_bytes)
+        value = loads(item.policy_bytes)
         entries.append(
             PolicyWindowEntry(
                 result.policy_id,
@@ -102,13 +105,13 @@ def inspect_signed_policy_window(
                 tuple(value["denied_keys"]),
             )
         )
-        signature_pins.append(hashlib.sha256(item.policy_signature).hexdigest())
+        signature_pins.append(sha256_hex(item.policy_signature))
     checked = check_policy_window(tuple(entries), anchor=anchor, tip=tip)
     reasons = list(checked.reason_codes) if not checked.window_constraints_satisfied else []
     if not observations[-1].supplied_policy_permits_scope:
         reasons.append("POLICY_WINDOW_TIP_DOES_NOT_PERMIT_EXACT_SCOPE")
     complete = not reasons
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         json.dumps(
             [
                 VERSION,
@@ -122,7 +125,7 @@ def inspect_signed_policy_window(
             separators=(",", ":"),
             allow_nan=False,
         ).encode()
-    ).hexdigest()
+    )
     return SignedPolicyWindow(
         VERSION,
         "signed_observed_window_constraints_satisfied" if complete else "review_required",

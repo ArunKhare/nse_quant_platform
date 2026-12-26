@@ -7,7 +7,6 @@ journals and remains the only DuckDB writer.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import time
@@ -23,6 +22,7 @@ from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     iter_historical_candle_ranges,
 )
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.market_data.provider_registry import (
     HistoricalCandleProvider,
     MarketDataProviderRegistry,
@@ -50,7 +50,7 @@ class HistoricalPartition:
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
         }
-        return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        return sha256_hex(json.dumps(identity, sort_keys=True).encode())
 
 
 def _write_checkpoint(path: Path, state: dict[str, object]) -> None:

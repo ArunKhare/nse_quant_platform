@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import platform
 import re
@@ -13,6 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.data_platform import native_strategy_requirements as requirements
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "native-iron-condor-prestrategy-refusal@1"
 MAX_BYTES = 8388608
@@ -36,7 +39,7 @@ def canonical(value: object) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -99,9 +102,7 @@ class RefusalRequest:
             or re.fullmatch(r"[a-f0-9]{40}", self.reviewed_code_revision) is None
             or type(self.kill_switch) is not str
             or self.kill_switch not in ("ACTIVE", "INACTIVE", "UNKNOWN")
-            or any(
-                type(x) is not bool for x in (self.live_requested, self.dry_run, self.paper_only)
-            )
+            or any(type(x) is not bool for x in (self.live_requested, self.dry_run, self.paper_only))
         ):
             raise NativeDecisionRejected("EXACT_NATIVE_REFUSAL_REQUEST_REQUIRED")
         clock(self.knowledge_cutoff)
@@ -149,9 +150,7 @@ def runtime_context() -> dict[str, object]:
 def _early(request: dict[str, Any]) -> tuple[str, tuple[str, ...]] | None:
     if request["kill_switch"] != "INACTIVE":
         return "kill_switch", (
-            "KILL_SWITCH_ACTIVE"
-            if request["kill_switch"] == "ACTIVE"
-            else "KILL_SWITCH_STATE_UNKNOWN",
+            "KILL_SWITCH_ACTIVE" if request["kill_switch"] == "ACTIVE" else "KILL_SWITCH_STATE_UNKNOWN",
         )
     if request["live_requested"]:
         return "safety_boundary", ("LIVE_EXECUTION_DISABLED",)
@@ -191,10 +190,7 @@ def _evaluate(frozen: dict[str, Any]) -> dict[str, object]:
         not isinstance(receipts, list)
         or len(receipts) not in (0, 2)
         or any(
-            type(x) is not str
-            or len(x) > MAX_BYTES
-            or len(x) % 2
-            or re.fullmatch(r"[a-f0-9]+", x) is None
+            type(x) is not str or len(x) > MAX_BYTES or len(x) % 2 or re.fullmatch(r"[a-f0-9]+", x) is None
             for x in receipts
         )
     ):
@@ -221,7 +217,7 @@ def _evaluate(frozen: dict[str, Any]) -> dict[str, object]:
         for text in receipts:
             raw = bytes.fromhex(text)
             value = policy.replay_admission_receipt(raw, expected_receipt_id=sha(raw))
-            inner = json.loads(value.frozen_input_json)
+            inner = loads(value.frozen_input_json)
             if (
                 value.policy_version != "research-publication-admission@1"
                 or value.publication_id != doc["publication_id"]
@@ -237,10 +233,7 @@ def _evaluate(frozen: dict[str, Any]) -> dict[str, object]:
         failed_stage, observed = "publication_admission", True
         if receipts[0] != receipts[1]:
             reasons = ("ADMISSION_FULL_OBSERVATION_DRIFT",)
-        elif (
-            replayed[0].source_evidence_fingerprint
-            != doc["expected_publication_evidence_fingerprint"]
-        ):
+        elif replayed[0].source_evidence_fingerprint != doc["expected_publication_evidence_fingerprint"]:
             reasons = ("REVIEWED_PUBLICATION_EVIDENCE_PIN_MISMATCH",)
         elif replayed[0].status != "REJECTED":
             raise NativeDecisionRejected("NO_SUPPORTED_POSITIVE_NATIVE_DECISION_CONTRACT")
@@ -338,9 +331,7 @@ def replay_refusal_entry(raw: bytes, *, expected_decision_id: str) -> dict[str, 
         raise NativeDecisionRejected("DECISION_ENTRY_SCHEMA")
     if not isinstance(value["frozen_input"], dict):
         raise NativeDecisionRejected("DECISION_FROZEN_INPUT_SCHEMA")
-    rebuilt = dict(
-        version=VERSION, frozen_input=value["frozen_input"], result=_evaluate(value["frozen_input"])
-    )
+    rebuilt = dict(version=VERSION, frozen_input=value["frozen_input"], result=_evaluate(value["frozen_input"]))
     if canonical(rebuilt) != raw:
         raise NativeDecisionRejected("DECISION_COMPLETE_REPLAY_MISMATCH")
     return value

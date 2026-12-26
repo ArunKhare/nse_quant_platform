@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.kite_decoder import DECODER_VERSION
 from nse_quant.data_platform.packet_association_reader import (
     READER_VERSION,
@@ -35,7 +35,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 DEFINITION_FINGERPRINT = _hash(DEFINITION)

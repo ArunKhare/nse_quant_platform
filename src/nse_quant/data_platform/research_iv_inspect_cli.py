@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from contextlib import ExitStack
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import is_sha256_hex
 
 SOURCE_NAMES = (
     "bronze-db",
@@ -25,10 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--archive-fingerprint", required=True)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
-    if any(
-        re.fullmatch(r"[a-f0-9]{64}", value) is None
-        for value in (args.build_id_pin, args.archive_fingerprint)
-    ):
+    if not all(is_sha256_hex(value) for value in (args.build_id_pin, args.archive_fingerprint)):
         parser.error("Exact lowercase build and reviewed archive fingerprint pins required")
     paths = [getattr(args, name.replace("-", "_")) for name in SOURCE_NAMES]
     if not args.execute:

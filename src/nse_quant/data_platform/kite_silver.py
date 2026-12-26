@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.json_codec import canonical_hash_str, loads
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.kite_decoder import DECODER_VERSION, decode
 
 
@@ -22,7 +25,7 @@ def canonical(value: object) -> str:
 
 
 def digest(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
+    return sha256_hex(value)
 
 
 def name(conn: Any, schema: str, table: str) -> str:

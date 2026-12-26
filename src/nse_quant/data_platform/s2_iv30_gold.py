@@ -7,7 +7,6 @@ No publication, decision-loop wiring, model-suitability claim or trading authori
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -18,6 +17,10 @@ from typing import Any
 from nse_quant.data_platform import s2_iv30_feature_reader as feature_reader
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "s2-india-vix-iv30-gold-candidates@1"
 FEATURE_VERSION = "s2-observational-iv30-features@1"
@@ -52,7 +55,7 @@ def canonical(value: Any) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -97,16 +100,14 @@ def _actor(actor_id: str, code_revision: str) -> None:
 
 def _name(conn: Any, table: str, schema: str = "gold") -> str:
     catalog = conn.execute("SELECT current_database()").fetchone()[0]
-    return ".".join(
-        '"' + part.replace('"', '""') + '"' for part in (catalog, schema, table)
-    )
+    return ".".join('"' + part.replace('"', '""') + '"' for part in (catalog, schema, table))
 
 
 def _validate_feature(raw: bytes, *, as_of: str) -> dict[str, Any]:
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_FEATURE_BYTES:
         raise ValueError("S2_GOLD_FEATURE_BYTE_BOUND")
     try:
-        feature = json.loads(raw)
+        feature = loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("S2_GOLD_FEATURE_MALFORMED") from exc
     if type(feature) is not dict or canonical(feature) != raw:
@@ -182,8 +183,7 @@ def initialize(gold: Any, *, actor_id: str, code_revision: str) -> None:
     _actor(actor_id, code_revision)
     _path(gold, readonly=False)
     inventory = gold.execute(
-        "SELECT table_schema,table_name FROM information_schema.tables "
-        "WHERE table_catalog=current_database() LIMIT 20"
+        "SELECT table_schema,table_name FROM information_schema.tables WHERE table_catalog=current_database() LIMIT 20"
     ).fetchall()
     if inventory:
         raise ValueError("S2_GOLD_EMPTY_DEDICATED_STORE_REQUIRED")
@@ -192,10 +192,7 @@ def initialize(gold: Any, *, actor_id: str, code_revision: str) -> None:
     gold.execute("BEGIN TRANSACTION")
     try:
         gold.execute("CREATE SCHEMA gold")
-        gold.execute(
-            f"CREATE TABLE {_name(gold, 'schema_versions')} "
-            "(version INTEGER PRIMARY KEY)"
-        )
+        gold.execute(f"CREATE TABLE {_name(gold, 'schema_versions')} (version INTEGER PRIMARY KEY)")
         gold.execute(f"INSERT INTO {_name(gold, 'schema_versions')} VALUES (?)", [SCHEMA_VERSION])
         gold.execute(
             f"CREATE TABLE {_name(gold, DEFINITIONS)} ("
@@ -225,12 +222,8 @@ def initialize(gold: Any, *, actor_id: str, code_revision: str) -> None:
 
 
 def _verify_store(gold: Any, *, require_definition: bool = False) -> None:
-    expected_inventory = {
-        ("gold", table_name)
-        for table_name in ("schema_versions", DEFINITIONS, TABLE, ATTEMPTS)
-    } | {
-        ("medallion_audit", name)
-        for name in ("schema_versions", "dataset_contracts", "jobs", "job_events")
+    expected_inventory = {("gold", table_name) for table_name in ("schema_versions", DEFINITIONS, TABLE, ATTEMPTS)} | {
+        ("medallion_audit", name) for name in ("schema_versions", "dataset_contracts", "jobs", "job_events")
     }
     inventory = {
         (row[0], row[1])
@@ -245,8 +238,17 @@ def _verify_store(gold: Any, *, require_definition: bool = False) -> None:
         "schema_versions": ("version",),
         DEFINITIONS: ("version", "definition", "definition_sha256", "recorded_at", "first_job_id"),
         TABLE: (
-            "build_id", "input_revision_id", "feature_version", "status", "reason_code",
-            "feature_sha256", "feature_json", "event_ts", "published_at", "recorded_at", "first_job_id",
+            "build_id",
+            "input_revision_id",
+            "feature_version",
+            "status",
+            "reason_code",
+            "feature_sha256",
+            "feature_json",
+            "event_ts",
+            "published_at",
+            "recorded_at",
+            "first_job_id",
         ),
         ATTEMPTS: ("job_id", "build_id", "recorded_at"),
     }
@@ -259,13 +261,9 @@ def _verify_store(gold: Any, *, require_definition: bool = False) -> None:
         ).fetchall()
         if tuple(item[0] for item in actual) != columns:
             raise ValueError("S2_GOLD_COLUMN_DRIFT")
-    if gold.execute(f"SELECT version FROM {_name(gold, 'schema_versions')} LIMIT 2").fetchall() != [
-        (SCHEMA_VERSION,)
-    ]:
+    if gold.execute(f"SELECT version FROM {_name(gold, 'schema_versions')} LIMIT 2").fetchall() != [(SCHEMA_VERSION,)]:
         raise ValueError("S2_GOLD_SCHEMA_VERSION_MISMATCH")
-    definition = gold.execute(
-        f"SELECT definition,definition_sha256 FROM {_name(gold, DEFINITIONS)} LIMIT 2"
-    ).fetchall()
+    definition = gold.execute(f"SELECT definition,definition_sha256 FROM {_name(gold, DEFINITIONS)} LIMIT 2").fetchall()
     expected = canonical(DEFINITION)
     if len(definition) > 1 or (definition and definition != [(expected, sha(expected))]):
         raise ValueError("S2_GOLD_DEFINITION_DRIFT")
@@ -347,9 +345,7 @@ def persist_live_candidate(
     with ledger.execution(job):
         gold.execute("BEGIN TRANSACTION")
         try:
-            definition = gold.execute(
-                f"SELECT definition,definition_sha256 FROM {definitions} LIMIT 2"
-            ).fetchall()
+            definition = gold.execute(f"SELECT definition,definition_sha256 FROM {definitions} LIMIT 2").fetchall()
             expected_definition = (canonical(DEFINITION), sha(canonical(DEFINITION)))
             if not definition:
                 gold.execute(

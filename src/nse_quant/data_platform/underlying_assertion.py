@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "underlying-identity-assertion@1"
 MAX_ARTIFACT_BYTES = 1048576
@@ -26,7 +30,7 @@ def canonical(value: object) -> str:
 
 
 def digest(value: object) -> str:
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return sha256_hex(canonical(value).encode())
 
 
 DEFINITION_FINGERPRINT = digest(DEFINITION)
@@ -48,7 +52,7 @@ def strict_json(raw: str) -> Any:
     def invalid(_text: str) -> Any:
         raise ValueError("NONFINITE_ASSERTION_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 @dataclass(frozen=True)
@@ -82,9 +86,7 @@ class UnderlyingAssertionRequest:
             "WITHDRAWN",
         }:
             raise ValueError("UNSUPPORTED_UNDERLYING_ASSERTION_KIND")
-        if not isinstance(self.rationale_code, str) or not re.fullmatch(
-            r"[A-Z0-9_]{1,64}", self.rationale_code
-        ):
+        if not isinstance(self.rationale_code, str) or not re.fullmatch(r"[A-Z0-9_]{1,64}", self.rationale_code):
             raise ValueError("BOUNDED_ASSERTION_REASON_CODE_REQUIRED")
         if not all(
             pin(x)
@@ -124,19 +126,14 @@ def make_underlying_assertion(request: UnderlyingAssertionRequest) -> Underlying
         raise TypeError("TYPED_UNDERLYING_ASSERTION_REQUEST_REQUIRED")
     checked = UnderlyingAssertionRequest(**asdict(request))
     scope = digest([VERSION, checked.namespace, checked.external_id, checked.asset_kind])
-    value = UnderlyingAssertion(
-        "", VERSION, DEFINITION_FINGERPRINT, scope, canonical(asdict(checked))
-    )
+    value = UnderlyingAssertion("", VERSION, DEFINITION_FINGERPRINT, scope, canonical(asdict(checked)))
     content = asdict(value)
     del content["assertion_id"]
     return UnderlyingAssertion(**dict(content, assertion_id=digest(content)))
 
 
 def encode_underlying_assertion(value: UnderlyingAssertion) -> bytes:
-    if (
-        not isinstance(value.request_json, str)
-        or len(value.request_json.encode()) > MAX_ASSERTION_BYTES
-    ):
+    if not isinstance(value.request_json, str) or len(value.request_json.encode()) > MAX_ASSERTION_BYTES:
         raise ValueError("UNDERLYING_ASSERTION_REQUEST_BYTE_LIMIT")
     request = strict_json(value.request_json)
     if not isinstance(request, dict):
@@ -169,10 +166,10 @@ def check_supporting_bytes(request: UnderlyingAssertionRequest, payload: bytes) 
     UnderlyingAssertionRequest(**asdict(request))
     if not isinstance(payload, bytes) or len(payload) > MAX_ARTIFACT_BYTES:
         raise ValueError("UNDERLYING_SUPPORT_BYTE_LIMIT")
-    if hashlib.sha256(payload).hexdigest() != request.evidence_payload_hash:
+    if sha256_hex(payload) != request.evidence_payload_hash:
         raise ValueError("UNDERLYING_SUPPORT_PAYLOAD_HASH_MISMATCH")
     if request.evidence_byte_end > len(payload):
         raise ValueError("UNDERLYING_SUPPORT_INTERVAL_OUTSIDE_PAYLOAD")
     fragment = payload[request.evidence_byte_start : request.evidence_byte_end]
-    if hashlib.sha256(fragment).hexdigest() != request.evidence_fragment_sha256:
+    if sha256_hex(fragment) != request.evidence_fragment_sha256:
         raise ValueError("UNDERLYING_SUPPORT_FRAGMENT_HASH_MISMATCH")

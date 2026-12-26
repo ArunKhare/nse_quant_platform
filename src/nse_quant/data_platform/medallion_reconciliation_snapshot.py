@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 import re
 import shutil
@@ -18,7 +17,11 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform.bronze import BronzeEventStore
-from nse_quant.data_platform.json_codec import canonical_hash_str, sha256_canonical
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    sha256_canonical,
+    sha256_file,
+)
 
 _SNAPSHOT_DIR = ".medallion-reconciliation-snapshots"
 _RECONCILIATION_LOCK = "medallion-reconciliation.lock"
@@ -131,11 +134,7 @@ def _source_identity(path: Path) -> dict[str, Any]:
 
 
 def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
 
 
 def _tree_bytes(path: Path) -> int:

@@ -7,13 +7,15 @@ eligibility.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.native_surface_reference_normalizers import (
     MatchedForwardNormalizer,
     NSEExpiryCalendarNormalizer,
@@ -69,7 +71,7 @@ def _normalized_payload(row: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("NATIVE_SURFACE_OWNER_NORMALIZED_PAYLOAD_INVALID")
     try:
         raw = bytes.fromhex(raw_hex)
-        value = json.loads(raw)
+        value = loads(raw)
     except (ValueError, TypeError) as exc:
         raise ValueError("NATIVE_SURFACE_OWNER_NORMALIZED_PAYLOAD_INVALID") from exc
     if not isinstance(value, dict):

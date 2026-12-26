@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +16,7 @@ from nse_quant.data_platform.feature_bundle import (
     encode_quote_bundle,
     valid_pin,
 )
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.quote_bundle_assembly import assemble_quote_bundle
 
 STAGING_VERSION = "quote-bundle-staging@1"
@@ -30,13 +30,11 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _paths(conn: Any) -> set[Path]:
-    return {
-        Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]
-    }
+    return {Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]}
 
 
 def _name(conn: Any, table: str) -> str:
@@ -95,8 +93,7 @@ def stage_quote_bundle(
             raise ValueError("SEPARATE_BUNDLE_STAGING_DATABASE_REQUIRED")
         all_paths.update(inputs)
     if any(
-        path == artifacts.root or artifacts.root in path.parents or path in artifacts.root.parents
-        for path in all_paths
+        path == artifacts.root or artifacts.root in path.parents or path in artifacts.root.parents for path in all_paths
     ):
         raise ValueError("ARTIFACT_ROOT_MUST_BE_SEPARATE_FROM_DATABASES")
     if staging.execute(
@@ -132,9 +129,7 @@ def stage_quote_bundle(
                     f"CREATE TABLE IF NOT EXISTS {settings} ("
                     "version INTEGER PRIMARY KEY,artifact_root VARCHAR NOT NULL)"
                 )
-                existing = staging.execute(
-                    f"SELECT version,artifact_root FROM {settings}"
-                ).fetchall()
+                existing = staging.execute(f"SELECT version,artifact_root FROM {settings}").fetchall()
                 if existing and existing != [(1, str(artifacts.root))]:
                     raise ValueError("STAGING_SCHEMA_OR_ROOT_BINDING_MISMATCH")
                 if not existing:
@@ -155,15 +150,10 @@ def stage_quote_bundle(
             except BaseException:
                 staging.execute("ROLLBACK")
                 raise
-        binding = staging.execute(
-            f"SELECT version,artifact_root FROM {settings} LIMIT 2"
-        ).fetchall()
+        binding = staging.execute(f"SELECT version,artifact_root FROM {settings} LIMIT 2").fetchall()
         if binding != [(1, str(artifacts.root))]:
             raise ValueError("STAGING_SCHEMA_OR_ROOT_BINDING_MISMATCH")
-        if (
-            not artifacts.root.exists()
-            and staging.execute(f"SELECT 1 FROM {stages} LIMIT 1").fetchone() is not None
-        ):
+        if not artifacts.root.exists() and staging.execute(f"SELECT 1 FROM {stages} LIMIT 1").fetchone() is not None:
             raise ValueError("STAGING_ARTIFACT_ROOT_MISSING_REVIEW_REQUIRED")
         ledger.register_contract(
             DatasetContract(
@@ -203,8 +193,7 @@ def stage_quote_bundle(
         history: list[tuple[Any, ...]] = []
         if previous is None:
             history = staging.execute(
-                f"SELECT build_id FROM {stages} WHERE input_revision_id=? "
-                "ORDER BY build_id LIMIT ?",
+                f"SELECT build_id FROM {stages} WHERE input_revision_id=? ORDER BY build_id LIMIT ?",
                 [scope, MAX_HISTORY + 1],
             ).fetchall()
             if len(history) > MAX_HISTORY:
@@ -238,9 +227,7 @@ def stage_quote_bundle(
                         job,
                     ],
                 )
-            staging.execute(
-                f"INSERT INTO {attempts} VALUES (?,?,?)", [job, bundle.bundle_id, datetime.now(UTC)]
-            )
+            staging.execute(f"INSERT INTO {attempts} VALUES (?,?,?)", [job, bundle.bundle_id, datetime.now(UTC)])
             staging.execute("COMMIT")
         except BaseException:
             staging.execute("ROLLBACK")

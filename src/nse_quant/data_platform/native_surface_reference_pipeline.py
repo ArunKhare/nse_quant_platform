@@ -6,12 +6,12 @@ provider globally, chooses source precedence, or schedules owner work.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.native_surface_reference_normalizers import (
     MatchedForwardNormalizer,
     NSEExpiryCalendarNormalizer,
@@ -67,7 +67,7 @@ def _batch_key(
         ):
             raise ValueError("NATIVE_SURFACE_REFERENCE_ACQUISITION_ID_INVALID")
         scope.append(acquisition_id)
-    return hashlib.sha256(_canonical(scope)).hexdigest()
+    return sha256_hex(_canonical(scope))
 
 
 def _acquire_and_normalize(

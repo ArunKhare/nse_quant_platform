@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from typing import Any
 
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import (
     Rejected,
     parse_evidence_ref,
@@ -66,4 +68,4 @@ def validate_coverage_evidence_links(coverage_report: dict[str, Any]) -> dict[st
 def coverage_evidence_links_context(coverage_report: dict[str, Any]) -> str:
     """Return the exact context hash for validated evidence links."""
     validate_coverage_evidence_links(coverage_report)
-    return hashlib.sha256(canonical_hash_bytes(coverage_report, ensure_ascii=False)).hexdigest()
+    return sha256_hex(canonical_hash_bytes(coverage_report, ensure_ascii=False))

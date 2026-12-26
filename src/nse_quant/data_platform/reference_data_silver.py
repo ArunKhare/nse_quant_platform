@@ -8,7 +8,6 @@ research/decision-eligible data.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -18,6 +17,10 @@ from typing import Any, Protocol, runtime_checkable
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
 from nse_quant.data_platform.reference_supersession import (
     AssessmentNode,
@@ -43,7 +46,7 @@ def _canonical(value: object) -> bytes:
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _clock(value: object) -> str | None:
@@ -81,7 +84,7 @@ def _strict_json(raw: bytes) -> Any:
         raise ValueError("REFERENCE_SILVER_NONFINITE_JSON")
 
     try:
-        value = json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+        value = loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("REFERENCE_SILVER_JSON_INVALID") from exc
     if _canonical(value) != raw:
@@ -587,7 +590,7 @@ def read_reference_data_silver(
             raise ValueError("REFERENCE_SILVER_ASSESSMENT_HISTORY_LIMIT")
         nodes = []
         for item in history_rows:
-            links = json.loads(item[2])
+            links = loads(item[2])
             if not isinstance(links, list):
                 raise ValueError("REFERENCE_SILVER_SUPERSESSION_INVALID")
             nodes.append(AssessmentNode(item[0], item[1], tuple(links)))

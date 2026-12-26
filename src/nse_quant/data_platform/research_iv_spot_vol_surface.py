@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import platform
 from dataclasses import asdict, dataclass, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import TYPE_CHECKING
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.research_iv_spot_stress import ResearchIvSpotStress
@@ -61,9 +65,7 @@ def shifted_volatility(base_volatility: float, shift_bps: int) -> ShiftedVolatil
         or not -5000 <= shift_bps <= 5000
     ):
         raise ValueError("BOUNDED_FLOAT_IV_AND_INTEGER_VOL_SHIFT_REQUIRED")
-    with localcontext(
-        Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-    ):
+    with localcontext(Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
         exact = Decimal.from_float(base_volatility) + Decimal(shift_bps) / Decimal(10000)
         if not Decimal.from_float(VOL_LOW) <= exact <= Decimal.from_float(VOL_HIGH):
             raise ValueError("HYPOTHETICAL_VOLATILITY_OUTSIDE_KERNEL_BRACKET")
@@ -168,23 +170,16 @@ def compute_research_iv_spot_vol_surface(
     raw = stress.canonical(asdict(study))
     if not 0 < len(raw) <= stress.MAX_RESULT_BYTES:
         raise ValueError("SURFACE_SOURCE_STUDY_BYTE_LIMIT")
-    record._study(json.loads(raw), list(shocks))
+    record._study(loads(raw), list(shocks))
     model.scenario_terms_sha256(study.terms)
-    if (
-        study.python_version != platform.python_version()
-        or study.scipy_version != scipy.__version__
-    ):
+    if study.python_version != platform.python_version() or study.scipy_version != scipy.__version__:
         raise ValueError("SURFACE_SOURCE_AND_CURRENT_MODEL_RUNTIMES_DIFFER")
     # Validate ALL volatility coordinates before any surface repricing. Never drop a column.
-    volatilities = tuple(
-        shifted_volatility(study.fixed_implied_volatility, v) for v in vol_shifts_bps
-    )
+    volatilities = tuple(shifted_volatility(study.fixed_implied_volatility, v) for v in vol_shifts_bps)
     terms = study.terms
 
     def evaluate(spot_text: str, sigma: float) -> model.BsmValues:
-        with localcontext(
-            Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-        ):
+        with localcontext(Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
             spot, strike = Decimal(spot_text), Decimal(terms.strike)
             if not Decimal("0.05") * strike <= spot <= Decimal("20") * strike:
                 raise ValueError("SURFACE_SPOT_STRIKE_RATIO_OUTSIDE_DOMAIN")
@@ -202,18 +197,12 @@ def compute_research_iv_spot_vol_surface(
     if asdict(baseline) != asdict(study.baseline):
         raise ValueError("SURFACE_BASELINE_DIFFERS_FROM_SOURCE_STUDY")
     for point, shock in zip(study.points, shocks, strict=True):
-        with localcontext(
-            Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-        ):
+        with localcontext(Context(prec=128, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
             expected_spot = stress.shocked_spot_decimal(study.spot_decimal, shock)
         original_axis_values = evaluate(expected_spot, study.fixed_implied_volatility)
-        if point.shocked_spot_decimal != expected_spot or asdict(original_axis_values) != asdict(
-            point.values
-        ):
+        if point.shocked_spot_decimal != expected_spot or asdict(original_axis_values) != asdict(point.values):
             raise ValueError("SURFACE_SPOT_AXIS_DIFFERS_FROM_SOURCE_STUDY")
-    columns = tuple(
-        SurfaceVolColumn(v, evaluate(study.spot_decimal, v.value)) for v in volatilities
-    )
+    columns = tuple(SurfaceVolColumn(v, evaluate(study.spot_decimal, v.value)) for v in volatilities)
     cells: list[SpotVolCell] = []
     for point in study.points:
         for column in columns:
@@ -245,7 +234,7 @@ def compute_research_iv_spot_vol_surface(
         VERSION,
         model.VERSION,
         study.evidence_fingerprint,
-        hashlib.sha256(raw).hexdigest(),
+        sha256_hex(raw),
         study.spot_decimal,
         study.terms,
         study.fixed_implied_volatility,
@@ -259,7 +248,7 @@ def compute_research_iv_spot_vol_surface(
         platform.python_version(),
         "",
     )
-    fingerprint = hashlib.sha256(canonical(asdict(result))).hexdigest()
+    fingerprint = sha256_hex(canonical(asdict(result)))
     result = replace(result, evidence_fingerprint=fingerprint)
     if len(canonical(asdict(result))) > MAX_SURFACE_BYTES:
         raise ValueError("SURFACE_RESULT_BYTE_LIMIT")

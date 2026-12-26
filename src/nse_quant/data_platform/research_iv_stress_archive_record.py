@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-spot-stress-archive-record@1"
 NATIVE_VERSION = "native-research-iv-fixed-vol-spot-stress@1"
@@ -69,7 +72,7 @@ def canonical(value: object) -> str:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def request(pins: tuple[str, ...], shocks: tuple[int, ...]) -> dict[str, Any]:
@@ -130,11 +133,7 @@ def _study(value: object, shocks: list[int]) -> None:
         or value.get("shocks_bps") != shocks
         or not pin(value.get("evidence_fingerprint"))
         or value.get("current_source_checked") is not False
-        or any(
-            value.get(k) is not False
-            for k in DENIALS
-            if k != "atomic_cross_database_snapshot_asserted"
-        )
+        or any(value.get(k) is not False for k in DENIALS if k != "atomic_cross_database_snapshot_asserted")
         or any(value.get(k) is not None for k in NULLS)
     ):
         raise ValueError("STRESS_RECORD_STUDY_RESEARCH_PROFILE_REQUIRED")
@@ -179,10 +178,7 @@ def _study(value: object, shocks: list[int]) -> None:
     ):
         raise ValueError("STRESS_RECORD_STUDY_INPUT_PROFILE_REQUIRED")
     for key in ("scipy_version", "python_version"):
-        if (
-            type(value[key]) is not str
-            or re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", value[key]) is None
-        ):
+        if type(value[key]) is not str or re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", value[key]) is None:
             raise ValueError("STRESS_RECORD_STUDY_RUNTIME_REQUIRED")
 
     def greeks(data: Any) -> None:
@@ -213,10 +209,7 @@ def _study(value: object, shocks: list[int]) -> None:
             or type(point["shock_bps"]) is not int
             or point["shock_bps"] != shock
             or type(point["shocked_spot_decimal"]) is not str
-            or re.fullmatch(
-                r"(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,16})?", point["shocked_spot_decimal"]
-            )
-            is None
+            or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,16})?", point["shocked_spot_decimal"]) is None
             or type(point["model_price_change"]) not in (int, float)
             or not math.isfinite(point["model_price_change"])
         ):
@@ -283,8 +276,7 @@ def decode(raw: str) -> dict[str, Any]:
             or any(observed[k] is not False for k in DENIALS)
             or any(type(observed[k]) is not bool for k in FACTS)
             or any(observed[k] is not None for k in NULLS)
-            or observed["status"]
-            not in ("computed_current_native_research_iv_spot_stress", "review_required")
+            or observed["status"] not in ("computed_current_native_research_iv_spot_stress", "review_required")
         ):
             raise ValueError("STRESS_RECORD_NATIVE_RESULT_CONTRACT_MISMATCH")
         if type(observed["before"]) is not dict:
@@ -293,9 +285,7 @@ def decode(raw: str) -> dict[str, Any]:
         if (
             type(reasons) is not list
             or not 1 <= len(reasons) <= 16
-            or any(
-                type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in reasons
-            )
+            or any(type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in reasons)
             or len(set(reasons)) != len(reasons)
         ):
             raise ValueError("STRESS_RECORD_REASON_CODES_REQUIRED")
@@ -305,9 +295,7 @@ def decode(raw: str) -> dict[str, Any]:
                 raise ValueError("STRESS_RECORD_SOURCE_CLOCK_PROFILE")
         for name in ("before", "after"):
             nested = observed[name]
-            if nested is not None and (
-                type(nested) is not dict or len(canonical(nested).encode()) > MAX_NATIVE_BYTES
-            ):
+            if nested is not None and (type(nested) is not dict or len(canonical(nested).encode()) > MAX_NATIVE_BYTES):
                 raise ValueError("STRESS_RECORD_NATIVE_OBSERVATION_BYTE_LIMIT")
         for name in ("provisional_study", "repeated_study", "study"):
             _study(observed[name], requested["shocks_bps"])
@@ -331,8 +319,6 @@ def decode(raw: str) -> dict[str, Any]:
 
 
 def encode(requested: dict[str, Any], result: dict[str, Any]) -> str:
-    raw = canonical(
-        dict(version=VERSION, definition=list(DEFINITION), request=requested, result=result)
-    )
+    raw = canonical(dict(version=VERSION, definition=list(DEFINITION), request=requested, result=result))
     decode(raw)
     return raw

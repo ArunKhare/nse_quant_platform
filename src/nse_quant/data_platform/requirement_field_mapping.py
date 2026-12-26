@@ -10,8 +10,11 @@ gate 6 from docs/CURRENT_NATIVE_STATUS.md.
 
 from __future__ import annotations
 
-import json
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 
 # Requirement -> candidate field candidates (top-level or nested result_json)
 REQUIREMENT_FIELD_CANDIDATES: dict[str, tuple[str, ...]] = {
@@ -63,7 +66,7 @@ def map_requirements_to_fields(
     result_json = candidate.get("result_json")
     if isinstance(result_json, str):
         try:
-            parsed = json.loads(result_json)
+            parsed = loads(result_json)
             if isinstance(parsed, dict):
                 keys |= set(parsed.keys())
         except (ValueError, TypeError):

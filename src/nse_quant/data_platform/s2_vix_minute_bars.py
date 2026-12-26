@@ -5,12 +5,14 @@ No interpolation, gap fill, EOD inference, Gold publication or decision authorit
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform import india_vix_recording as vix
 from nse_quant.data_platform import legacy_silver_common as base
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 
 VERSION = "s2-vix-replayed-minute-bars@1"
 MAX_REVISIONS = 4096
@@ -76,7 +78,7 @@ def build_minute_bars(bronze: Any, silver: Any, *, revision_ids: list[str]) -> b
 def replay_minute_bars(bronze: Any, silver: Any, raw: bytes, *, expected_sha256: str) -> dict[str, Any]:
     if type(raw) is not bytes or not 0 < len(raw) <= 2 * 1024 * 1024 or base.sha(raw) != expected_sha256:
         raise ValueError("VIX_BAR_PIN_OR_BYTE_BOUND")
-    doc = json.loads(raw)
+    doc = loads(raw)
     if build_minute_bars(bronze, silver, revision_ids=doc["revisions"]) != raw:
         raise ValueError("VIX_BAR_REPLAY_MISMATCH")
     return doc

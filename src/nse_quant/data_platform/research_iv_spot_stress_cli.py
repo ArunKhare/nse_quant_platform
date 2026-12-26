@@ -12,6 +12,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex
+
 VERSION = "research-iv-spot-stress-inspection@1"
 SERVICE_VERSION = "native-research-iv-fixed-vol-spot-stress@1"
 PATH_NAMES = (
@@ -45,13 +47,11 @@ MAX_SUMMARY_BYTES = 16384
 
 
 def _pin(value: object) -> bool:
-    return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return is_sha256_hex(value)
 
 
 def _shocks(values: list[str]) -> tuple[int, ...]:
-    if not 1 <= len(values) <= 16 or any(
-        re.fullmatch(r"(?:0|-?[1-9][0-9]{0,3})", value) is None for value in values
-    ):
+    if not 1 <= len(values) <= 16 or any(re.fullmatch(r"(?:0|-?[1-9][0-9]{0,3})", value) is None for value in values):
         raise ValueError("BOUNDED_CANONICAL_INTEGER_SHOCKS_REQUIRED")
     result = tuple(int(value) for value in values)
     if result != tuple(sorted(set(result))) or any(not -5000 <= v <= 5000 for v in result):
@@ -102,9 +102,7 @@ def _study_payload(study: Any, shocks: tuple[int, ...]) -> dict[str, Any]:
         or not _pin(study.evidence_fingerprint)
         or study.current_source_checked is not False
         or any(
-            getattr(study, key) is not False
-            for key in DENIAL_FLAGS
-            if key != "atomic_cross_database_snapshot_asserted"
+            getattr(study, key) is not False for key in DENIAL_FLAGS if key != "atomic_cross_database_snapshot_asserted"
         )
         or any(getattr(study, key) is not None for key in NULL_FIELDS)
         or type(study.fixed_implied_volatility) is not float
@@ -135,8 +133,7 @@ def _study_payload(study: Any, shocks: tuple[int, ...]) -> dict[str, Any]:
             or type(point.shock_bps) is not int
             or point.shock_bps != shock
             or type(point.shocked_spot_decimal) is not str
-            or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,16})?", point.shocked_spot_decimal)
-            is None
+            or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,16})?", point.shocked_spot_decimal) is None
             or type(point.model_price_change) not in (int, float)
             or not math.isfinite(point.model_price_change)
             or point.model_price_change != point.values.price - study.baseline.price
@@ -182,10 +179,7 @@ def _summary(result: Any, pins: tuple[str, str, str], shocks: tuple[int, ...]) -
         or any(getattr(result, k) is not None for k in NULL_FIELDS)
         or type(result.reason_codes) is not tuple
         or not 1 <= len(result.reason_codes) <= 16
-        or any(
-            type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None
-            for c in result.reason_codes
-        )
+        or any(type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in result.reason_codes)
         or len(set(result.reason_codes)) != len(result.reason_codes)
     ):
         raise ValueError("STRESS_INSPECTION_RESULT_CONTRACT_MISMATCH")
@@ -218,7 +212,7 @@ def _summary(result: Any, pins: tuple[str, str, str], shocks: tuple[int, ...]) -
         **{k: getattr(result, k) for k in (*OBSERVATION_FLAGS, *DENIAL_FLAGS)},
         **dict.fromkeys(NULL_FIELDS),
     )
-    raw = json.dumps(output, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    raw = canonical_hash_bytes(output).decode("utf-8")
     if len(raw.encode()) > MAX_SUMMARY_BYTES:
         raise ValueError("STRESS_INSPECTION_SUMMARY_BYTE_LIMIT")
     return raw, 0 if positive else 2

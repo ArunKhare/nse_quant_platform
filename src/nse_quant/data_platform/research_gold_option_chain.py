@@ -7,7 +7,6 @@ it preserves observation rows and source lineage for analytical consumers.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import UTC, date, datetime
@@ -17,6 +16,11 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 
 VERSION = "research_option_chain_observations@1"
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
@@ -90,17 +94,11 @@ class ResearchGoldRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pin(value: object) -> bool:
@@ -632,7 +630,7 @@ def retrieve_research_gold_option_chain(
         recorded_at=recorded_at,
     )
     try:
-        document = json.loads(payload)
+        document = loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_MALFORMED") from exc
     if (

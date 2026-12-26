@@ -8,6 +8,9 @@ from typing import Any
 
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.native_option_chain_snapshot import Rejected, sha
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_option_chain_snapshot_bronze,
@@ -168,7 +171,7 @@ def read_option_chain_snapshot_silver(
     )
     records = tuple(bytes(row[1]) for row in rows)
     try:
-        context_document = json.loads(context)
+        context_document = loads(context)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise Rejected("OPTION_CHAIN_SILVER_CONTEXT_RECORD_MISMATCH") from exc
     expected_context = dict(

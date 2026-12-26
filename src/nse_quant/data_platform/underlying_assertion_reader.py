@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 from nse_quant.data_platform.underlying_assertion_history import (
     AssertionReviewRequired,
     canonical,
@@ -85,8 +87,7 @@ def snapshot(registry: Any) -> dict[tuple[str, str], list[tuple[Any, ...]]]:
     """
     current = registry.execute("SELECT current_database()").fetchone()
     if current is None or not any(
-        row[1] == current[0] and row[2]
-        for row in registry.execute("PRAGMA database_list").fetchall()
+        row[1] == current[0] and row[2] for row in registry.execute("PRAGMA database_list").fetchall()
     ):
         raise AssertionReviewRequired("FILE_BACKED_ASSERTION_REGISTRY_REQUIRED")
     result: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
@@ -108,8 +109,7 @@ def snapshot(registry: Any) -> dict[tuple[str, str], list[tuple[Any, ...]]]:
                 [schema, table],
             ).fetchall()
             if tuple(c[0] for c in columns) != expected or any(
-                kind not in {"VARCHAR", "BLOB", "INTEGER", "BIGINT", "TIMESTAMP WITH TIME ZONE"}
-                for _, kind in columns
+                kind not in {"VARCHAR", "BLOB", "INTEGER", "BIGINT", "TIMESTAMP WITH TIME ZONE"} for _, kind in columns
             ):
                 raise AssertionReviewRequired("ASSERTION_REGISTRY_COLUMN_SHAPE_NOT_SUPPORTED")
             qualified = ".".join(map(_quote, (current[0], schema, table)))
@@ -125,16 +125,9 @@ def snapshot(registry: Any) -> dict[tuple[str, str], list[tuple[Any, ...]]]:
                         if column in {"content_json", "contract_json"}
                         else 4096
                     )
-                    length = (
-                        f"octet_length(encode({name}))"
-                        if kind == "VARCHAR"
-                        else (f"octet_length({name})")
-                    )
+                    length = f"octet_length(encode({name}))" if kind == "VARCHAR" else (f"octet_length({name})")
                     if kind == "BLOB":
-                        if (
-                            key != ("identity_evidence", "assertions")
-                            or column != "assertion_bytes"
-                        ):
+                        if key != ("identity_evidence", "assertions") or column != "assertion_bytes":
                             raise AssertionReviewRequired("ASSERTION_UNSUPPORTED_BLOB_COLUMN")
                         cap = 16384
                     guard = f"({name} IS NULL OR {length}<={cap})"
@@ -216,9 +209,7 @@ def read_underlying_assertion_recording(
         ] != [1]:
             raise AssertionReviewRequired("ASSERTION_REGISTRY_SCHEMA_VERSION_NOT_SUPPORTED")
         instant(data[("medallion_audit", "schema_versions")][0][1])
-        if store.VERSION != "underlying-assertion-store@1" or kernel.VERSION != (
-            "underlying-identity-assertion@1"
-        ):
+        if store.VERSION != "underlying-assertion-store@1" or kernel.VERSION != ("underlying-identity-assertion@1"):
             raise AssertionReviewRequired("ASSERTION_READER_DEPENDENCY_VERSION_NOT_SUPPORTED")
         if (
             kernel.digest(store.CONTRACT) != store.CONTRACT_FINGERPRINT
@@ -240,9 +231,7 @@ def read_underlying_assertion_recording(
                 raise AssertionReviewRequired("ASSERTION_ARCHIVE_CONTENT_NOT_VERIFIED") from None
             if (
                 kernel.canonical(row[1:5])
-                != kernel.canonical(
-                    (value.subject_scope_id, store.VERSION, request["assertion"], len(row[5]))
-                )
+                != kernel.canonical((value.subject_scope_id, store.VERSION, request["assertion"], len(row[5])))
                 or not isinstance(row[8], str)
                 or not row[8].strip()
             ):
@@ -279,9 +268,7 @@ def read_underlying_assertion_recording(
                 raise AssertionReviewRequired("ASSERTION_ORPHAN_AUDIT_EVENTS")
             event_groups.setdefault(event[0], []).append(event[1:])
         states: dict[str, str] = {}
-        config = kernel.digest(
-            [store.VERSION, store.CONTRACT_FINGERPRINT, kernel.DEFINITION_FINGERPRINT]
-        )
+        config = kernel.digest([store.VERSION, store.CONTRACT_FINGERPRINT, kernel.DEFINITION_FINGERPRINT])
         for job_id, job in jobs.items():
             if (
                 not isinstance(job_id, str)
@@ -307,9 +294,7 @@ def read_underlying_assertion_recording(
             instant(clock)
             attempts[job_id] = pin
 
-        obligations = tuple(
-            sorted(job for job in jobs if states[job] != "SUCCEEDED" or job not in attempts)
-        )
+        obligations = tuple(sorted(job for job in jobs if states[job] != "SUCCEEDED" or job not in attempts))
 
         def origin(job_id: str, expected_pin: str | None = None) -> None:
             pin = attempts.get(job_id)
@@ -351,7 +336,7 @@ def read_underlying_assertion_recording(
 
         def projection(value: object) -> object:
             if isinstance(value, bytes):
-                return {"sha256": hashlib.sha256(value).hexdigest(), "bytes": len(value)}
+                return {"sha256": sha256_hex(value), "bytes": len(value)}
             return value
 
         evidence = [
@@ -361,7 +346,7 @@ def read_underlying_assertion_recording(
         raw_fingerprint = canonical([VERSION, assertion_id, evidence]).encode()
         if len(raw_fingerprint) > MAX_DOCUMENT_BYTES:
             raise AssertionReviewRequired("ASSERTION_FINGERPRINT_DOCUMENT_BYTE_LIMIT")
-        fingerprint = hashlib.sha256(raw_fingerprint).hexdigest()
+        fingerprint = sha256_hex(raw_fingerprint)
         history, is_last = True, assertion_id == last
         reasons = ("ARCHIVED_UNVERIFIED_ASSERTION_RECORDING_VERIFIED",)
     except AssertionReviewRequired as error:

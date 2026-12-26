@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -14,6 +13,9 @@ from nse_quant.data_platform.feature_bundle import (
     QuoteFeatureBundle,
     decode_quote_bundle,
     valid_pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
 )
 
 READER_VERSION = "research-quote-publication-consumer@1"
@@ -44,7 +46,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _name(conn: Any, schema: str, table: str) -> str:
@@ -67,8 +69,7 @@ def _lifecycle(rows: list[tuple[Any, ...]]) -> tuple[str, str | None]:
     for row in rows:
         reason, within_limit = row[4:6]
         if within_limit is not True or (
-            reason is not None
-            and (not isinstance(reason, str) or not re.fullmatch(r"[A-Z0-9_]{1,64}", reason))
+            reason is not None and (not isinstance(reason, str) or not re.fullmatch(r"[A-Z0-9_]{1,64}", reason))
         ):
             return "INVALID", None
     if states == PHASES:
@@ -283,7 +284,7 @@ def read_research_publication(
             origin_success = success_clock
     if origin_success is None:
         return blocked("PUBLICATION_ORIGIN_NOT_SUCCESSFUL")
-    fingerprint_record = record[:9] + (hashlib.sha256(raw).hexdigest(),) + record[10:]
+    fingerprint_record = record[:9] + (sha256_hex(raw),) + record[10:]
     fingerprint = _hash(
         [
             READER_VERSION,

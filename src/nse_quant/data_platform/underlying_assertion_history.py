@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import UTC, datetime
 from typing import Any
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
 
 
 class AssertionReviewRequired(ValueError):
@@ -22,14 +23,13 @@ def canonical(value: object) -> str:
     def clock(item: object) -> str:
         return instant(item)
 
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=clock)
+    return canonical_hash_bytes(value, default=clock).decode("utf-8")
 
 
 def history_last(graph: dict[str, tuple[str, ...]]) -> str:
     """All-prior evidence links, NOT permission to override or revoke a claim."""
     if not graph or any(
-        len(set(edges)) != len(edges) or node in edges or set(edges) - graph.keys()
-        for node, edges in graph.items()
+        len(set(edges)) != len(edges) or node in edges or set(edges) - graph.keys() for node, edges in graph.items()
     ):
         raise AssertionReviewRequired("ASSERTION_HISTORY_LINKS_INVALID")
     prior: set[str] = set()
@@ -45,15 +45,11 @@ def lifecycle(rows: list[tuple[Any, ...]]) -> str:
     """Rows: event_index,state,recorded_at,reason. No latest-success shortcut."""
     if not 1 <= len(rows) <= 3:
         raise AssertionReviewRequired("ASSERTION_LIFECYCLE_INVALID")
-    if any(type(row[0]) is not int for row in rows) or (
-        [row[0] for row in rows] != list(range(1, len(rows) + 1))
-    ):
+    if any(type(row[0]) is not int for row in rows) or ([row[0] for row in rows] != list(range(1, len(rows) + 1))):
         raise AssertionReviewRequired("ASSERTION_LIFECYCLE_INDEX_INVALID")
     for row in rows:
         instant(row[2])
-        if row[3] is not None and (
-            not isinstance(row[3], str) or re.fullmatch(r"[A-Z0-9_]{1,64}", row[3]) is None
-        ):
+        if row[3] is not None and (not isinstance(row[3], str) or re.fullmatch(r"[A-Z0-9_]{1,64}", row[3]) is None):
             raise AssertionReviewRequired("ASSERTION_LIFECYCLE_REASON_INVALID")
     states = tuple(row[1] for row in rows)
     if states == ("PLANNED", "RUNNING", "SUCCEEDED"):

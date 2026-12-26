@@ -9,7 +9,6 @@ kernel.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -18,6 +17,11 @@ from typing import Any
 from nse_quant.analytics import internal_cm_iv30_contract
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.research.har_realized_volatility import (
     CALIBRATION_MINIMUM_SAMPLES,
@@ -44,11 +48,11 @@ class VRPGoldRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _finite(value: object, field: str, *, minimum: float | None = None) -> float:
@@ -643,7 +647,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     if version != VERSION or publication is not False or eligible is not False or _sha(raw) != digest:
         raise VRPGoldRejected("VRP_GOLD_INTEGRITY_FAILURE")
     try:
-        document = json.loads(raw)
+        document = loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise VRPGoldRejected("VRP_GOLD_PAYLOAD_INVALID") from exc
     market_clock = _clock(market_as_of, "MARKET_AS_OF")

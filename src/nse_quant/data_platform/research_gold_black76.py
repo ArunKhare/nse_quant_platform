@@ -7,7 +7,6 @@ data_platform.surface_evidence_bundle. It does not introduce another kernel.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from datetime import UTC, datetime
@@ -16,6 +15,11 @@ from zoneinfo import ZoneInfo
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import surface_evidence_bundle as surface_bundle
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_option_chain_snapshot import canonical as native_canonical
 
 VERSION = "research-gold-black76-surface@1"
@@ -31,25 +35,15 @@ class ResearchGoldBlack76Rejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _clock(value: object) -> datetime:
@@ -80,7 +74,7 @@ def _decode_evidence(
     ):
         raise ResearchGoldBlack76Rejected("EVIDENCE_ARTIFACT_PIN_OR_SIZE_INVALID")
     try:
-        document = json.loads(raw)
+        document = loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ResearchGoldBlack76Rejected("EVIDENCE_ARTIFACT_MALFORMED") from exc
     if (
@@ -102,16 +96,28 @@ def _source_quote(observation: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, str) or not raw:
         raise ResearchGoldBlack76Rejected("ORIGINAL_OPTION_QUOTE_PAYLOAD_REQUIRED")
     try:
-        quote = json.loads(raw)
+        quote = loads(raw)
     except (TypeError, json.JSONDecodeError) as exc:
         raise ResearchGoldBlack76Rejected("ORIGINAL_OPTION_QUOTE_PAYLOAD_MALFORMED") from exc
     required = {
-        "instrument", "ltp", "bid", "ask", "volume", "oi",
-        "exchange_ts", "trade_ts", "received_at",
+        "instrument",
+        "ltp",
+        "bid",
+        "ask",
+        "volume",
+        "oi",
+        "exchange_ts",
+        "trade_ts",
+        "received_at",
     }
     instrument_fields = {
-        "tradingsymbol", "instrument_token", "underlying", "expiry",
-        "strike", "option_type", "lot_size",
+        "tradingsymbol",
+        "instrument_token",
+        "underlying",
+        "expiry",
+        "strike",
+        "option_type",
+        "lot_size",
     }
     if (
         not isinstance(quote, dict)
@@ -139,11 +145,7 @@ def _source_quote(observation: dict[str, Any]) -> dict[str, Any]:
     _clock(quote["received_at"])
     for key in ("bid", "ask"):
         value = quote[key]
-        if (
-            type(value) not in (int, float)
-            or not math.isfinite(value)
-            or value <= 0
-        ):
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ResearchGoldBlack76Rejected("TWO_SIDED_POSITIVE_PREMIUM_REQUIRED")
     if quote["ask"] < quote["bid"]:
         raise ResearchGoldBlack76Rejected("CROSSED_OPTION_MARKET")
@@ -184,8 +186,14 @@ def _build_contract_analytics(
     seen_snapshot_ids: set[str] = set()
     seen_capture_event_ids: set[str] = set()
     required_snapshot_fields = {
-        "source_label", "snapshot_id", "capture_event_id", "envelope_hash",
-        "recording_fingerprint", "expiry", "silver_revision_id", "silver_job_id",
+        "source_label",
+        "snapshot_id",
+        "capture_event_id",
+        "envelope_hash",
+        "recording_fingerprint",
+        "expiry",
+        "silver_revision_id",
+        "silver_job_id",
         "instrument_tokens",
     }
     for snapshot_pin in source_pins["snapshots"]:
@@ -200,8 +208,11 @@ def _build_contract_analytics(
             or any(
                 not _pin(snapshot_pin[key])
                 for key in (
-                    "snapshot_id", "capture_event_id", "envelope_hash",
-                    "recording_fingerprint", "silver_revision_id",
+                    "snapshot_id",
+                    "capture_event_id",
+                    "envelope_hash",
+                    "recording_fingerprint",
+                    "silver_revision_id",
                 )
             )
             or not isinstance(snapshot_pin["instrument_tokens"], list)
@@ -220,10 +231,7 @@ def _build_contract_analytics(
                 raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_TOKEN_PIN_INVALID")
             token_pins[token_value] = snapshot_pin
     calendar = evidence["calendar"]
-    calendar_closes = {
-        _clock(value).astimezone(IST).date().isoformat(): _clock(value)
-        for value in calendar["closes"]
-    }
+    calendar_closes = {_clock(value).astimezone(IST).date().isoformat(): _clock(value) for value in calendar["closes"]}
     if len(calendar_closes) != len(calendar["closes"]):
         raise ResearchGoldBlack76Rejected("AMBIGUOUS_EXPIRY_CALENDAR_DATE")
     forwards = {row["expiry_close"]: row for row in evidence["forwards"]}
@@ -300,16 +308,23 @@ def _build_contract_analytics(
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EXPIRY_NOT_AFTER_AS_OF")
         bid, ask = premium["bid"], premium["ask"]
         if (
-            isinstance(bid, bool) or not isinstance(bid, (int, float))
-            or isinstance(ask, bool) or not isinstance(ask, (int, float))
-            or not math.isfinite(float(bid)) or not math.isfinite(float(ask))
-            or bid <= 0 or ask <= 0 or ask < bid
+            isinstance(bid, bool)
+            or not isinstance(bid, (int, float))
+            or isinstance(ask, bool)
+            or not isinstance(ask, (int, float))
+            or not math.isfinite(float(bid))
+            or not math.isfinite(float(ask))
+            or bid <= 0
+            or ask <= 0
+            or ask < bid
         ):
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_TWO_SIDED_NON_CROSSED_MARK_REQUIRED")
         strike = premium["strike"]
         if (
-            isinstance(strike, bool) or not isinstance(strike, (int, float))
-            or not math.isfinite(float(strike)) or strike <= 0
+            isinstance(strike, bool)
+            or not isinstance(strike, (int, float))
+            or not math.isfinite(float(strike))
+            or strike <= 0
             or premium["option_type"] not in {"CE", "PE"}
         ):
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_CONTRACT_IDENTITY_INVALID")
@@ -321,28 +336,30 @@ def _build_contract_analytics(
             )
         except (ValueError, TypeError, OverflowError) as exc:
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_BLACK76_INVERSION_FAILED") from exc
-        records.append({
-            "instrument_token": token,
-            "underlying": premium["underlying"],
-            "expiry": expiry_date,
-            "expiry_close": _clock(expiry_close).isoformat(),
-            "strike": float(strike),
-            "option_type": premium["option_type"],
-            "bid": float(bid),
-            "ask": float(ask),
-            "mid": mid,
-            "source_time": source_time.isoformat(),
-            "received_at": received_at.isoformat(),
-            "forward": float(forward),
-            "annual_rate": float(annual_rate),
-            "time_to_expiry_years_act_365": years,
-            "iv": iv,
-            **greeks,
-            "forward_reference_sha256": _sha(_canonical(forward_row)),
-            "rate_reference_sha256": _sha(_canonical(rate)),
-            "source_snapshot_pins": snapshot_pin,
-            "quality_status": "VALID",
-        })
+        records.append(
+            {
+                "instrument_token": token,
+                "underlying": premium["underlying"],
+                "expiry": expiry_date,
+                "expiry_close": _clock(expiry_close).isoformat(),
+                "strike": float(strike),
+                "option_type": premium["option_type"],
+                "bid": float(bid),
+                "ask": float(ask),
+                "mid": mid,
+                "source_time": source_time.isoformat(),
+                "received_at": received_at.isoformat(),
+                "forward": float(forward),
+                "annual_rate": float(annual_rate),
+                "time_to_expiry_years_act_365": years,
+                "iv": iv,
+                **greeks,
+                "forward_reference_sha256": _sha(_canonical(forward_row)),
+                "rate_reference_sha256": _sha(_canonical(rate)),
+                "source_snapshot_pins": snapshot_pin,
+                "quality_status": "VALID",
+            }
+        )
     source_quote_count = len(token_pins)
     excluded_quote_count = source_quote_count - len(records)
     if not records or excluded_quote_count < 0:
@@ -400,18 +417,18 @@ def build_research_gold_black76_bundle(
         or _sha(_canonical(artifact)) != expected_source_sha256
     ):
         raise ResearchGoldBlack76Rejected("EXACT_RESEARCH_GOLD_SOURCE_PIN_REQUIRED")
-    if (
-        not isinstance(snapshot_ts, datetime)
-        or snapshot_ts.tzinfo is None
-        or snapshot_ts.utcoffset() is None
-    ):
+    if not isinstance(snapshot_ts, datetime) or snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
         raise ResearchGoldBlack76Rejected("AWARE_SNAPSHOT_CLOCK_REQUIRED")
     snapshot_ts = snapshot_ts.astimezone(UTC)
     source_available_at = _clock(artifact.get("available_at"))
     if source_available_at > snapshot_ts:
         raise ResearchGoldBlack76Rejected("RESEARCH_GOLD_SOURCE_NOT_AVAILABLE_AT_SNAPSHOT")
     if not isinstance(policy, dict) or set(policy) != {
-        "as_of", "max_age_seconds", "max_source_gap_seconds", "kernel", "delta"
+        "as_of",
+        "max_age_seconds",
+        "max_source_gap_seconds",
+        "kernel",
+        "delta",
     }:
         raise ResearchGoldBlack76Rejected("EXACT_BLACK76_POLICY_REQUIRED")
     if (
@@ -444,11 +461,7 @@ def build_research_gold_black76_bundle(
         calendar_dates[local_date] = close
     if (
         not forward_data
-        or any(
-            not isinstance(row, dict)
-            or set(row) != {"expiry_close", "kind", "evidence"}
-            for row in forward_data
-        )
+        or any(not isinstance(row, dict) or set(row) != {"expiry_close", "kind", "evidence"} for row in forward_data)
         or set(rate_data) != {row["expiry_close"] for row in forward_data}
     ):
         raise ResearchGoldBlack76Rejected("FORWARD_RATE_COVERAGE_MISMATCH")
@@ -485,7 +498,7 @@ def build_research_gold_black76_bundle(
             {
                 "token": row["instrument_token"],
                 "underlying": row["underlying"],
-                "batch_id": f'{artifact["artifact_id"]}:{snapshot_ts.isoformat()}',
+                "batch_id": f"{artifact['artifact_id']}:{snapshot_ts.isoformat()}",
                 "expiry_close": calendar_dates[expiry_date],
                 "strike": row["strike"],
                 "option_type": row["option_type"],
@@ -509,7 +522,7 @@ def build_research_gold_black76_bundle(
         raise ResearchGoldBlack76Rejected("BLACK76_SURFACE_EVIDENCE_REJECTED") from exc
     if len(bundle) > MAX_INPUT_BYTES:
         raise ResearchGoldBlack76Rejected("BLACK76_SURFACE_BUNDLE_SIZE_LIMIT")
-    bundle_document = json.loads(bundle)
+    bundle_document = loads(bundle)
     result = bundle_document.get("result")
     if not isinstance(result, dict) or result.get("decision_eligibility_asserted") is not False:
         raise ResearchGoldBlack76Rejected("BLACK76_SURFACE_RESULT_NOT_RESEARCH_ONLY")
@@ -579,14 +592,25 @@ def replay_research_gold_black76_bundle(
     """Recompute the retained Black-76 bundle from its exact embedded evidence."""
     if (
         not isinstance(document, dict)
-        or set(document) not in (
+        or set(document)
+        not in (
             {
-                "version", "artifact_id", "evidence_pins", "policy",
-                "bundle_sha256", "bundle", "decision_eligibility_asserted",
+                "version",
+                "artifact_id",
+                "evidence_pins",
+                "policy",
+                "bundle_sha256",
+                "bundle",
+                "decision_eligibility_asserted",
             },
             {
-                "version", "artifact_id", "evidence_pins", "policy",
-                "bundle_sha256", "bundle", "contract_analytics",
+                "version",
+                "artifact_id",
+                "evidence_pins",
+                "policy",
+                "bundle_sha256",
+                "bundle",
+                "contract_analytics",
                 "decision_eligibility_asserted",
             },
         )
@@ -599,16 +623,23 @@ def replay_research_gold_black76_bundle(
     pins = document["evidence_pins"]
     if (
         not isinstance(pins, dict)
-        or set(pins) != {
-            "source_artifact_id", "source_artifact_sha256", "calendar_sha256",
-            "forward_sha256", "rate_sha256", "snapshot_ts",
+        or set(pins)
+        != {
+            "source_artifact_id",
+            "source_artifact_sha256",
+            "calendar_sha256",
+            "forward_sha256",
+            "rate_sha256",
+            "snapshot_ts",
         }
         or not _pin(pins.get("source_artifact_id"))
         or not all(
             _pin(pins.get(key))
             for key in (
-                "source_artifact_sha256", "calendar_sha256",
-                "forward_sha256", "rate_sha256",
+                "source_artifact_sha256",
+                "calendar_sha256",
+                "forward_sha256",
+                "rate_sha256",
             )
         )
         or not _pin(document["bundle_sha256"])
@@ -629,13 +660,8 @@ def replay_research_gold_black76_bundle(
     evidence = bundle_document["evidence"]
     try:
         calendar_raw = native_canonical({"kind": "calendar", "data": evidence["calendar"]})
-        forward_rows = [
-            {key: row[key] for key in ("expiry_close", "kind", "evidence")}
-            for row in evidence["forwards"]
-        ]
-        rate_rows = {
-            row["expiry_close"]: row["rate"] for row in evidence["forwards"]
-        }
+        forward_rows = [{key: row[key] for key in ("expiry_close", "kind", "evidence")} for row in evidence["forwards"]]
+        rate_rows = {row["expiry_close"]: row["rate"] for row in evidence["forwards"]}
         forward_raw = native_canonical({"kind": "forward", "data": forward_rows})
         rate_raw = native_canonical({"kind": "rate", "data": rate_rows})
         if (

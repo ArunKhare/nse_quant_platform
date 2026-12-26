@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -11,6 +10,10 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "signed-publication-temporal-evidence@1"
 DOMAIN = b"nse-quant/publication-temporal-declaration/ed25519/v1\x00"
@@ -32,7 +35,7 @@ def canonical(value: object) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -40,9 +43,7 @@ def pin(value: object) -> bool:
 
 
 def _label(value: object) -> bool:
-    return (
-        type(value) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}", value) is not None
-    )
+    return type(value) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}", value) is not None
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:

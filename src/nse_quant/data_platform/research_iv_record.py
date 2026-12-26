@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "research-iv-build-record@1"
 MAX_RESULT_BYTES = 1048576
@@ -21,7 +25,7 @@ def canonical(value: object) -> str:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -41,7 +45,7 @@ def checked_json(raw: str, limit: int = MAX_RESULT_BYTES) -> dict[str, Any]:
     if not isinstance(raw, str) or not 0 < len(raw.encode()) <= limit:
         raise ValueError("RESEARCH_IV_ARCHIVE_BYTE_LIMIT")
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
+        value = loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
         if not isinstance(value, dict) or canonical(value) != raw:
             raise ValueError("RESEARCH_IV_ARCHIVE_CANONICAL_OBJECT_REQUIRED")
     except (UnicodeError, RecursionError, OverflowError, json.JSONDecodeError):
@@ -49,19 +53,13 @@ def checked_json(raw: str, limit: int = MAX_RESULT_BYTES) -> dict[str, Any]:
     return value
 
 
-def input_id(
-    option_build_id: str, spot_build_id: str, terms_pin: str, definition_fingerprint: str
-) -> str:
+def input_id(option_build_id: str, spot_build_id: str, terms_pin: str, definition_fingerprint: str) -> str:
     if (
         not all(pin(x) for x in (option_build_id, spot_build_id, terms_pin, definition_fingerprint))
         or option_build_id == spot_build_id
     ):
         raise ValueError("EXACT_DISTINCT_RESEARCH_IV_INPUT_PINS_REQUIRED")
-    return sha(
-        canonical(
-            [VERSION, option_build_id, spot_build_id, terms_pin, definition_fingerprint]
-        ).encode()
-    )
+    return sha(canonical([VERSION, option_build_id, spot_build_id, terms_pin, definition_fingerprint]).encode())
 
 
 def build_id(group: str, result_json: str) -> str:
@@ -82,7 +80,7 @@ def validate_prior_links(raw: str, expected: tuple[str, ...]) -> None:
     ):
         raise ValueError("BOUNDED_RESEARCH_IV_HISTORY_LINKS_REQUIRED")
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
+        value = loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
     except (ValueError, TypeError, RecursionError):
         raise ValueError("RESEARCH_IV_HISTORY_LINKS_INVALID") from None
     if value != list(expected) or canonical(value) != raw:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Any
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.feature_bundle import MAX_BUNDLE_BYTES, encode_quote_bundle, valid_pin
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.quote_bundle_stage_reader import read_staged_quote_bundle
 
 PUBLICATION_VERSION = "research-quote-publication@1"
@@ -26,7 +26,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _name(conn: Any, table: str, schema: str = "gold") -> str:
@@ -37,9 +37,7 @@ def _name(conn: Any, table: str, schema: str = "gold") -> str:
 
 
 def _paths(conn: Any) -> set[Path]:
-    return {
-        Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]
-    }
+    return {Path(row[2]).resolve() for row in conn.execute("PRAGMA database_list").fetchall() if row[2]}
 
 
 def publish_research_quote_bundle(
@@ -89,9 +87,7 @@ def publish_research_quote_bundle(
     for source in sources:
         paths = _paths(source)
         if source is publications or any(
-            a == b or (a.exists() and b.exists() and a.samefile(b))
-            for a in output_paths
-            for b in paths
+            a == b or (a.exists() and b.exists() and a.samefile(b)) for a in output_paths for b in paths
         ):
             raise ValueError("SEPARATE_PUBLICATION_DATABASE_REQUIRED")
         all_paths.update(paths)
@@ -146,9 +142,7 @@ def publish_research_quote_bundle(
             publications.execute("BEGIN TRANSACTION")
             try:
                 publications.execute(f"CREATE SCHEMA IF NOT EXISTS {records.rsplit('.', 1)[0]}")
-                publications.execute(
-                    f"CREATE TABLE IF NOT EXISTS {schema} (version INTEGER PRIMARY KEY)"
-                )
+                publications.execute(f"CREATE TABLE IF NOT EXISTS {schema} (version INTEGER PRIMARY KEY)")
                 previous_versions = publications.execute(f"SELECT version FROM {schema}").fetchall()
                 if previous_versions and previous_versions != [(1,)]:
                     raise ValueError("UNSUPPORTED_PUBLICATION_SCHEMA")
@@ -244,9 +238,7 @@ def publish_research_quote_bundle(
                 raise ValueError("PUBLICATION_ORIGIN_REVIEW_REQUIRED")
             success = False
             for audit_row in linked:
-                (linked_job, approved, verified, command, scope, cfg, state, actor, revision) = (
-                    audit_row
-                )
+                (linked_job, approved, verified, command, scope, cfg, state, actor, revision) = audit_row
                 if (
                     not isinstance(linked_job, str)
                     or not linked_job.strip()

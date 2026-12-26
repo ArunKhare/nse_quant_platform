@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import math
 import re
 from dataclasses import asdict, dataclass
@@ -11,7 +10,12 @@ from datetime import UTC, date, datetime
 from itertools import islice
 from pathlib import Path
 
-from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    loads,
+    sha256_file,
+    sha256_hex,
+)
 
 
 @dataclass(frozen=True)
@@ -87,11 +91,7 @@ class CaptureHealth:
 
 
 def _hash(path: Path) -> str:
-    checksum = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            checksum.update(chunk)
-    return checksum.hexdigest()
+    return sha256_file(path)
 
 
 def _metadata(path: Path) -> tuple[dict[str, object] | None, str | None, str | None]:
@@ -111,10 +111,10 @@ def _metadata(path: Path) -> tuple[dict[str, object] | None, str | None, str | N
     try:
         value = loads(raw)
     except ValueError:
-        return None, hashlib.sha256(raw).hexdigest(), "INVALID_JSON"
+        return None, sha256_hex(raw), "INVALID_JSON"
     if not isinstance(value, dict):
-        return None, hashlib.sha256(raw).hexdigest(), "INVALID_TYPE"
-    return value, hashlib.sha256(raw).hexdigest(), None
+        return None, sha256_hex(raw), "INVALID_TYPE"
+    return value, sha256_hex(raw), None
 
 
 def _audit(source: Path, wanted_job: str | None) -> tuple[str, str | None]:
@@ -175,7 +175,7 @@ def _valid_envelope(
     payload = base64.b64decode(value["payload_base64"], validate=True)
     if len(payload) > 1_048_576:
         raise ValueError("Payload limit")
-    payload_hash = hashlib.sha256(payload).hexdigest()
+    payload_hash = sha256_hex(payload)
     declared_payload_hash = value.get("payload_sha256")
     if require_payload_hash and declared_payload_hash != payload_hash:
         raise ValueError("Payload checksum missing")
@@ -472,7 +472,7 @@ def inspect_capture(
     fingerprints["segment_diagnostics"] = [asdict(item) for item in results]
     fingerprints["audit_state"] = audit_state
     fingerprints["audit_job_id"] = audit_job
-    fingerprint = hashlib.sha256(canonical_hash_bytes(fingerprints)).hexdigest()
+    fingerprint = sha256_hex(canonical_hash_bytes(fingerprints))
     return CaptureHealth(
         1,
         datetime.now(UTC).isoformat(),

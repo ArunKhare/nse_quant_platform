@@ -5,9 +5,9 @@ module preserves a deterministic JSON representation of each returned record
 inside the existing durable capture journal; it does not synthesize candles
 from WebSocket ticks.
 """
+
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from collections.abc import Iterator
@@ -20,6 +20,9 @@ import duckdb
 
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 
@@ -59,13 +62,9 @@ def _capture_config_hash(
 ) -> str:
     """Fingerprint effective, non-secret acquisition settings in the audit job."""
     settings = get_settings()
-    chunk_setting = (
-        "historical_day_chunk_days" if interval == "day" else "historical_1m_chunk_days"
-    )
+    chunk_setting = "historical_day_chunk_days" if interval == "day" else "historical_1m_chunk_days"
     effective_config: dict[str, object] = {
-        "historical_request_min_interval_seconds": (
-            settings.market_data.kite.historical_request_min_interval_seconds
-        ),
+        "historical_request_min_interval_seconds": (settings.market_data.kite.historical_request_min_interval_seconds),
         chunk_setting: getattr(settings.market_data.kite, chunk_setting),
         "max_in_flight_requests": settings.market_data.acquisition.max_in_flight_requests,
     }
@@ -92,7 +91,7 @@ def _capture_config_hash(
         separators=(",", ":"),
         allow_nan=False,
     ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
+    return sha256_hex(canonical)
 
 
 def _json_default(value: object) -> str:
@@ -152,10 +151,7 @@ class ProviderCandleCaptureSession:
     ) -> None:
         if interval not in {"1m", "day"}:
             raise ValueError("HISTORICAL_CANDLE_INTERVAL_UNSUPPORTED")
-        if not all(
-            isinstance(value, str) and value.strip()
-            for value in (session_id, actor_id, code_revision)
-        ):
+        if not all(isinstance(value, str) and value.strip() for value in (session_id, actor_id, code_revision)):
             raise ValueError("HISTORICAL_CANDLE_CAPTURE_IDENTITY_REQUIRED")
         journal_root.mkdir(parents=True, exist_ok=True)
         journal = RawFrameJournal(
@@ -171,7 +167,7 @@ class ProviderCandleCaptureSession:
         self.job_id = self._ledger.plan_job(
             command_name="capture.kite_source_observations@1",
             actor_id=actor_id,
-            scope_ref="sha256:" + hashlib.sha256(session_id.encode()).hexdigest(),
+            scope_ref="sha256:" + sha256_hex(session_id.encode()),
             code_revision=code_revision,
             config_hash=config,
         )

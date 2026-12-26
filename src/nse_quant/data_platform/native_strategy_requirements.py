@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
-
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
 
 VERSION = "iron-condor-proposal-input-requirements@1"
 STRATEGY = "iron_condor_monitor"
@@ -54,7 +55,7 @@ REQUIREMENTS: tuple[tuple[str, str, str], ...] = (
 REQUIREMENT_IDS: frozenset[str] = frozenset(req_id for req_id, _source, _need in REQUIREMENTS)
 AUTO_COVERABLE_REQUIREMENT_IDS: frozenset[str] = REQUIREMENT_IDS - {AUTHORITATIVE_IDENTITY_REQUIREMENT}
 
-DEFINITION_SHA256 = hashlib.sha256(canonical_hash_bytes([VERSION, STRATEGY, REQUIREMENTS])).hexdigest()
+DEFINITION_SHA256 = sha256_hex(canonical_hash_bytes([VERSION, STRATEGY, REQUIREMENTS]))
 
 STAGES = (
     "kill_switch",

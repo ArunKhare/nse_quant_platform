@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.bronze_support_reader import (
@@ -55,10 +58,7 @@ def _statement_bytes(registry: Any, assertion_id: str) -> bytes | None:
     current = registry.execute("SELECT current_database()").fetchone()
     if current is None:
         raise ValueError("UNDERLYING_REVALIDATION_CATALOG_UNAVAILABLE")
-    table = ".".join(
-        '"' + str(x).replace('"', '""') + '"'
-        for x in (current[0], "identity_evidence", "assertions")
-    )
+    table = ".".join('"' + str(x).replace('"', '""') + '"' for x in (current[0], "identity_evidence", "assertions"))
     rows = registry.execute(
         f"SELECT CASE WHEN octet_length(assertion_bytes)<=? THEN assertion_bytes END "
         f"FROM {table} WHERE assertion_id=? LIMIT 2",
@@ -137,9 +137,7 @@ def revalidate_underlying_assertion_support(
     expected_bytes = kernel.encode_underlying_assertion(expected)
 
     def report(reasons: tuple[str, ...], **facts: Any) -> UnderlyingSupportRevalidation:
-        return UnderlyingSupportRevalidation(
-            VERSION, assertion_id, "review_required", reasons, **facts
-        )
+        return UnderlyingSupportRevalidation(VERSION, assertion_id, "review_required", reasons, **facts)
 
     if expected.assertion_id != assertion_id:
         return report(("EXPLICIT_REQUEST_DOES_NOT_MATCH_ASSERTION_PIN",))
@@ -214,11 +212,7 @@ def revalidate_underlying_assertion_support(
     second = inspect_underlying_support_storage(bronze, request=checked, expected_audit=audit)
     after = archive.read_underlying_assertion_recording(registry, assertion_id=assertion_id)
     raw_after = _statement_bytes(registry, assertion_id)
-    registry_same = (
-        complete_recording(after)
-        and _same(asdict(before), asdict(after))
-        and raw_after == raw_before
-    )
+    registry_same = complete_recording(after) and _same(asdict(before), asdict(after)) and raw_after == raw_before
     support_same = _same(asdict(first), asdict(second))
     support_complete = complete_support(first) and complete_support(second)
     reasons: tuple[str, ...] = tuple(
@@ -242,12 +236,12 @@ def revalidate_underlying_assertion_support(
     )
     if reasons:
         return report(reasons, **facts)
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         _canonical(
             [
                 VERSION,
                 assertion_id,
-                hashlib.sha256(expected_bytes).hexdigest(),
+                sha256_hex(expected_bytes),
                 asdict(audit),
                 asdict(before),
                 asdict(after),
@@ -255,7 +249,7 @@ def revalidate_underlying_assertion_support(
                 asdict(second),
             ]
         ).encode()
-    ).hexdigest()
+    )
     return UnderlyingSupportRevalidation(
         VERSION,
         assertion_id,

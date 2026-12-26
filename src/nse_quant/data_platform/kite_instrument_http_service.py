@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -11,7 +10,10 @@ from typing import Any
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
 from nse_quant.data_platform.kite_instrument_http import (
     CAPTURE_VERSION,
     DEFAULT_HTTP_POLICY,
@@ -31,7 +33,7 @@ def canonical(value: object) -> bytes:
 
 
 def fingerprint(value: object) -> str:
-    return hashlib.sha256(canonical(value)).hexdigest()
+    return sha256_hex(canonical(value))
 
 
 @dataclass(frozen=True)

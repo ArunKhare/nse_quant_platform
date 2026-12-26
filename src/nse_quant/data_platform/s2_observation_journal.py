@@ -15,6 +15,9 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import native_surface_recording as native
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 
 VERSION = "s2-reviewed-observation-journal@1"
 COMMAND = "persist.s2_reviewed_observation@1"
@@ -27,7 +30,7 @@ def _request(request: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
     raw = common.canonical(request)
     if not 0 < len(raw) <= MAX_BYTES:
         raise ValueError("S2_REQUEST_BYTE_BOUND")
-    value = json.loads(raw)
+    value = loads(raw)
     if set(value) != {"snapshots", "artifacts", "policy"}:
         raise ValueError("S2_EXACT_REQUEST_FIELDS_REQUIRED")
     snapshots = value["snapshots"]
@@ -83,7 +86,7 @@ def _assemble(bronze: Any, doc: dict[str, Any]) -> bytes:
     seen_expiries: dict[str, str] = {}
     for pins in ordered:
         for raw in native.read_option_chain_snapshot_bronze(bronze, **pins):
-            row = json.loads(raw)["stored_fields"]
+            row = loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]
             stamp = native._clock(row["ts"])
@@ -150,7 +153,7 @@ def observe(bronze: Any, request: bytes) -> bytes:
     base.readonly(bronze)
     if type(request) is not bytes or not 0 < len(request) <= MAX_BYTES:
         raise ValueError("S2_REQUEST_BYTE_BOUND")
-    checked, doc = _request(json.loads(request))
+    checked, doc = _request(loads(request))
     if checked != request:
         raise ValueError("S2_CANONICAL_REQUEST_REQUIRED")
     for pins in doc["snapshots"]:
@@ -163,7 +166,7 @@ def observe(bronze: Any, request: bytes) -> bytes:
     except (ValueError, KeyError, TypeError, OverflowError):
         quality, record, reason = "rejected", None, "SURFACE_INPUTS_REJECTED"
     else:
-        quality, record, reason = "valid_observation", json.loads(assembled), None
+        quality, record, reason = "valid_observation", loads(assembled), None
     body = common.canonical(
         dict(
             version=VERSION,
@@ -288,7 +291,7 @@ def persist(
         digest=expected_sha256,
         exact_retry=retry is not None,
         conflicted=len(final) > 1,
-        quality_state=json.loads(body)["quality_state"],
+        quality_state=loads(body)["quality_state"],
         decision_eligibility_asserted=False,
     )
 
@@ -303,7 +306,7 @@ def replay(bronze: Any, reader: Any, *, observation_id: str, expected_sha256: st
     if len(rows) != 1 or rows[0][0] != expected_sha256:
         raise ValueError("S2_MISSING_CONFLICTED_OR_WRONG_PIN")
     body = bytes(rows[0][1])
-    doc = json.loads(body)
+    doc = loads(body)
     if observe(bronze, common.canonical(doc["request"])) != body:
         raise ValueError("S2_REPLAY_MISMATCH")
     if _verify(reader, observation_id) != rows:

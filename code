@@ -1,0 +1,120 @@
+
+=== legacy_parquet_or_migration (4) ===
+  data_platform/bronze.py:15: import pyarrow as pa
+  data_platform/medallion_market_candles.py:14: import pyarrow as pa
+  data_platform/medallion_market_silver.py:20: import pyarrow as pa
+  data_platform/medallion_native_option_chain_silver.py:500: import pyarrow as pa
+
+=== manual_hex64_regex (58) ===
+  core/settings.py:201: if value is not None and re.fullmatch(r"[0-9a-f]{64}", value) is None:
+  data_platform/gold_common.py:19: _HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
+  data_platform/gold_feature_quack.py:78: return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/gold_quote_build_cli.py:22: if not re.fullmatch(r"[a-f0-9]{64}", args.assessment_revision_id):
+  data_platform/gold_quote_features.py:45: return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/gold_quote_store.py:36: return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/kite_frame_reader.py:37: return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/legacy_silver_common.py:28: return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/medallion_native_option_chain_bronze.py:30: _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+  data_platform/medallion_native_option_chain_bronze.py:31: _SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+  data_platform/medallion_spot_features_gold.py:37: _HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
+  data_platform/native_kite_capture.py:32: _HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
+  data_platform/native_option_chain_snapshot.py:21: _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+  data_platform/native_reference_evidence.py:66: if not re.fullmatch(r"[a-f0-9]{64}", value):
+  data_platform/native_reference_lookup_cli.py:22: if not re.fullmatch(r"[a-f0-9]{64}", args.assessment_revision_id):
+  data_platform/native_refusal_decision.py:46: return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/native_research_option.py:52: return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/native_strategy_input_coverage.py:21: _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+  data_platform/native_surface_quack.py:45: _SHA256 = re.compile(r"^[a-f0-9]{64}$")
+  data_platform/native_surface_reference_resolver.py:33: _SHA256 = re.compile(r"^[a-f0-9]{64}$")
+  data_platform/observed_key_lifecycle.py:39: return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/packet_association_cli.py:24: if not re.fullmatch(r"[a-f0-9]{64}", pin):
+  data_platform/packet_association_silver.py:69: if not isinstance(pin, str) or not re.fullmatch(r"[a-f0-9]{64}", pin):
+  data_platform/packet_reference_association.py:26: return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  data_platform/policy_checkpoint_record.py:25: return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+  ... and 33 more
+
+=== hashlib_sha256 (38) ===
+  analytics/constant_maturity_inputs.py:269: fingerprint = hashlib.sha256(
+  analytics/s2_iv30_history.py:52: return hashlib.sha256(raw).hexdigest()
+  cli/event_impact_synthesis_cli.py:41: return hashlib.sha256(canonical).hexdigest()
+  cli/event_impact_synthesis_persistence_cli.py:42: return hashlib.sha256(canonical).hexdigest()
+  cli/event_impact_synthesis_validation_cli.py:40: return hashlib.sha256(canonical).hexdigest()
+  cli/event_impact_synthesis_validation_import_cli.py:45: return hashlib.sha256(canonical).hexdigest()
+  cli/event_impact_synthesis_validation_persistence_cli.py:44: return hashlib.sha256(canonical).hexdigest()
+  cli/event_outcome_research_cli.py:40: return hashlib.sha256(canonical).hexdigest()
+  cli/event_outcome_research_persistence_cli.py:42: return hashlib.sha256(canonical).hexdigest()
+  data_platform/medallion_market_candles.py:272: lineage_hasher = hashlib.sha256(b"[")
+  data_platform/medallion_market_silver.py:273: lineage_hasher = hashlib.sha256(b"[")
+  data_platform/native_kite_capture.py:37: checksum = hashlib.sha256()
+  data_platform/native_kite_capture.py:178: self._segment_hasher = hashlib.sha256()
+  market_data/india_vix_inputs.py:88: return hashlib.sha256(text.encode("utf-8")).hexdigest()
+  market_data/kite_stream.py:792: scope_ref="sha256:" + hashlib.sha256(run_id.encode()).hexdigest(),
+  market_data/kite_stream.py:794: config_hash=hashlib.sha256(
+  market_data/kite_stream.py:1063: payload_hash = hashlib.sha256(payload).hexdigest()
+  market_data/kite_stream.py:1380: payload_hash = hashlib.sha256(payload).hexdigest()
+  market_data/market_state_history.py:116: if hashlib.sha256(manifest_bytes).hexdigest() != pointer.get("manifest_sha256"):
+  market_data/market_state_history.py:155: schema_digest = hashlib.sha256(schema_descriptor.encode("utf-8")).hexdigest()
+  market_data/market_state_history.py:185: mix = hashlib.sha256(f"{int(raw_xor or 0)}:{int(raw_sum or 0)}".encode("ascii")).hexdigest()[:16]
+  market_data/market_state_history.py:719: manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+  market_data/market_state_history.py:775: if hashlib.sha256(manifest_bytes).hexdigest() != reference.get("manifest_sha256"):
+  market_data/native_surface_reference_providers.py:133: digest = hashlib.sha256(raw).hexdigest()
+  market_data/native_surface_reference_providers.py:344: record_id = hashlib.sha256(b"kite-matched-forward\x00" + key.encode() + b"\x00" + payload).hexdigest()
+  ... and 13 more
+
+=== json_loads (74) ===
+  analytics/s2_iv30_history.py:166: doc = json.loads(raw)
+  cli/event_impact_mapping_cli.py:142: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_cli.py:185: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_persistence_cli.py:220: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_query_cli.py:96: "evidence": json.loads(row[5]) if row[5] else None,
+  cli/event_impact_synthesis_query_cli.py:164: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_cli.py:192: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_compact_cli.py:173: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_count_cli.py:161: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_delete_cli.py:172: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_exists_cli.py:161: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_export_cli.py:111: "validation": json.loads(row[6]) if row[6] else None,
+  cli/event_impact_synthesis_validation_export_cli.py:216: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_import_cli.py:243: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_latest_cli.py:114: "validation": json.loads(row[6]) if row[6] else None,
+  cli/event_impact_synthesis_validation_latest_cli.py:180: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_optimize_cli.py:173: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_persistence_cli.py:228: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_prune_cli.py:172: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_purge_cli.py:172: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_query_cli.py:99: "validation": json.loads(row[6]) if row[6] else None,
+  cli/event_impact_synthesis_validation_query_cli.py:167: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_truncate_cli.py:172: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_impact_synthesis_validation_vacuum_cli.py:172: payload = json.loads(input_path.read_text(encoding="utf-8"))
+  cli/event_outcome_panel_cli.py:53: payload_dict = json.loads(payload) if isinstance(payload, str) else payload
+  ... and 49 more
+
+=== json_dumps_canonical (65) ===
+  analytics/s2_iv30_history.py:48: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  cli/event_impact_synthesis_persistence_cli.py:153: json.dumps(record["evidence"], sort_keys=True, separators=(",", ":")),
+  cli/event_impact_synthesis_validation_export_cli.py:141: json.dumps(export, sort_keys=True, separators=(",", ":")),
+  cli/event_impact_synthesis_validation_import_cli.py:169: json.dumps(validation, sort_keys=True, separators=(",", ":")),
+  cli/event_impact_synthesis_validation_persistence_cli.py:161: json.dumps(record["validation"], sort_keys=True, separators=(",", ":")),
+  cli/event_outcome_research_persistence_cli.py:144: json.dumps(record["panel"], sort_keys=True, separators=(",", ":")),
+  data_platform/gold_quote_features.py:34: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  data_platform/gold_quote_reader.py:35: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  data_platform/gold_quote_store.py:28: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  data_platform/historical_acquisition.py:59: content = json.dumps(state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/legacy_silver_common.py:20: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/medallion_capture_consumer.py:3655: json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/native_iron_condor_decision_loop_evidence_cli.py:111: print(json.dumps(result, sort_keys=True, separators=(",", ":"), default=_json_default))
+  data_platform/native_reference_decode.py:39: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  data_platform/native_reference_reader.py:26: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  data_platform/native_refusal_decision.py:38: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/native_surface_reference_normalizers.py:35: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/native_surface_reference_pipeline.py:34: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/native_surface_reference_resolver.py:61: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/observed_key_lifecycle.py:31: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  data_platform/packet_association_reader.py:38: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=instant)
+  data_platform/packet_association_silver.py:31: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=timestamp)
+  data_platform/packet_reference_association.py:35: encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=timestamp)
+  data_platform/policy_checkpoint_record.py:17: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  data_platform/publication_admission.py:36: return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+  ... and 40 more
+
+=== os_rename_windows_unsafe (0) ===

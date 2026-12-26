@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict
@@ -11,6 +10,7 @@ from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.packet_reference_association import (
     ASSOCIATION_VERSION,
     associate_packet_reference,
@@ -28,13 +28,11 @@ def _canonical(value: object) -> str:
             raise ValueError("AWARE_TIME_REQUIRED")
         return item.astimezone(UTC).isoformat()
 
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=timestamp
-    )
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=timestamp)
 
 
 def _digest(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _name(conn: Any, schema: str, table: str) -> str:
@@ -84,9 +82,7 @@ def persist_packet_association(
     ).fetchone():
         raise ValueError("DEDICATED_SILVER_REQUIRED")
     versions = [STORE_VERSION, ASSOCIATION_VERSION]
-    input_id = _digest(
-        [frame_revision_id, packet_ordinal, reference_assessment_revision_id, versions]
-    )
+    input_id = _digest([frame_revision_id, packet_ordinal, reference_assessment_revision_id, versions])
     ledger = AuditLedger(target)
     if initialize:
         ledger.initialize()
@@ -105,9 +101,7 @@ def persist_packet_association(
             target.execute("BEGIN TRANSACTION")
             try:
                 target.execute(f"CREATE SCHEMA IF NOT EXISTS {assessments.rsplit('.', 1)[0]}")
-                target.execute(
-                    f"CREATE TABLE IF NOT EXISTS {schema_table} (version INTEGER PRIMARY KEY)"
-                )
+                target.execute(f"CREATE TABLE IF NOT EXISTS {schema_table} (version INTEGER PRIMARY KEY)")
                 if not target.execute(f"SELECT version FROM {schema_table}").fetchall():
                     target.execute(f"INSERT INTO {schema_table} VALUES (1)")
                 target.execute(f"""CREATE TABLE IF NOT EXISTS {assessments} (
@@ -200,8 +194,7 @@ def persist_packet_association(
                     raise ValueError("ASSOCIATION_VERSION_CONTENT_MISMATCH")
             else:
                 prior = target.execute(
-                    f"SELECT revision_id FROM {assessments} WHERE input_revision_id=? "
-                    "ORDER BY revision_id LIMIT ?",
+                    f"SELECT revision_id FROM {assessments} WHERE input_revision_id=? ORDER BY revision_id LIMIT ?",
                     [input_id, MAX_HISTORY + 1],
                 ).fetchall()
                 if len(prior) > MAX_HISTORY:
@@ -227,9 +220,7 @@ def persist_packet_association(
                         job,
                     ],
                 )
-            target.execute(
-                f"INSERT INTO {attempts} VALUES (?,?,?)", [job, revision, datetime.now(UTC)]
-            )
+            target.execute(f"INSERT INTO {attempts} VALUES (?,?,?)", [job, revision, datetime.now(UTC)])
             target.execute("COMMIT")
         except BaseException:
             target.execute("ROLLBACK")

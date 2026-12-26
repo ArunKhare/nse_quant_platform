@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-recovery-capture-observation@1"
 MAX_PLAN_BYTES = 262144
@@ -30,10 +33,7 @@ def compare_recovery_capture_plans(
     second: bytes,
 ) -> RecoveryCaptureComparison:
     """Compare full retained plan DTO bytes, not its internal observation digests."""
-    if any(
-        type(raw) is not bytes or not 0 < len(raw) <= MAX_PLAN_BYTES
-        for raw in (recorded, first, second)
-    ):
+    if any(type(raw) is not bytes or not 0 < len(raw) <= MAX_PLAN_BYTES for raw in (recorded, first, second)):
         raise ValueError("IV_RECOVERY_CAPTURE_BOUNDED_PLAN_BYTES_REQUIRED")
     one, two, stable = first == recorded, second == recorded, first == second
     reasons = tuple(
@@ -45,16 +45,16 @@ def compare_recovery_capture_plans(
         )
         if not flag
     )
-    hashes = tuple(hashlib.sha256(raw).hexdigest() for raw in (recorded, first, second))
+    hashes = tuple(sha256_hex(raw) for raw in (recorded, first, second))
     core = [VERSION, hashes, one, two, stable, reasons]
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         json.dumps(
             core,
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
         ).encode()
-    ).hexdigest()
+    )
     return RecoveryCaptureComparison(
         VERSION,
         one,

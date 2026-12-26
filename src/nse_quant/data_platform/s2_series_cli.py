@@ -10,6 +10,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import sha256_hex
+
 
 def _read(path: Path, limit: int) -> bytes:
     with path.open("rb") as handle:
@@ -107,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         artifact = api.prepare_eod(raw)
         _write_new(args.output, artifact)
-        print(json.dumps(dict(status="PREPARED_NOT_PUBLISHED", digest=api.sha(artifact))))
+        print(json.dumps(dict(status="PREPARED_NOT_PUBLISHED", digest=sha256_hex(artifact))))
         return 0
     import duckdb
 
@@ -129,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "prepare-minute":
             raw = api.prepare_minutes(**sources, revision_ids=args.revision)
             _write_new(args.output, raw)
-            result = dict(status="PREPARED_NOT_PUBLISHED", digest=api.sha(raw))
+            result = dict(status="PREPARED_NOT_PUBLISHED", digest=sha256_hex(raw))
         elif args.command == "init":
             if args.db.exists() or args.db.is_symlink():
                 raise FileExistsError("S2_NEW_DATABASE_PATH_REQUIRED")
@@ -159,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
                     **sources,
                 )
                 _write_new(args.output, raw)
-                result = dict(status="REPLAYED_NOT_PUBLISHED", digest=api.sha(raw))
+                result = dict(status="REPLAYED_NOT_PUBLISHED", digest=sha256_hex(raw))
     print(json.dumps(result, sort_keys=True))
     return 0
 

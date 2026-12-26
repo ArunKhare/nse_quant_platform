@@ -5,11 +5,15 @@ No legacy script is auto-bound. Workflow orchestration cannot roll back child ef
 
 from __future__ import annotations
 
-import hashlib
 import json
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Protocol
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.scopes import ExecutionScope
@@ -68,7 +72,7 @@ def _encode(payload: object) -> bytes:
 
 
 def _identity(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
+    return sha256_hex(payload)
 
 
 @dataclass(frozen=True)
@@ -171,7 +175,7 @@ class WorkflowRunner:
                     "step_id": step.step_id,
                     "required": step.required,
                     "preflight_plan_id": report.plan_id,
-                    "preflight_plan": json.loads(report.plan_json),
+                    "preflight_plan": loads(report.plan_json),
                 }
             )
         payload = _encode(
@@ -249,9 +253,7 @@ class WorkflowRunner:
                         try:
                             receipt_id = self._receipt(job_id, plan_id, "FAILED", outcomes)
                         except Exception as receipt_error:
-                            error.add_note(
-                                f"Workflow receipt failure: {type(receipt_error).__name__}"
-                            )
+                            error.add_note(f"Workflow receipt failure: {type(receipt_error).__name__}")
                         failure = WorkflowFailed(
                             WorkflowReport(
                                 plan_id,
@@ -263,11 +265,7 @@ class WorkflowRunner:
                             )
                         )
                         raise failure from error
-            status = (
-                "SUCCEEDED_WITH_WARNINGS"
-                if any(item.status == "FAILED" for item in outcomes)
-                else "SUCCEEDED"
-            )
+            status = "SUCCEEDED_WITH_WARNINGS" if any(item.status == "FAILED" for item in outcomes) else "SUCCEEDED"
             receipt_id = self._receipt(job_id, plan_id, status, outcomes)
         return WorkflowReport(plan_id, job_id, receipt_id, status, tuple(outcomes), plan_json)
 

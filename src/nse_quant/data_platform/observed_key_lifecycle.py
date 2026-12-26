@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -10,6 +9,10 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "observed-governance-key-lifecycle@1"
 EVENT_VERSION = "observed-governance-key-event@1"
@@ -29,7 +32,7 @@ def canonical(value: object) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -37,9 +40,7 @@ def pin(value: object) -> bool:
 
 
 def _identifier(value: object) -> bool:
-    return (
-        type(value) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}", value) is not None
-    )
+    return type(value) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}", value) is not None
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -83,9 +84,10 @@ class LifecycleScope:
     policy_id: str
 
     def __post_init__(self) -> None:
-        if not all(
-            _identifier(x) for x in (self.series_id, self.namespace, self.policy_id)
-        ) or self.asset_kind not in ("INDEX", "EQUITY"):
+        if not all(_identifier(x) for x in (self.series_id, self.namespace, self.policy_id)) or self.asset_kind not in (
+            "INDEX",
+            "EQUITY",
+        ):
             raise KeyLifecycleRejected("KEY_LIFECYCLE_EXACT_SCOPE_REQUIRED")
 
 
@@ -95,13 +97,7 @@ def signing_message(raw_document: bytes, role: str) -> bytes:
     if role not in ("CURRENT", "SUCCESSOR"):
         raise KeyLifecycleRejected("KEY_LIFECYCLE_SIGNATURE_ROLE")
     label = role.encode()
-    return (
-        DOMAIN
-        + len(label).to_bytes(2, "big")
-        + label
-        + len(raw_document).to_bytes(8, "big")
-        + raw_document
-    )
+    return DOMAIN + len(label).to_bytes(2, "big") + label + len(raw_document).to_bytes(8, "big") + raw_document
 
 
 def encode_signed_event(
@@ -123,9 +119,7 @@ def encode_signed_event(
         dict(
             document_hex=raw_document.hex(),
             signature_hex=signature.hex(),
-            successor_signature_hex=(
-                None if successor_signature is None else successor_signature.hex()
-            ),
+            successor_signature_hex=(None if successor_signature is None else successor_signature.hex()),
         )
     )
     if len(raw) > MAX_RECORD_BYTES:
@@ -256,10 +250,7 @@ def inspect_key_lifecycle(
             introduced.add(sha(successor))
             active = successor
         elif event["action"] == "REVOKE":
-            if (
-                event["successor_public_key_hex"] is not None
-                or envelope["successor_signature_hex"] is not None
-            ):
+            if event["successor_public_key_hex"] is not None or envelope["successor_signature_hex"] is not None:
                 raise KeyLifecycleRejected("KEY_LIFECYCLE_REVOCATION_SHAPE")
             retired.add(sha(active))
             active = None

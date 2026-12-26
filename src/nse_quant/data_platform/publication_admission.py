@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -10,6 +9,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.feature_bundle import decode_quote_bundle, valid_pin
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.quote_publication_reader import read_research_publication
 
 POLICY_VERSION = "research-publication-admission@1"
@@ -34,7 +37,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 DEFINITION_FINGERPRINT = _hash(_canonical(DEFINITION).encode())
@@ -52,7 +55,7 @@ def _json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_ADMISSION_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _clock(value: datetime | None) -> str | None:

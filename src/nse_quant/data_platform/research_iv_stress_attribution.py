@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import platform
@@ -10,6 +9,11 @@ import re
 from dataclasses import asdict, dataclass, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import TYPE_CHECKING
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.research_iv_spot_stress import ResearchIvSpotStress
@@ -76,9 +80,7 @@ def decompose_spot_move(
             is None
         ):
             raise ValueError("ATTRIBUTION_BOUNDED_EXACT_SPOT_STRINGS_REQUIRED")
-    with localcontext(
-        Context(prec=64, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-    ):
+    with localcontext(Context(prec=64, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
         base, shocked = Decimal(base_spot_decimal), Decimal(shocked_spot_decimal)
         if (
             not Decimal("0.00000001") <= base <= Decimal("1000000000")
@@ -190,12 +192,10 @@ def attribute_research_iv_spot_stress(study: ResearchIvSpotStress) -> ResearchIv
     if not 0 < len(raw) <= stress.MAX_RESULT_BYTES:
         raise ValueError("ATTRIBUTION_SOURCE_STUDY_BYTE_LIMIT")
     # Exact existing @1 codec helper: no copied BSM, study schema or native dependency.
-    record._study(json.loads(raw), list(shocks))
+    record._study(loads(raw), list(shocks))
     points: list[StressAttributionPoint] = []
     for shock, point in zip(shocks, study.points, strict=True):
-        with localcontext(
-            Context(prec=64, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)
-        ):
+        with localcontext(Context(prec=64, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, clamp=0)):
             expected_spot = stress.shocked_spot_decimal(study.spot_decimal, shock)
         if point.shocked_spot_decimal != expected_spot:
             raise ValueError("ATTRIBUTION_EXACT_SHOCK_COORDINATE_MISMATCH")
@@ -211,14 +211,14 @@ def attribute_research_iv_spot_stress(study: ResearchIvSpotStress) -> ResearchIv
         VERSION,
         METHOD,
         study.evidence_fingerprint,
-        hashlib.sha256(raw).hexdigest(),
+        sha256_hex(raw),
         study.scipy_version,
         study.python_version,
         platform.python_version(),
         tuple(points),
         "",
     )
-    fingerprint = hashlib.sha256(canonical(asdict(result))).hexdigest()
+    fingerprint = sha256_hex(canonical(asdict(result)))
     result = replace(result, evidence_fingerprint=fingerprint)
     if len(canonical(asdict(result))) > MAX_ATTRIBUTION_BYTES:
         raise ValueError("ATTRIBUTION_RESULT_BYTE_LIMIT")

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.analytics import constant_maturity_inputs as cm
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "s2-surface-evidence@1"
 MAX_BYTES = 8 * 1024 * 1024
@@ -25,7 +28,7 @@ def _encode(value: Any) -> bytes:
 
 
 def sha256(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _time(value: str) -> datetime:
@@ -113,7 +116,7 @@ def build_bundle(evidence: dict[str, Any]) -> bytes:
     inputs = _encode(evidence)
     if not 0 < len(inputs) <= MAX_BYTES:
         raise ValueError("INPUT_BYTE_BOUND")
-    doc = json.loads(inputs)
+    doc = loads(inputs)
     raw = _encode(dict(version=VERSION, evidence=doc, result=_evaluate(doc)))
     if len(raw) > MAX_BYTES:
         raise ValueError("BUNDLE_BYTE_BOUND")
@@ -124,7 +127,7 @@ def replay_bundle(raw: bytes, *, expected_sha256: str) -> dict[str, Any]:
     """Require an external pin, then recompute and compare the complete bundle."""
     if not 0 < len(raw) <= MAX_BYTES or sha256(raw) != expected_sha256:
         raise ValueError("BUNDLE_PIN_OR_BOUND_MISMATCH")
-    doc = json.loads(raw)
+    doc = loads(raw)
     _shape(doc, "version evidence result")
     if doc["version"] != VERSION or build_bundle(doc["evidence"]) != raw:
         raise ValueError("SURFACE_REPLAY_MISMATCH")

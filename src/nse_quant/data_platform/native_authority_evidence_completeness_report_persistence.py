@@ -9,10 +9,14 @@ POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_canonical,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
 VERSION = "native-authority-evidence-completeness-report-persistence@1"
@@ -30,10 +34,6 @@ REQUIRED_OBLIGATIONS = (
 )
 
 
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
 def _validate_evidence(evidence: dict[str, Any]) -> None:
     if evidence.get("kind") not in EVIDENCE_KINDS:
         raise Rejected("AUTHORITY_EVIDENCE_KIND_INVALID")
@@ -41,15 +41,6 @@ def _validate_evidence(evidence: dict[str, Any]) -> None:
         raise Rejected("AUTHORITY_EVIDENCE_SOURCE_INVALID")
     if not _pin(evidence.get("revision_id")) or not _pin(evidence.get("recording_fingerprint")):
         raise Rejected("AUTHORITY_EVIDENCE_PINS_INVALID")
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
 
 
 def persist_authority_evidence_completeness_report(
@@ -88,7 +79,7 @@ def persist_authority_evidence_completeness_report(
         "healed": False,
         "decision_eligibility_asserted": False,
     }
-    fingerprint = hashlib.sha256(_canonical_bytes(report)).hexdigest()
+    fingerprint = sha256_canonical(report, ensure_ascii=False)
     return {
         "version": VERSION,
         "persisted": True,
@@ -116,7 +107,7 @@ def replay_authority_evidence_completeness_report(
     fingerprint = persisted.get("report_fingerprint")
     if not _pin(fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_REPORT_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(report)).hexdigest() != fingerprint:
+    if sha256_canonical(report, ensure_ascii=False) != fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_REPORT_FINGERPRINT_MISMATCH")
     return {
         "version": VERSION,

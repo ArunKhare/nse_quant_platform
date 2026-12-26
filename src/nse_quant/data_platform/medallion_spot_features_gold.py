@@ -6,7 +6,6 @@ It admits only completed, complete NSE sessions and persists exact source pins.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import re
@@ -23,6 +22,7 @@ from nse_quant.data_platform.json_codec import (
     JSONDecodeError,
     canonical_hash_bytes,
     loads,
+    sha256_hex,
 )
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 
@@ -57,7 +57,7 @@ def _canonical(value: object) -> bytes:
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pin(value: object) -> bool:

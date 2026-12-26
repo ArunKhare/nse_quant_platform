@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -10,6 +9,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from nse_quant.data_platform import json_codec
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as CODEC_VERSION,
 )
@@ -50,7 +52,7 @@ def _canonical(value: object) -> bytes:
 
 
 def _sha(raw: bytes | bytearray | memoryview) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _aware(value: object) -> datetime:

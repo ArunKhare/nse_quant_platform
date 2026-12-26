@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.reference_supersession import (
     MAX_ASSESSMENTS,
     RESOLVER_VERSION,
@@ -24,7 +27,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _name(conn: Any, schema: str, table: str) -> str:
@@ -46,7 +49,7 @@ def _json(text: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_JSON")
 
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(text, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 @dataclass(frozen=True)
@@ -231,7 +234,7 @@ def lookup_native_reference(
         return outcome("NORMALIZATION_AUDIT_NOT_VERIFIED", active)
     if record[11] is None or record[12] is None or record[16] is None:
         return outcome("ASSESSMENT_RESOURCE_LIMIT", active)
-    if hashlib.sha256(record[11].encode()).hexdigest() != record[10]:
+    if sha256_hex(record[11].encode()) != record[10]:
         return outcome("GATE_FINGERPRINT_MISMATCH", active)
     if record[13] != "normalized":
         return outcome("ASSESSMENT_NOT_NORMALIZED", active)
@@ -266,9 +269,7 @@ def lookup_native_reference(
                 if len(selected) >= MAX_TOKEN_CANDIDATES:
                     return outcome("TOKEN_CANDIDATE_LIMIT", active)
                 selected.append(
-                    NativeReferenceRowPin(
-                        assessment_revision_id, ordinal, source_row["source_fields_hash"]
-                    )
+                    NativeReferenceRowPin(assessment_revision_id, ordinal, source_row["source_fields_hash"])
                 )
         candidates = tuple(selected)
     except (ValueError, TypeError, KeyError, RecursionError):

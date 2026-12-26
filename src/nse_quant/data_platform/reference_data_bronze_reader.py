@@ -7,13 +7,16 @@ or grant research/decision eligibility.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "provider-reference-data-bronze-ingestion@1"
 COMMAND = "ingest.provider_reference_data@1"
@@ -30,7 +33,7 @@ def _canonical(value: object) -> bytes:
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _strict_json(raw: bytes) -> Any:
@@ -46,7 +49,7 @@ def _strict_json(raw: bytes) -> Any:
         raise ValueError("REFERENCE_MANIFEST_NONFINITE_JSON")
 
     try:
-        value = json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+        value = loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("REFERENCE_MANIFEST_MALFORMED") from exc
     if _canonical(value) != raw:
@@ -70,9 +73,7 @@ def _qualified(connection: Any, schema: str, table: str) -> str:
     row = connection.execute("SELECT current_database()").fetchone()
     if row is None or not row[0]:
         raise ValueError("REFERENCE_BRONZE_CATALOG_REQUIRED")
-    return ".".join(
-        '"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table)
-    )
+    return ".".join('"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table))
 
 
 def read_reference_data_batch(
@@ -134,11 +135,7 @@ def read_reference_data_batch(
             f"first_job_id FROM {artifacts} WHERE artifact_hash=? LIMIT 2",
             [MAX_MANIFEST_BYTES, expected_manifest_sha256],
         ).fetchall()
-        if (
-            len(artifact_rows) != 1
-            or artifact_rows[0][0] is None
-            or artifact_rows[0][1] != batch[7]
-        ):
+        if len(artifact_rows) != 1 or artifact_rows[0][0] is None or artifact_rows[0][1] != batch[7]:
             raise ValueError("REFERENCE_MANIFEST_ARTIFACT_MISSING_OR_MISMATCHED")
         manifest_raw = bytes(artifact_rows[0][0])
         if _sha(manifest_raw) != expected_manifest_sha256:
@@ -173,9 +170,7 @@ def read_reference_data_batch(
             not isinstance(provider_id, str)
             or _PROVIDER_ID.fullmatch(provider_id) is None
             or any(
-                not isinstance(value, str)
-                or not 1 <= len(value.encode()) <= 128
-                or value.strip() != value
+                not isinstance(value, str) or not 1 <= len(value.encode()) <= 128 or value.strip() != value
                 for value in (dataset, subject)
             )
         ):
@@ -201,11 +196,7 @@ def read_reference_data_batch(
             raise ValueError("REFERENCE_SOURCE_LABEL_MISMATCH")
 
         records = manifest["records"]
-        if (
-            not isinstance(records, list)
-            or len(records) != batch[2]
-            or len(records) > MAX_RECORDS
-        ):
+        if not isinstance(records, list) or len(records) != batch[2] or len(records) > MAX_RECORDS:
             raise ValueError("REFERENCE_MANIFEST_RECORD_COUNT_MISMATCH")
 
         job = bronze.execute(
@@ -216,8 +207,7 @@ def read_reference_data_batch(
         if job != [(COMMAND, "sha256:" + batch_key, expected_config)]:
             raise ValueError("REFERENCE_INGESTION_JOB_MISMATCH")
         states = bronze.execute(
-            f"SELECT event_index,state,reason_code FROM {job_events} "
-            "WHERE job_id=? ORDER BY event_index LIMIT 5",
+            f"SELECT event_index,state,reason_code FROM {job_events} WHERE job_id=? ORDER BY event_index LIMIT 5",
             [batch[7]],
         ).fetchall()
         if states != [
@@ -279,17 +269,9 @@ def read_reference_data_batch(
                 or _sha(payload) != payload_hash
             ):
                 raise ValueError("REFERENCE_EVENT_LINEAGE_MISMATCH")
-            if (
-                not isinstance(received_at, datetime)
-                or received_at.tzinfo is None
-                or received_at.utcoffset() is None
-            ):
+            if not isinstance(received_at, datetime) or received_at.tzinfo is None or received_at.utcoffset() is None:
                 raise ValueError("REFERENCE_EVENT_RECEIPT_CLOCK_INVALID")
-            if (
-                not isinstance(recorded_at, datetime)
-                or recorded_at.tzinfo is None
-                or recorded_at.utcoffset() is None
-            ):
+            if not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None or recorded_at.utcoffset() is None:
                 raise ValueError("REFERENCE_EVENT_RECORDING_CLOCK_INVALID")
             if source_available_at is not None and (
                 not isinstance(source_available_at, datetime)
@@ -314,7 +296,7 @@ def read_reference_data_batch(
                 envelope = _strict_json(envelope_json.encode())
             except (TypeError, ValueError) as exc:
                 raise ValueError("REFERENCE_EVENT_ENVELOPE_INVALID") from exc
-            if envelope != json.loads(event.envelope_json):
+            if envelope != loads(event.envelope_json):
                 raise ValueError("REFERENCE_EVENT_ENVELOPE_CONTENT_MISMATCH")
             conflicts = bronze.execute(
                 f"SELECT count(*) FROM {variants} WHERE capture_event_id=?",
@@ -377,9 +359,7 @@ def read_reference_data_batch(
             )
         )
         batch_max_sequence = max(record["ingest_sequence"] for record in verified_records)
-        global_max_sequence = bronze.execute(
-            f"SELECT max(ingest_sequence) FROM {variants}"
-        ).fetchone()[0]
+        global_max_sequence = bronze.execute(f"SELECT max(ingest_sequence) FROM {variants}").fetchone()[0]
         if (
             expected_fingerprint != batch[0]
             or batch_max_sequence > batch[6]

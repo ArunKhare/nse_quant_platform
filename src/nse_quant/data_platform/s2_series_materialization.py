@@ -6,7 +6,6 @@ repair, latest-pointer selection or external side effects are implicit.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -15,6 +14,10 @@ from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "s2-series-materialization@1"
 COMMAND = "persist.s2_series_materialization@1"
@@ -46,7 +49,7 @@ def canonical(value: Any) -> bytes:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _pin(value: object) -> bool:
@@ -205,13 +208,13 @@ def prepare_minutes(bronze: Any, vix_silver: Any, *, revision_ids: list[str]) ->
     raw = minute.build_minute_bars(bronze, vix_silver, revision_ids=revision_ids)
     if not 0 < len(raw) <= 2 * 1024 * 1024:
         raise ValueError("S2_MINUTE_ARTIFACT_BYTE_BOUND")
-    return _wrap(MINUTE, json.loads(raw))
+    return _wrap(MINUTE, loads(raw))
 
 
 def _reproduce(raw: bytes, *, bronze: Any = None, vix_silver: Any = None) -> dict[str, Any]:
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
         raise ValueError("S2_MATERIALIZATION_BYTE_BOUND")
-    doc = json.loads(raw)
+    doc = loads(raw)
     if (
         type(doc) is not dict
         or canonical(doc) != raw

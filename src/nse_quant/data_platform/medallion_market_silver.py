@@ -22,6 +22,9 @@ import pyarrow as pa
 from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "medallion-market-silver@3"
 COMMAND = "medallion.normalize_market_ticks@1"
@@ -60,7 +63,7 @@ logger = logging.getLogger(__name__)
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _canonical(value: object) -> bytes:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -10,6 +9,11 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "research-iv-feature-bundle@1"
 MODEL_VERSION = "research-european-bsm-iv@1"
@@ -23,7 +27,7 @@ def canonical(value: object) -> str:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -47,7 +51,7 @@ def _json(raw: str, limit: int) -> dict[str, Any]:
     if not isinstance(raw, str) or not 0 < len(raw.encode()) <= limit:
         raise ValueError("IV_BUNDLE_COMPONENT_BYTE_LIMIT")
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
+        value = loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
         if not isinstance(value, dict) or canonical(value) != raw:
             raise ValueError("IV_BUNDLE_CANONICAL_OBJECT_REQUIRED")
     except (UnicodeError, RecursionError, OverflowError, json.JSONDecodeError):
@@ -65,11 +69,7 @@ def _clock(value: object) -> None:
     if not isinstance(value, str) or len(value) > 64:
         raise ValueError("IV_BUNDLE_SOURCE_CLOCK_INVALID")
     parsed = datetime.fromisoformat(value)
-    if (
-        parsed.tzinfo is None
-        or parsed.utcoffset() is None
-        or parsed.astimezone(UTC).isoformat() != value
-    ):
+    if parsed.tzinfo is None or parsed.utcoffset() is None or parsed.astimezone(UTC).isoformat() != value:
         raise ValueError("IV_BUNDLE_CANONICAL_UTC_SOURCE_CLOCK_REQUIRED")
 
 
@@ -135,9 +135,7 @@ CALCULATION_FIELDS = frozenset(
 GREEK_FIELDS = frozenset(
     {"price", "delta", "gamma", "vega_per_vol_unit", "theta_per_calendar_day", "rho_per_rate_unit"}
 )
-TERMS_FIELDS = frozenset(
-    {"strike", "annual_rate", "annual_dividend_yield", "assumed_years_to_expiry", "option_type"}
-)
+TERMS_FIELDS = frozenset({"strike", "annual_rate", "annual_dividend_yield", "assumed_years_to_expiry", "option_type"})
 
 
 def validate_member(member: IvBundleMember) -> tuple[str, str, str]:
@@ -220,8 +218,7 @@ def validate_member(member: IvBundleMember) -> tuple[str, str, str]:
     if (
         value["reason_codes"] != ["EXPLICIT_EUROPEAN_BSM_SCENARIO_SOLVED"]
         or any(
-            not isinstance(value[key], str)
-            or re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", value[key]) is None
+            not isinstance(value[key], str) or re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", value[key]) is None
             for key in ("scipy_version", "python_version")
         )
         or not _number(value["implied_volatility"])
@@ -283,9 +280,7 @@ def _validate(bundle: ResearchIvBundle) -> bytes:
         raise ValueError("IV_BUNDLE_MIXED_MODEL_DEFINITIONS_NOT_SUPPORTED")
     # Runtime labels are evidence context, not an assertion that dependencies are installed.
     runtime_pairs = {
-        tuple(
-            _json(item.calculation_json, 8192)[key] for key in ("scipy_version", "python_version")
-        )
+        tuple(_json(item.calculation_json, 8192)[key] for key in ("scipy_version", "python_version"))
         for item in bundle.members
     }
     if len(runtime_pairs) != 1:
@@ -340,10 +335,7 @@ def decode_research_iv_bundle(raw: bytes, *, expected_bundle_id: str) -> Researc
         items = value["members"]
         if not isinstance(items, list) or not 1 <= len(items) <= MAX_MEMBERS:
             raise ValueError("IV_BUNDLE_MEMBER_COUNT_INVALID")
-        if any(
-            not isinstance(item, dict) or set(item) != set(IvBundleMember.__dataclass_fields__)
-            for item in items
-        ):
+        if any(not isinstance(item, dict) or set(item) != set(IvBundleMember.__dataclass_fields__) for item in items):
             raise ValueError("IV_BUNDLE_EXACT_MEMBER_SCHEMA_REQUIRED")
         bundle = ResearchIvBundle(
             **dict(

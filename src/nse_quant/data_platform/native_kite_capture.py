@@ -26,6 +26,7 @@ from nse_quant.data_platform.json_codec import (
     canonical_hash_bytes,
     dumps_bytes,
     loads,
+    sha256_hex,
 )
 
 _HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
@@ -165,7 +166,7 @@ class RawFrameJournal:
                 }
             )
             _write_new_bytes(self.directory / "instrument_manifest.json", payload)
-            self._instrument_manifest_sha256 = hashlib.sha256(payload).hexdigest()
+            self._instrument_manifest_sha256 = sha256_hex(payload)
             return self._instrument_manifest_sha256
 
     def _open_segment(self) -> None:
@@ -282,7 +283,7 @@ class RawFrameJournal:
                     instrument_ref,
                 ) in records:
                     record_id = f"frame-{self._total_records + 1:012d}"
-                    payload_hash = hashlib.sha256(payload).hexdigest()
+                    payload_hash = sha256_hex(payload)
                     line = dumps_bytes(
                         {
                             "envelope_version": 1,
@@ -796,7 +797,7 @@ def verify_sealed_session(
         ):
             raise CaptureFailure("Instrument subscription manifest hash mismatch")
         manifest_bytes = manifest_path.read_bytes()
-        if hashlib.sha256(manifest_bytes).hexdigest() != manifest_hash:
+        if sha256_hex(manifest_bytes) != manifest_hash:
             raise CaptureFailure("Instrument subscription manifest hash mismatch")
         manifest_document = loads(manifest_bytes)
         if not isinstance(manifest_document, dict):
@@ -850,7 +851,7 @@ def verify_sealed_session(
                     break
                 ack_bytes = ack_path.read_bytes()
                 ack_bytes_cache[ack_path] = ack_bytes
-                ack_digest = hashlib.sha256(ack_bytes).hexdigest()
+                ack_digest = sha256_hex(ack_bytes)
                 if acknowledgement_manifest_root is None:
                     acknowledgements_preserved = False
                     break
@@ -893,7 +894,7 @@ def verify_sealed_session(
             raise CaptureFailure("Segment capacity/checksum mismatch")
         # Single disk read (bounded to 8 MiB) covers both checksum and JSONL decoding.
         segment_bytes = path.read_bytes()
-        if hashlib.sha256(segment_bytes).hexdigest() != seal["sha256"]:
+        if sha256_hex(segment_bytes) != seal["sha256"]:
             raise CaptureFailure("Segment capacity/checksum mismatch")
         records = seal["records"]
         if type(records) is not int or not 1 <= records <= 1000:
@@ -934,7 +935,7 @@ def verify_sealed_session(
                     expected_ref = instrument_manifest.get(str(token)) if type(token) is int else None
                     if expected_ref is None or envelope.get("instrument_ref") != expected_ref:
                         raise CaptureFailure("Decoded tick does not match pinned instrument manifest")
-                payload_hash = hashlib.sha256(payload).hexdigest()
+                payload_hash = sha256_hex(payload)
                 declared_payload_hash = envelope.get("payload_sha256")
                 if ack_v1:
                     if declared_payload_hash != payload_hash:

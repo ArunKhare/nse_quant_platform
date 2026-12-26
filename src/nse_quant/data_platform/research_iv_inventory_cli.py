@@ -7,6 +7,8 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
+
 VERSION = "research-iv-artifact-inventory-cli@1"
 
 
@@ -15,9 +17,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--artifact-root", required=True)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
-    if not 0 < len(args.artifact_root) <= 2048 or any(
-        ord(char) < 32 for char in args.artifact_root
-    ):
+    if not 0 < len(args.artifact_root) <= 2048 or any(ord(char) < 32 for char in args.artifact_root):
         parser.error("Bounded nonempty artifact root string required")
     if not args.execute:
         print(
@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         value = inventory_research_iv_artifacts(Path(args.artifact_root))
         output = asdict(value)
         output["read_only_execution"] = True
-        raw = json.dumps(output, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        raw = canonical_hash_bytes(output).decode("utf-8")
         if len(raw.encode()) > 262144:
             raise ValueError("IV_INVENTORY_DIAGNOSTIC_BYTE_LIMIT")
     except Exception:

@@ -5,12 +5,12 @@ Callbacks are trusted services, not sandboxed code. No legacy command is auto-bo
 
 from __future__ import annotations
 
-import json
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from nse_quant.data_platform.commands import Category, CommandRegistry, CommandResult
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
 from nse_quant.data_platform.manifests import ManifestStore, digest
 from nse_quant.data_platform.scopes import ExecutionScope
 
@@ -40,7 +40,7 @@ class RunReport:
 
 
 def _json(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return canonical_hash_bytes(value)
 
 
 class CommandRunner:
@@ -101,15 +101,9 @@ class CommandRunner:
             result = executor(scope)
             if not isinstance(result, CommandResult):
                 raise TypeError("Executor must return CommandResult, not a subprocess exit code")
-            if (
-                definition.category in {Category.EXPORT, Category.INSPECT, Category.WORKFLOW}
-                and result.rows_written
-            ):
+            if definition.category in {Category.EXPORT, Category.INSPECT, Category.WORKFLOW} and result.rows_written:
                 raise ValueError("This category must not report direct domain-row writes")
-            if (
-                definition.category in {Category.BUILD, Category.EXPORT, Category.NORMALIZE}
-                and not result.output_refs
-            ):
+            if definition.category in {Category.BUILD, Category.EXPORT, Category.NORMALIZE} and not result.output_refs:
                 raise ValueError("Operation must identify its output or empty-result manifest")
             receipt = _json(
                 {

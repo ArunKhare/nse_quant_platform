@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import threading
 from datetime import datetime
 from typing import Any
 
 from nse_quant.data_platform import research_gold_black76 as black76
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.research_gold_black76_store import (
     retrieve_research_gold_black76,
 )
@@ -23,14 +26,22 @@ from nse_quant.market_data.quack_snapshot_boundary import (
 MAX_RECEIPT_BYTES = black76.MAX_INPUT_BYTES + 4096
 RECEIPT_KEYS = frozenset(
     {
-        "status", "artifact", "artifact_sha256", "available_at",
+        "status",
+        "artifact",
+        "artifact_sha256",
+        "available_at",
         "decision_eligibility_asserted",
     }
 )
 ARTIFACT_KEYS = frozenset(
     {
-        "version", "artifact_id", "evidence_pins", "policy",
-        "bundle_sha256", "bundle", "contract_analytics",
+        "version",
+        "artifact_id",
+        "evidence_pins",
+        "policy",
+        "bundle_sha256",
+        "bundle",
+        "contract_analytics",
         "decision_eligibility_asserted",
     }
 )
@@ -38,13 +49,7 @@ LEGACY_ARTIFACT_KEYS = ARTIFACT_KEYS - {"contract_analytics"}
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _strict_json(raw: str) -> Any:
@@ -59,7 +64,7 @@ def _strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("RESEARCH_BLACK76_NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def validate_research_black76_receipt(
@@ -83,7 +88,7 @@ def validate_research_black76_receipt(
         or artifact["decision_eligibility_asserted"] is not False
         or not black76._pin(artifact["artifact_id"])
         or not black76._pin(artifact["bundle_sha256"])
-        or hashlib.sha256(raw_artifact).hexdigest() != receipt["artifact_sha256"]
+        or sha256_hex(raw_artifact) != receipt["artifact_sha256"]
     ):
         raise ValueError("RESEARCH_BLACK76_ARTIFACT_NOT_SERVABLE")
     try:
@@ -173,7 +178,7 @@ class ResearchBlack76SnapshotPublisher:
         except BaseException:
             self._connection.execute("ROLLBACK")
             raise
-        return hashlib.sha256(_canonical(artifact)).hexdigest()
+        return sha256_hex(_canonical(artifact))
 
 
 def serve_research_black76_snapshot(

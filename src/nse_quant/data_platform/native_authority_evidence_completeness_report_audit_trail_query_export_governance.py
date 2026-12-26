@@ -9,10 +9,14 @@ deletion, or execution authority. POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_canonical,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
 VERSION = "native-authority-evidence-completeness-report-audit-trail-query-export-governance@1"
@@ -43,19 +47,6 @@ LIFECYCLE_STAGES = (
 )
 
 
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
 def _validate_archival(archival: dict[str, Any]) -> dict[str, Any]:
     if type(archival) is not dict:
         raise Rejected("AUTHORITY_EVIDENCE_ARCHIVAL_RESULT_REQUIRED")
@@ -79,7 +70,7 @@ def _validate_archival(archival: dict[str, Any]) -> dict[str, Any]:
     archival_fingerprint = archival.get("archival_governance_fingerprint")
     if not _pin(archival_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_ARCHIVAL_GOVERNANCE_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(envelope)).hexdigest() != archival_fingerprint:
+    if sha256_canonical(envelope, ensure_ascii=False) != archival_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_ARCHIVAL_GOVERNANCE_FINGERPRINT_MISMATCH")
     governed_envelope = envelope.get("governed_envelope")
     if type(governed_envelope) is not dict:
@@ -87,7 +78,7 @@ def _validate_archival(archival: dict[str, Any]) -> dict[str, Any]:
     retention_fingerprint = envelope.get("retention_governance_fingerprint")
     if not _pin(retention_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_RETENTION_GOVERNANCE_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(governed_envelope)).hexdigest() != retention_fingerprint:
+    if sha256_canonical(governed_envelope, ensure_ascii=False) != retention_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_RETENTION_GOVERNANCE_FINGERPRINT_MISMATCH")
     persisted_envelope = governed_envelope.get("persisted_envelope")
     if type(persisted_envelope) is not dict:
@@ -95,7 +86,7 @@ def _validate_archival(archival: dict[str, Any]) -> dict[str, Any]:
     persistence_fingerprint = envelope.get("persistence_fingerprint")
     if not _pin(persistence_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_PERSISTENCE_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(persisted_envelope)).hexdigest() != persistence_fingerprint:
+    if sha256_canonical(persisted_envelope, ensure_ascii=False) != persistence_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_PERSISTENCE_FINGERPRINT_MISMATCH")
     enforcement_fingerprint = envelope.get("enforcement_fingerprint")
     if not _pin(enforcement_fingerprint):
@@ -103,7 +94,7 @@ def _validate_archival(archival: dict[str, Any]) -> dict[str, Any]:
     enforced_envelope = persisted_envelope.get("enforced_envelope")
     if type(enforced_envelope) is not dict:
         raise Rejected("AUTHORITY_EVIDENCE_ENFORCED_ENVELOPE_REQUIRED")
-    if hashlib.sha256(_canonical_bytes(enforced_envelope)).hexdigest() != enforcement_fingerprint:
+    if sha256_canonical(enforced_envelope, ensure_ascii=False) != enforcement_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_ENFORCEMENT_FINGERPRINT_MISMATCH")
     return envelope
 
@@ -138,7 +129,7 @@ def query_export_authority_evidence_completeness_report_audit_trail(
     export_envelope = {
         "version": VERSION,
         "queried_envelope": queried_envelope,
-        "query_export_fingerprint": hashlib.sha256(_canonical_bytes(queried_envelope)).hexdigest(),
+        "query_export_fingerprint": sha256_canonical(queried_envelope, ensure_ascii=False),
         "export_format": "native_authority_evidence_audit_trail_query_export@1",
         "deleted": False,
         "healed": False,
@@ -149,7 +140,7 @@ def query_export_authority_evidence_completeness_report_audit_trail(
         "version": VERSION,
         "queried": queried_envelope,
         "export": export_envelope,
-        "query_export_governance_fingerprint": hashlib.sha256(_canonical_bytes(export_envelope)).hexdigest(),
+        "query_export_governance_fingerprint": sha256_canonical(export_envelope, ensure_ascii=False),
         "decision_eligibility_asserted": False,
     }
 
@@ -178,7 +169,7 @@ def replay_query_export_authority_evidence_completeness_report_audit_trail(
     fingerprint = query_export.get("query_export_governance_fingerprint")
     if not _pin(fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_EXPORT_GOVERNANCE_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(export_envelope)).hexdigest() != fingerprint:
+    if sha256_canonical(export_envelope, ensure_ascii=False) != fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_EXPORT_GOVERNANCE_FINGERPRINT_MISMATCH")
     queried_envelope = export_envelope.get("queried_envelope")
     if type(queried_envelope) is not dict:
@@ -186,7 +177,7 @@ def replay_query_export_authority_evidence_completeness_report_audit_trail(
     queried_fingerprint = export_envelope.get("query_export_fingerprint")
     if not _pin(queried_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(queried_envelope)).hexdigest() != queried_fingerprint:
+    if sha256_canonical(queried_envelope, ensure_ascii=False) != queried_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_FINGERPRINT_MISMATCH")
     return {
         "query_export_replayed": True,

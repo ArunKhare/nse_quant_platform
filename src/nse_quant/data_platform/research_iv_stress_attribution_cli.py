@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import re
@@ -12,6 +11,10 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-stress-attribution-inspection@1"
 SERVICE_VERSION = "native-research-iv-stress-delta-gamma-attribution@1"
@@ -109,7 +112,7 @@ def _attribution_payload(value: Any) -> dict[str, Any]:
     if len(raw) > api.MAX_ATTRIBUTION_BYTES:
         raise ValueError("ATTRIBUTION_INSPECTION_PAYLOAD_BYTE_LIMIT")
     unsigned = api.canonical(asdict(replace(value, evidence_fingerprint="")))
-    expected = hashlib.sha256(unsigned).hexdigest()
+    expected = sha256_hex(unsigned)
     if value.evidence_fingerprint != expected:
         raise ValueError("ATTRIBUTION_INSPECTION_PAYLOAD_FINGERPRINT_MISMATCH")
     for label in (
@@ -120,9 +123,7 @@ def _attribution_payload(value: Any) -> dict[str, Any]:
         if type(label) is not str or re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", label) is None:
             raise ValueError("ATTRIBUTION_INSPECTION_RUNTIME_PROFILE")
     shocks = tuple(p.shock_bps for p in value.points)
-    if any(type(x) is not int or not -5000 <= x <= 5000 for x in shocks) or shocks != tuple(
-        sorted(set(shocks))
-    ):
+    if any(type(x) is not int or not -5000 <= x <= 5000 for x in shocks) or shocks != tuple(sorted(set(shocks))):
         raise ValueError("ATTRIBUTION_INSPECTION_POINT_SCOPE")
     projected: list[dict[str, Any]] = []
     for point in value.points:
@@ -182,10 +183,7 @@ def _summary(value: Any, record_pin: str, fingerprint: str) -> tuple[str, int]:
         or any(getattr(value, k) is not None for k in NULL_FIELDS)
         or type(value.reason_codes) is not tuple
         or not 1 <= len(value.reason_codes) <= 16
-        or any(
-            type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None
-            for c in value.reason_codes
-        )
+        or any(type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in value.reason_codes)
         or len(set(value.reason_codes)) != len(value.reason_codes)
     ):
         raise ValueError("ATTRIBUTION_INSPECTION_NATIVE_CONTRACT_MISMATCH")

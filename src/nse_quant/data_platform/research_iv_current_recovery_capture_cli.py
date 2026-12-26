@@ -10,6 +10,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex
+
 VERSION = "research-iv-current-recovery-capture-inspection@1"
 SERVICE_VERSION = "research-iv-recovery-capture-current-reconciliation@1"
 OBSERVATION_FLAGS = (
@@ -41,7 +43,7 @@ MAX_ROOT_ENTRIES = 256
 
 
 def _pin(value: object) -> bool:
-    return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return is_sha256_hex(value)
 
 
 def _literal(value: str, limit: int) -> bool:
@@ -107,10 +109,7 @@ def _summary(result: Any, capture_pin: str, fingerprint: str) -> tuple[str, int]
         or any(getattr(result, key) is not None for key in NULL_FIELDS)
         or type(result.reason_codes) is not tuple
         or not 1 <= len(result.reason_codes) <= 16
-        or any(
-            type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None
-            for c in result.reason_codes
-        )
+        or any(type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in result.reason_codes)
         or len(set(result.reason_codes)) != len(result.reason_codes)
     ):
         raise ValueError("CURRENT_RECOVERY_CAPTURE_INSPECTION_CONTRACT_MISMATCH")
@@ -146,7 +145,7 @@ def _summary(result: Any, capture_pin: str, fingerprint: str) -> tuple[str, int]
         **{key: getattr(result, key) for key in (*OBSERVATION_FLAGS, *DENIAL_FLAGS)},
         **dict.fromkeys(NULL_FIELDS),
     }
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    raw = canonical_hash_bytes(value).decode("utf-8")
     if len(raw.encode()) > MAX_SUMMARY_BYTES:
         raise ValueError("CURRENT_RECOVERY_CAPTURE_INSPECTION_SUMMARY_LIMIT")
     return raw, 0 if positive else 2
@@ -208,11 +207,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("CURRENT_RECOVERY_CAPTURE_INSPECTION_TYPED_RESULT_REQUIRED")
             raw, code = _summary(result, args.capture_build_id_pin, args.capture_fingerprint)
     except Exception:
-        print(
-            json.dumps(
-                {"status": "FAILED", "reason_code": "IV_CURRENT_RECOVERY_CAPTURE_INSPECTION_FAILED"}
-            )
-        )
+        print(json.dumps({"status": "FAILED", "reason_code": "IV_CURRENT_RECOVERY_CAPTURE_INSPECTION_FAILED"}))
         return 1
     print(raw)
     return code

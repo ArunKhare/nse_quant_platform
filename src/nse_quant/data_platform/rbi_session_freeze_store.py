@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from datetime import UTC, datetime
@@ -11,6 +10,10 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 TABLE = "silver.rbi_session_rate_freezes"
 COMMAND = "persist.rbi_session_rate_freeze@1"
@@ -44,14 +47,13 @@ def _identity(underlying: str, session_id: str) -> str:
     ):
         raise ValueError("RBI_SESSION_FREEZE_IDENTITY_REQUIRED")
     raw = f"rbi-91d-tbill-flat-proxy@1|{underlying}|{session_id}".encode()
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def initialize(conn: duckdb.DuckDBPyConnection) -> None:
     """Create the append-only freeze table in the existing Medallion database."""
     tables = conn.execute(
-        "SELECT count(*) FROM information_schema.tables "
-        "WHERE table_schema='bronze' AND table_name='event_variants'"
+        "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze' AND table_name='event_variants'"
     ).fetchone()
     if tables != (1,):
         raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
@@ -187,10 +189,10 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
     raw, digest = rate
     if type(raw) is not bytes or not 0 < len(raw) <= 65_536 or not _pin(digest):
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_INVALID")
-    if hashlib.sha256(raw).hexdigest() != digest or digest != metadata["rate_artifact_sha256"]:
+    if sha256_hex(raw) != digest or digest != metadata["rate_artifact_sha256"]:
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_HASH_MISMATCH")
     try:
-        artifact = json.loads(raw)
+        artifact = loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_INVALID") from exc
     if (
@@ -232,7 +234,7 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
     )
     if len(record) > MAX_RECORD_BYTES:
         raise ValueError("RBI_SESSION_FREEZE_RECORD_BOUND")
-    return normalized_metadata, record, hashlib.sha256(record).hexdigest()
+    return normalized_metadata, record, sha256_hex(record)
 
 
 def _audit_verified(
@@ -267,11 +269,11 @@ def _audit_verified(
         "WHERE job_id=? ORDER BY event_index",
         [job_id],
     ).fetchall()
-    if (
-        [(item[0], item[1], item[2]) for item in history]
-        != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
-        or [row[6], *(item[3] for item in history)] != sorted([row[6], *(item[3] for item in history)])
-    ):
+    if [(item[0], item[1], item[2]) for item in history] != [
+        (1, "PLANNED", None),
+        (2, "RUNNING", None),
+        (3, "SUCCEEDED", None),
+    ] or [row[6], *(item[3] for item in history)] != sorted([row[6], *(item[3] for item in history)]):
         raise ValueError("RBI_SESSION_FREEZE_AUDIT_NOT_SUCCESSFUL")
 
 
@@ -339,9 +341,7 @@ def persist(
     return {"session_freeze_id": freeze_id, "record_sha256": digest, "exact_retry": False}
 
 
-def replay(
-    conn: duckdb.DuckDBPyConnection, *, underlying: str, session_id: str
-) -> dict[str, Any]:
+def replay(conn: duckdb.DuckDBPyConnection, *, underlying: str, session_id: str) -> dict[str, Any]:
     """Recover the exact frozen rate and provenance after process restart."""
     freeze_id = _identity(underlying, session_id)
     table = "silver.rbi_session_rate_freezes"
@@ -356,11 +356,11 @@ def replay(
     if row[0] != freeze_id:
         raise ValueError("RBI_SESSION_FREEZE_ID_MISMATCH")
     raw = bytes(row[2])
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = sha256_hex(raw)
     if digest != row[1] or len(raw) > MAX_RECORD_BYTES:
         raise ValueError("RBI_SESSION_FREEZE_RECORD_INTEGRITY_MISMATCH")
     try:
-        document = json.loads(raw)
+        document = loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("RBI_SESSION_FREEZE_RECORD_INVALID") from exc
     if (

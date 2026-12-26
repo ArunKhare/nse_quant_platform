@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import os
 import re
@@ -11,7 +9,10 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    loads,
+)
 
 logger = logging.getLogger(__name__)
 _HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
@@ -24,10 +25,6 @@ def is_sha256_hex(value: object) -> bool:
 
 def is_git_sha1(value: object) -> bool:
     return type(value) is str and _HEX40_RE.fullmatch(value) is not None
-
-
-def sha256_hex(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
 def canonical_bytes(value: object, *, ensure_ascii: bool = False) -> bytes:
@@ -49,7 +46,7 @@ def strict_json_loads(raw: str, *, error_prefix: str = "") -> Any:
     def _invalid(_value: str) -> Any:
         raise ValueError(f"{error_prefix}NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
+    return loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
 
 
 def require_aware_utc(value: object, *, error_type: type[Exception], code: str) -> datetime:

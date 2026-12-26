@@ -3,6 +3,7 @@
 This codec is deliberately isolated from the v1 refusal consumer and store.
 It does not publish Gold, admit a strategy, or authorize a decision.
 """
+
 from __future__ import annotations
 
 import json
@@ -12,6 +13,9 @@ from typing import Any
 
 from nse_quant.data_platform import native_refusal_decision as common
 from nse_quant.data_platform import native_strategy_requirements as requirements
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.medallion_return_windows_observation import (
     replay_return_windows_gold_observation,
 )
@@ -57,12 +61,8 @@ def runtime_context() -> dict[str, object]:
         "native_context": common.runtime_context(),
         "source_sha256": {
             "native_window_refusal_v2.py": common._source_sha(Path(__file__)),
-            "native_window_refusal_v2_service.py": common._source_sha(
-                root / "native_window_refusal_v2_service.py"
-            ),
-            "native_window_refusal_v2_store.py": common._source_sha(
-                root / "native_window_refusal_v2_store.py"
-            ),
+            "native_window_refusal_v2_service.py": common._source_sha(root / "native_window_refusal_v2_service.py"),
+            "native_window_refusal_v2_store.py": common._source_sha(root / "native_window_refusal_v2_store.py"),
             "medallion_return_windows_observation.py": common._source_sha(observation),
         },
     }
@@ -90,13 +90,11 @@ def _validated_observation(raw: bytes) -> tuple[dict[str, Any], bytes]:
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_OBSERVATION_BYTES:
         raise Rejected("WINDOW_REFUSAL_V2_OBSERVATION_BYTE_BOUND")
     try:
-        outer = json.loads(raw)
+        outer = loads(raw)
         recording_id = outer["recording_id"]
         if type(recording_id) is not str:
             raise ValueError
-        value = replay_return_windows_gold_observation(
-            raw, expected_recording_id=recording_id
-        )
+        value = replay_return_windows_gold_observation(raw, expected_recording_id=recording_id)
         complete = bytes.fromhex(value["observation_bytes_hex"])
     except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
         raise Rejected("WINDOW_REFUSAL_V2_NATIVE_OBSERVATION_INVALID") from None
@@ -133,30 +131,21 @@ def _evaluate(frozen: dict[str, Any]) -> dict[str, object]:
             raise Rejected("WINDOW_REFUSAL_V2_EARLY_GATE_MUST_NOT_OBSERVE_GOLD")
         failed_stage, reasons = early
     elif not parts:
-        failed_stage, reasons = "native_gold_observation", (
-            "NATIVE_GOLD_OBSERVATION_NOT_OBSERVED",
-        )
+        failed_stage, reasons = "native_gold_observation", ("NATIVE_GOLD_OBSERVATION_NOT_OBSERVED",)
     else:
         first, first_bytes = _validated_observation(bytes.fromhex(parts[0]))
         second, second_bytes = _validated_observation(bytes.fromhex(parts[1]))
         if first_bytes != second_bytes:
-            failed_stage, reasons = "native_gold_observation", (
-                "NATIVE_GOLD_FULL_OBSERVATION_DRIFT",
-            )
+            failed_stage, reasons = "native_gold_observation", ("NATIVE_GOLD_FULL_OBSERVATION_DRIFT",)
         elif (
             first["build_id"] != doc["publication_id"]
-            or first["observation_sha256"]
-            != doc["expected_publication_evidence_fingerprint"]
+            or first["observation_sha256"] != doc["expected_publication_evidence_fingerprint"]
             or second["build_id"] != first["build_id"]
             or second["observation_sha256"] != first["observation_sha256"]
         ):
-            failed_stage, reasons = "native_gold_observation", (
-                "NATIVE_GOLD_OBSERVATION_PIN_MISMATCH",
-            )
+            failed_stage, reasons = "native_gold_observation", ("NATIVE_GOLD_OBSERVATION_PIN_MISMATCH",)
         else:
-            failed_stage, reasons = "native_gold_observation", (
-                "NATIVE_GOLD_OBSERVATION_NOT_DECISION_ELIGIBLE",
-            )
+            failed_stage, reasons = "native_gold_observation", ("NATIVE_GOLD_OBSERVATION_NOT_DECISION_ELIGIBLE",)
         observed = True
         observation_sha256 = first["observation_sha256"]
     stopped = STAGES.index(failed_stage)
@@ -167,8 +156,7 @@ def _evaluate(frozen: dict[str, Any]) -> dict[str, object]:
         "stage_trace": [
             {
                 "stage": stage,
-                "status": "PASSED" if index < stopped else
-                "BLOCKED" if index == stopped else "NOT_RUN",
+                "status": "PASSED" if index < stopped else "BLOCKED" if index == stopped else "NOT_RUN",
             }
             for index, stage in enumerate(STAGES)
         ],
@@ -209,23 +197,20 @@ def make_window_refusal_v2_entry(
         "runtime": runtime_context(),
         "observation_recordings_hex": [item.hex() for item in observation_recordings],
     }
-    raw = canonical(
-        {"version": VERSION, "frozen_input": frozen, "result": _evaluate(frozen)}
-    )
+    raw = canonical({"version": VERSION, "frozen_input": frozen, "result": _evaluate(frozen)})
     if len(raw) > MAX_BYTES:
         raise Rejected("WINDOW_REFUSAL_V2_ENTRY_BYTE_BOUND")
     return raw
 
 
-def replay_window_refusal_v2_entry(
-    raw: bytes, *, expected_decision_id: str
-) -> dict[str, Any]:
+def replay_window_refusal_v2_entry(raw: bytes, *, expected_decision_id: str) -> dict[str, Any]:
     """Replay exact v2 bytes; no live source or strategy evaluation."""
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
         raise Rejected("WINDOW_REFUSAL_V2_ENTRY_BYTE_BOUND")
     if not pin(expected_decision_id) or sha(raw) != expected_decision_id:
         raise Rejected("WINDOW_REFUSAL_V2_ENTRY_PIN_MISMATCH")
     try:
+
         def unique_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
             result: dict[str, Any] = {}
             for key, item in items:

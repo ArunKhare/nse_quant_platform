@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -11,7 +10,12 @@ from typing import Any
 
 from nse_quant.data_platform.json_codec import (
     canonical_hash_str,
+    loads,
+)
+from nse_quant.data_platform.json_codec import (
     is_sha256_hex as valid_pin,
+)
+from nse_quant.data_platform.json_codec import (
     sha256_hex as digest,
 )
 
@@ -76,7 +80,7 @@ def _json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_BUNDLE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _integer(value: object, maximum: int) -> bool:
@@ -213,28 +217,18 @@ def _validate_candidate(member: QuoteBundleMember) -> tuple[str, int, str]:
         or ("average_price" in names and "open" not in names)
         or names != [name for name in FEATURE_NAMES if name in names]
         or (("high" in names and "low" in names) != ("intra_packet_range" in names))
-        or (
-            "intra_packet_range" in names
-            and values["intra_packet_range"] != (values["high"] - values["low"])
-        )
+        or ("intra_packet_range" in names and values["intra_packet_range"] != (values["high"] - values["low"]))
     ):
         raise ValueError("BUNDLE_FEATURE_MEMBERSHIP_MISMATCH")
     flags = value["quality_flags"]
     if (
         not isinstance(flags, list)
         or len(flags) > 16
-        or any(
-            not isinstance(flag, str) or not re.fullmatch(r"[A-Z0-9_]{1,128}", flag)
-            for flag in flags
-        )
+        or any(not isinstance(flag, str) or not re.fullmatch(r"[A-Z0-9_]{1,128}", flag) for flag in flags)
         or len(set(flags)) != len(flags)
     ):
         raise ValueError("INVALID_BUNDLE_QUALITY_FLAGS")
-    expected_flags = [
-        "ZERO_" + name.upper()
-        for name in FEATURE_NAMES[:-1]
-        if name in values and values[name] == 0
-    ]
+    expected_flags = ["ZERO_" + name.upper() for name in FEATURE_NAMES[:-1] if name in values and values[name] == 0]
     if values.get("intra_packet_range", 0) < 0:
         expected_flags.append("INVERTED_HIGH_LOW")
     if value["event_ts"] is None:
@@ -277,8 +271,7 @@ def _validate(bundle: QuoteFeatureBundle) -> bytes:
                 not isinstance(job, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job)
                 for job in member.successful_attempt_job_ids
             )
-            or tuple(sorted(set(member.successful_attempt_job_ids)))
-            != (member.successful_attempt_job_ids)
+            or tuple(sorted(set(member.successful_attempt_job_ids))) != (member.successful_attempt_job_ids)
         ):
             raise ValueError("BUNDLE_MEMBER_EVIDENCE_CONTRACT_MISMATCH")
         key = _validate_candidate(member)
@@ -297,10 +290,7 @@ def make_quote_bundle(members: tuple[QuoteBundleMember, ...]) -> QuoteFeatureBun
     """Pure untrusted-input constructor. Content integrity is NOT source verification."""
     if not isinstance(members, tuple) or not 1 <= len(members) <= MAX_MEMBERS:
         raise ValueError("BOUNDED_NONEMPTY_BUNDLE_MEMBERS_REQUIRED")
-    if any(
-        not isinstance(member, QuoteBundleMember) or not valid_pin(member.build_id)
-        for member in members
-    ):
+    if any(not isinstance(member, QuoteBundleMember) or not valid_pin(member.build_id) for member in members):
         raise ValueError("INVALID_BUNDLE_MEMBER_PIN")
     ordered = tuple(sorted(members, key=lambda member: member.build_id))
     pins = tuple(member.build_id for member in ordered)
@@ -335,15 +325,11 @@ def decode_quote_bundle(raw: bytes, *, expected_bundle_id: str) -> QuoteFeatureB
             raise ValueError("BOUNDED_NONEMPTY_BUNDLE_MEMBERS_REQUIRED")
         members = []
         for item in items:
-            if not isinstance(item, dict) or set(item) != set(
-                QuoteBundleMember.__dataclass_fields__
-            ):
+            if not isinstance(item, dict) or set(item) != set(QuoteBundleMember.__dataclass_fields__):
                 raise ValueError("BUNDLE_MEMBER_SCHEMA_MISMATCH")
             if not isinstance(item["successful_attempt_job_ids"], list):
                 raise ValueError("INVALID_BUNDLE_ATTEMPT_LIST")
-            fields = dict(
-                item, successful_attempt_job_ids=tuple(item["successful_attempt_job_ids"])
-            )
+            fields = dict(item, successful_attempt_job_ids=tuple(item["successful_attempt_job_ids"]))
             members.append(QuoteBundleMember(**fields))
         fields = dict(value, members=tuple(members), bundle_id=expected_bundle_id)
         bundle = QuoteFeatureBundle(**fields)

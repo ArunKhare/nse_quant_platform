@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib.metadata
 import json
 import time
@@ -13,6 +12,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from nse_quant.data_platform.json_codec import (
+    dumps_str,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     KiteRawCallbacks,
@@ -78,11 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--code-revision", default="")
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
-    if (
-        not args.tokens
-        or any(token <= 0 for token in args.tokens)
-        or len(set(args.tokens)) != len(args.tokens)
-    ):
+    if not args.tokens or any(token <= 0 for token in args.tokens) or len(set(args.tokens)) != len(args.tokens):
         parser.error("Use distinct positive instrument tokens")
     if any(
         not 0 < value < float("inf")
@@ -130,14 +129,14 @@ def main(argv: list[str] | None = None) -> int:
         ledger = AuditLedger(conn)
         ledger.initialize()
         manifests = ManifestStore(directory / "manifests")
-        payload = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+        payload = dumps_str(plan, sort_keys=True).encode()
         manifests.put(payload)
         job = ledger.plan_job(
             command_name="capture.kite_raw@1",
             actor_id=args.actor,
-            scope_ref="sha256:" + hashlib.sha256(payload).hexdigest(),
+            scope_ref="sha256:" + sha256_hex(payload),
             code_revision=args.code_revision,
-            config_hash=hashlib.sha256(b"kite-raw-journal-v1;fsync-every-frame").hexdigest(),
+            config_hash=sha256_hex(b"kite-raw-journal-v1;fsync-every-frame"),
         )
         with ledger.execution(job):
             try:
@@ -173,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
                 "closed_at": datetime.now(UTC).isoformat(),
                 "sdk_version": importlib.metadata.version("kiteconnect"),
             }
-            manifests.put(json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode())
+            manifests.put(dumps_str(receipt, sort_keys=True).encode())
         print(json.dumps({"status": "CLOSED", **receipt}, indent=2))
         return 0
     finally:

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import stat
 import tempfile
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-artifact-files@1"
 MAX_BYTES = 4194304
@@ -80,7 +83,7 @@ class ResearchIvArtifactFiles:
             ):
                 raise ValueError("IV_ARTIFACT_OPEN_IDENTITY_CHANGED")
             raw = handle.read(MAX_BYTES + 1)
-        if not 0 < len(raw) <= MAX_BYTES or hashlib.sha256(raw).hexdigest() != bundle_id:
+        if not 0 < len(raw) <= MAX_BYTES or sha256_hex(raw) != bundle_id:
             raise ValueError("IV_ARTIFACT_EXACT_BYTES_MISMATCH")
         return raw
 
@@ -91,11 +94,7 @@ class ResearchIvArtifactFiles:
         that final link here. Directory fsync/crash durability are NOT guaranteed.
         """
         target = self.path(bundle_id)
-        if (
-            type(raw) is not bytes
-            or not 0 < len(raw) <= MAX_BYTES
-            or hashlib.sha256(raw).hexdigest() != bundle_id
-        ):
+        if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES or sha256_hex(raw) != bundle_id:
             raise ValueError("IV_ARTIFACT_BOUNDED_PINNED_BYTES_REQUIRED")
         count = self._root()
         if target.exists() or target.is_symlink():

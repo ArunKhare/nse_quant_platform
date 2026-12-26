@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-current-stage-observation@1"
 MAX_NATIVE_BYTES = 167772160
@@ -66,7 +69,7 @@ def compare_iv_stage_observations(
         if type(raw) is not bytes or not 0 < len(raw) <= limit:
             raise ValueError("BOUNDED_IMMUTABLE_IV_STAGE_OBSERVATION_BYTES_REQUIRED")
     hashes = tuple(
-        hashlib.sha256(raw).hexdigest()
+        sha256_hex(raw)
         for raw in (
             first_native,
             second_native,
@@ -99,14 +102,14 @@ def compare_iv_stage_observations(
         flags,
         reasons,
     ]
-    fingerprint = hashlib.sha256(
+    fingerprint = sha256_hex(
         json.dumps(
             content,
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
         ).encode()
-    ).hexdigest()
+    )
     return IvStageObservationComparison(
         VERSION,
         one,

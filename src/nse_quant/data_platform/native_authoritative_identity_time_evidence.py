@@ -8,13 +8,23 @@ authority. POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes as _canonical,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as _sha,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 from nse_quant.data_platform.native_strategy_requirements import (
     STRATEGY,
@@ -48,24 +58,6 @@ CONTRACT = DatasetContract(
     ),
     "native_authoritative_identity_time_evidence",
 )
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _table(target: Any, name: str) -> str:
@@ -303,7 +295,7 @@ def replay_identity_time_evidence(
     ).fetchall()
     if len(records) != 1 or bytes(records[0][0]) != context:
         raise Rejected("IDENTITY_TIME_EVIDENCE_RECORD_MISMATCH")
-    evidence = json.loads(context.decode("utf-8"))
+    evidence = loads(context)
     _validate_evidence(evidence)
     return {
         "run_id": run_id,

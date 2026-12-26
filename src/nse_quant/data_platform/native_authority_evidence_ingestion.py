@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
 VERSION = "native-authority-evidence-ingestion@1"
@@ -20,10 +23,6 @@ EVIDENCE_KINDS = (
     "availability",
     "economic_validity",
 )
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _require_evidence(document: dict[str, Any]) -> dict[str, Any]:

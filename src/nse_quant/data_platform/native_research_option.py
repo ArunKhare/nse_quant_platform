@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.research_option_model import (
     ResearchIvCandidate,
     ScenarioTerms,
@@ -93,9 +93,7 @@ def build_native_research_iv_candidate(
         raise ValueError("RESEARCH_SCENARIO_TERMS_PIN_MISMATCH")
 
     def observe(pin: str) -> native.GoldQuoteEvidence:
-        return native.read_quote_price_build(
-            bronze, frame_silver, reference_silver, assessments, gold, build_id=pin
-        )
+        return native.read_quote_price_build(bronze, frame_silver, reference_silver, assessments, gold, build_id=pin)
 
     def complete(value: native.GoldQuoteEvidence, pin: str) -> bool:
         return (
@@ -155,12 +153,8 @@ def build_native_research_iv_candidate(
         scenario_terms_sha256=terms_pin,
         option_before=option_before,
         spot_before=spot_before,
-        source_option_event_ts=(
-            option_before.candidate.event_ts if option_before.candidate is not None else None
-        ),
-        source_spot_event_ts=(
-            spot_before.candidate.event_ts if spot_before.candidate is not None else None
-        ),
+        source_option_event_ts=(option_before.candidate.event_ts if option_before.candidate is not None else None),
+        source_spot_event_ts=(spot_before.candidate.event_ts if spot_before.candidate is not None else None),
     )
     if not complete(option_before, option_build_id) or not complete(spot_before, spot_build_id):
         return NativeResearchIvCandidate(
@@ -173,9 +167,7 @@ def build_native_research_iv_candidate(
         return NativeResearchIvCandidate(
             status="review_required", reason_codes=("OBSERVED_NONPOSITIVE_LAST_PRICE",), **base
         )
-    calculation = compute_research_iv(
-        spot_decimal=spot_price, premium_decimal=option_price, terms=checked
-    )
+    calculation = compute_research_iv(spot_decimal=spot_price, premium_decimal=option_price, terms=checked)
     option_after, spot_after = observe(option_build_id), observe(spot_build_id)
     common = dict(**base, option_after=option_after, spot_after=spot_after, calculation=calculation)
     if (
@@ -190,10 +182,8 @@ def build_native_research_iv_candidate(
             **common,
         )
     if calculation.status != "computed_research_scenario":
-        return NativeResearchIvCandidate(
-            status="review_required", reason_codes=calculation.reason_codes, **common
-        )
-    fingerprint = hashlib.sha256(
+        return NativeResearchIvCandidate(status="review_required", reason_codes=calculation.reason_codes, **common)
+    fingerprint = sha256_hex(
         json.dumps(
             [
                 VERSION,
@@ -208,7 +198,7 @@ def build_native_research_iv_candidate(
             separators=(",", ":"),
             allow_nan=False,
         ).encode()
-    ).hexdigest()
+    )
     return NativeResearchIvCandidate(
         status="research_iv_candidate",
         reason_codes=("EXPLICIT_SCENARIO_AND_PINNED_NATIVE_PRICES",),

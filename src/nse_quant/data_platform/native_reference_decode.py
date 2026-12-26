@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import json
 import re
 import zlib
 from dataclasses import dataclass
 from datetime import date
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 DECODER_VERSION = "kite-reference-content@1"
 CSV_VERSION = "kite-native-reference-csv@1"
@@ -37,7 +40,7 @@ def canonical(value: object) -> str:
 
 
 def digest(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 @dataclass(frozen=True)
@@ -90,9 +93,7 @@ def decode_content(raw: bytes, headers: tuple[tuple[str, str], ...]) -> bytes:
             raise DecodeRejected("UNSUPPORTED_MEDIA_TYPE")
         for parameter in types[0].split(";")[1:]:
             key, sep, value = parameter.strip().partition("=")
-            if key.lower() == "charset" and (
-                not sep or value.strip(' "').lower() not in {"utf-8", "utf8", "us-ascii"}
-            ):
+            if key.lower() == "charset" and (not sep or value.strip(' "').lower() not in {"utf-8", "utf8", "us-ascii"}):
                 raise DecodeRejected("UNSUPPORTED_CHARSET")
     encoding = encodings[0].strip().lower() if encodings else "identity"
     if encoding == "identity":

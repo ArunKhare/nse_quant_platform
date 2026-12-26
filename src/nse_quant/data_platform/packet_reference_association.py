@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import sha256_hex
 from nse_quant.data_platform.kite_decoder import Packet
 from nse_quant.data_platform.kite_frame_reader import READER_VERSION, read_kite_frame
 from nse_quant.data_platform.native_reference_reader import (
@@ -32,10 +32,8 @@ def _fingerprint(value: object) -> str:
             raise ValueError("AWARE_PACKET_TIME_REQUIRED")
         return item.astimezone(UTC).isoformat()
 
-    encoded = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=timestamp
-    )
-    return hashlib.sha256(encoded.encode()).hexdigest()
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=timestamp)
+    return sha256_hex(encoded.encode())
 
 
 @dataclass(frozen=True)
@@ -154,9 +152,7 @@ def associate_packet_reference(
         or lookup.historical_validity_asserted
         or lookup.status not in {"matched", "ambiguous", "unresolved", "blocked"}
     ):
-        return outcome(
-            "REFERENCE_READER_CONTRACT_MISMATCH", frame_fingerprint=fingerprint, packet=packet
-        )
+        return outcome("REFERENCE_READER_CONTRACT_MISMATCH", frame_fingerprint=fingerprint, packet=packet)
     candidates = lookup.candidates
     if (
         len(candidates) > MAX_CANDIDATES
@@ -169,14 +165,10 @@ def associate_packet_reference(
         )
         or len({row.row_ordinal for row in candidates}) != len(candidates)
     ):
-        return outcome(
-            "REFERENCE_CANDIDATE_CONTRACT_MISMATCH", frame_fingerprint=fingerprint, packet=packet
-        )
+        return outcome("REFERENCE_CANDIDATE_CONTRACT_MISMATCH", frame_fingerprint=fingerprint, packet=packet)
     if lookup.status in {"matched", "ambiguous", "unresolved"}:
         if lookup.active_revision_ids != (reference_assessment_revision_id,):
-            return outcome(
-                "REFERENCE_ACTIVE_PIN_MISMATCH", frame_fingerprint=fingerprint, packet=packet
-            )
+            return outcome("REFERENCE_ACTIVE_PIN_MISMATCH", frame_fingerprint=fingerprint, packet=packet)
         expected = {
             "matched": "UNIQUE_TOKEN_ROW",
             "ambiguous": "MULTIPLE_TOKEN_ROWS",
@@ -188,9 +180,7 @@ def associate_packet_reference(
             or (lookup.status == "ambiguous" and len(candidates) < 2)
             or (lookup.status == "unresolved" and bool(candidates))
         ):
-            return outcome(
-                "REFERENCE_STATUS_CONTRACT_MISMATCH", frame_fingerprint=fingerprint, packet=packet
-            )
+            return outcome("REFERENCE_STATUS_CONTRACT_MISMATCH", frame_fingerprint=fingerprint, packet=packet)
     if lookup.status == "matched":
         return outcome("UNIQUE_PINNED_REFERENCE_ROW", "associated", fingerprint, packet, lookup)
     return outcome("REFERENCE_" + lookup.reason_code, lookup.status, fingerprint, packet, lookup)

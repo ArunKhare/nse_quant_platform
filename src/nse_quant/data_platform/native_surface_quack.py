@@ -7,8 +7,6 @@ never open the Medallion database.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import os
 import re
@@ -19,6 +17,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nse_quant.data_platform import native_surface_recording as recording
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    loads,
+    sha256_hex,
+)
 from nse_quant.market_data.quack_snapshot_boundary import (
     NATIVE_SURFACE_IV30_READ_SQL,
     QuackSnapshotSession,
@@ -43,9 +46,7 @@ _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
+    return canonical_utf8_bytes(value)
 
 
 def _strict_json(raw: str) -> Any:
@@ -60,7 +61,7 @@ def _strict_json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NATIVE_SURFACE_QUACK_NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _pin(value: object) -> bool:
@@ -204,9 +205,7 @@ class NativeSurfaceSnapshotPublisher:
         self._connection.execute("BEGIN TRANSACTION")
         try:
             self._connection.execute("DELETE FROM native_surface_iv30_slot")
-            self._connection.execute(
-                "INSERT INTO native_surface_iv30_slot VALUES (1, ?)", [payload]
-            )
+            self._connection.execute("INSERT INTO native_surface_iv30_slot VALUES (1, ?)", [payload])
             rows = self._connection.execute(NATIVE_SURFACE_IV30_READ_SQL).fetchmany(2)
             if len(rows) != 1 or rows[0][0] != payload:
                 raise ValueError("NATIVE_SURFACE_QUACK_READBACK_MISMATCH")
@@ -214,7 +213,7 @@ class NativeSurfaceSnapshotPublisher:
         except BaseException:
             self._connection.execute("ROLLBACK")
             raise
-        return hashlib.sha256(_canonical(result)).hexdigest()
+        return sha256_hex(_canonical(result))
 
 
 def serve_native_surface_snapshot(

@@ -6,14 +6,17 @@ This is atomic file visibility, not an end-to-end power-loss durability guarante
 
 from __future__ import annotations
 
-import hashlib
 import os
 import tempfile
 from pathlib import Path
 
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
+
 
 def digest(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
+    return sha256_hex(payload)
 
 
 class ManifestStore:

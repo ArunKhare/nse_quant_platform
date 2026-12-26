@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from nse_quant.data_platform import medallion_native_option_chain_silver
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot, snapshot_id
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     CODEC_VERSION as NATIVE_ARTIFACT_PAYLOAD_FORMAT,
@@ -32,7 +35,7 @@ PROVENANCE_TABLE = "medallion_audit.native_option_chain_handoff_provenance"
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def _aware(value: object, *, field: str) -> datetime:
@@ -102,7 +105,7 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         if len(raw) != entry["bytes"] or _sha(raw) != digest:
             raise ValueError("NATIVE_HANDOFF_ARTIFACT_INTEGRITY_FAILED")
         try:
-            document = json.loads(raw)
+            document = loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError("NATIVE_HANDOFF_ARTIFACT_JSON_INVALID") from exc
         source_label = document.get("source_label") if isinstance(document, dict) else None

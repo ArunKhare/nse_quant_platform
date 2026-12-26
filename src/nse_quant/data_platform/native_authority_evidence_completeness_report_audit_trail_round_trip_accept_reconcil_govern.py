@@ -11,10 +11,18 @@ POINT_IN_TIME_DECISION remains rejected.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes as _canonical_bytes,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_canonical,
+    sha256_hex,
+)
 from nse_quant.data_platform.native_strategy_input_coverage import Rejected
 
 VERSION = (
@@ -51,19 +59,6 @@ LIFECYCLE_STAGES = (
 )
 
 
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
 def _validate_query_export(query_export: dict[str, Any]) -> dict[str, Any]:
     if type(query_export) is not dict:
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_EXPORT_RESULT_REQUIRED")
@@ -87,7 +82,7 @@ def _validate_query_export(query_export: dict[str, Any]) -> dict[str, Any]:
     export_fingerprint = query_export.get("query_export_governance_fingerprint")
     if not _pin(export_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_EXPORT_GOVERNANCE_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(export_envelope)).hexdigest() != export_fingerprint:
+    if sha256_canonical(export_envelope, ensure_ascii=False) != export_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_EXPORT_GOVERNANCE_FINGERPRINT_MISMATCH")
     queried_envelope = export_envelope.get("queried_envelope")
     if type(queried_envelope) is not dict:
@@ -95,7 +90,7 @@ def _validate_query_export(query_export: dict[str, Any]) -> dict[str, Any]:
     queried_fingerprint = export_envelope.get("query_export_fingerprint")
     if not _pin(queried_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(queried_envelope)).hexdigest() != queried_fingerprint:
+    if sha256_canonical(queried_envelope, ensure_ascii=False) != queried_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_QUERY_FINGERPRINT_MISMATCH")
     archival_envelope = queried_envelope.get("archival_governed_envelope")
     if type(archival_envelope) is not dict:
@@ -103,7 +98,7 @@ def _validate_query_export(query_export: dict[str, Any]) -> dict[str, Any]:
     archival_fingerprint = queried_envelope.get("archival_governance_fingerprint")
     if not _pin(archival_fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_ARCHIVAL_GOVERNANCE_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(archival_envelope)).hexdigest() != archival_fingerprint:
+    if sha256_canonical(archival_envelope, ensure_ascii=False) != archival_fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_ARCHIVAL_GOVERNANCE_FINGERPRINT_MISMATCH")
     return queried_envelope
 
@@ -143,9 +138,7 @@ def import_round_trip_accept_reconcile_authority_evidence_compl_report_audit_tra
         "round_tripped": imported_envelope,
         "accepted": imported_envelope,
         "reconciled": imported_envelope,
-        "import_round_trip_acceptance_reconciliation_fingerprint": hashlib.sha256(
-            _canonical_bytes(imported_envelope)
-        ).hexdigest(),
+        "import_round_trip_acceptance_reconciliation_fingerprint": sha256_hex(_canonical_bytes(imported_envelope)),
         "decision_eligibility_asserted": False,
     }
 
@@ -174,7 +167,7 @@ def replay_import_round_trip_accept_reconcile_authority_evidence_compl_report_au
     fingerprint = governed.get("import_round_trip_acceptance_reconciliation_fingerprint")
     if not _pin(fingerprint):
         raise Rejected("AUTHORITY_EVIDENCE_IMPORT_ROUND_TRIP_ACCEPTANCE_RECONCILIATION_FINGERPRINT_INVALID")
-    if hashlib.sha256(_canonical_bytes(envelope)).hexdigest() != fingerprint:
+    if sha256_canonical(envelope, ensure_ascii=False) != fingerprint:
         raise Rejected("AUTHORITY_EVIDENCE_IMPORT_ROUND_TRIP_ACCEPTANCE_RECONCILIATION_FINGERPRINT_MISMATCH")
     return {
         "import_round_trip_acceptance_reconciliation_replayed": True,

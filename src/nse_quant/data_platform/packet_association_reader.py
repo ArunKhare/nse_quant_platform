@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 from nse_quant.data_platform.packet_association_silver import COMMAND, STORE_VERSION
 from nse_quant.data_platform.packet_reference_association import (
     ASSOCIATION_VERSION,
@@ -32,13 +35,11 @@ def _canonical(value: object) -> str:
             raise ValueError("AWARE_TIME_REQUIRED")
         return item.astimezone(UTC).isoformat()
 
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=instant
-    )
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=instant)
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _json(raw: str) -> Any:
@@ -53,7 +54,7 @@ def _json(raw: str) -> Any:
     def invalid(_value: str) -> Any:
         raise ValueError("NONFINITE_JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+    return loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def _name(conn: Any, schema: str, table: str) -> str:
@@ -120,9 +121,7 @@ def read_packet_assessment(
     assessments.execute("BEGIN TRANSACTION")
     try:
         schema = assessments.execute(f"SELECT version FROM {schema_table} LIMIT 2").fetchall()
-        audit_versions = assessments.execute(
-            f"SELECT version FROM {audit_schema} LIMIT 2"
-        ).fetchall()
+        audit_versions = assessments.execute(f"SELECT version FROM {audit_schema} LIMIT 2").fetchall()
         if schema != [(1,)] or audit_versions != [(1,)]:
             assessments.execute("COMMIT")
             return blocked("UNSUPPORTED_ASSESSMENT_SCHEMA")

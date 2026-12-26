@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import logging
 import time
 from dataclasses import dataclass
@@ -16,7 +15,10 @@ import duckdb
 import pyarrow as pa
 
 from nse_quant.core.settings import get_settings
-from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    sha256_hex,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,7 @@ def configured_bronze_max_batch_payload_bytes() -> int:
 
 
 def sha256(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
+    return sha256_hex(payload)
 
 
 def _json(value: object) -> str:

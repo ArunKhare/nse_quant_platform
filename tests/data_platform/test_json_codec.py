@@ -54,3 +54,22 @@ def test_orjson_codec_round_trips_text_bytes_and_memoryview() -> None:
 def test_orjson_codec_exposes_compatible_decode_error_type() -> None:
     with pytest.raises(JSONDecodeError):
         loads(b'{"unterminated":')
+
+
+def test_loads_supports_strict_stdlib_decode_hooks() -> None:
+    def unique_pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def reject_constant(value: str) -> object:
+        raise ValueError(f"non-finite constant: {value}")
+
+    assert loads('{"value":1}', object_pairs_hook=unique_pairs) == {"value": 1}
+    with pytest.raises(ValueError, match="duplicate key"):
+        loads('{"value":1,"value":2}', object_pairs_hook=unique_pairs)
+    with pytest.raises(ValueError, match="non-finite constant"):
+        loads('{"value":NaN}', parse_constant=reject_constant)

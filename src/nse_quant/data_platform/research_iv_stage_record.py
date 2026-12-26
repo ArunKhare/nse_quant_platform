@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    loads,
+    sha256_hex,
+)
 
 VERSION = "research-iv-first-stage-record@1"
 MAX_RECORD_BYTES = 8192
@@ -51,7 +55,7 @@ def canonical(value: object) -> str:
 
 
 def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def pin(value: object) -> bool:
@@ -89,7 +93,7 @@ def decode(raw: str) -> dict[str, Any]:
     if type(raw) is not str or not 0 < len(raw.encode()) <= MAX_RECORD_BYTES:
         raise ValueError("IV_STAGE_RECORD_BYTE_LIMIT")
     try:
-        value = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
+        value = loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid)
         if not isinstance(value, dict) or set(value) != FIELDS or canonical(value) != raw:
             raise ValueError("IV_STAGE_EXACT_CANONICAL_SCHEMA_REQUIRED")
         if (

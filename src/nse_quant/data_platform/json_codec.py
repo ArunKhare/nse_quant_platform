@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -39,10 +40,21 @@ def _assert_finite(obj: Any) -> None:
             _assert_finite(v)
 
 
-def loads(data: str | bytes | bytearray | memoryview) -> Any:
-    """Decode UTF-8 JSON with orjson; memoryviews are copied to supported bytes."""
+def loads(
+    data: str | bytes | bytearray | memoryview,
+    *,
+    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any] | None = None,
+    parse_constant: Callable[[str], Any] | None = None,
+) -> Any:
+    """Decode UTF-8 JSON; use stdlib hooks when strict parsing callbacks are supplied."""
     if isinstance(data, memoryview):
         data = data.tobytes()
+    if object_pairs_hook is not None or parse_constant is not None:
+        return json.loads(
+            data,
+            object_pairs_hook=object_pairs_hook,
+            parse_constant=parse_constant,
+        )
     return orjson.loads(data)
 
 
@@ -218,3 +230,30 @@ def dumps_str_legacy(
     New interfaces should prefer dumps_str and typed, deliberate encoders.
     """
     return json.dumps(obj, default=str, separators=separators, indent=indent)
+
+
+def dumps_pretty(
+    obj: Any,
+    *,
+    sort_keys: bool = True,
+    indent: int = 2,
+    default: Any = None,
+) -> str:
+    """Pretty-print JSON for CLI output with deterministic key ordering."""
+    return json.dumps(
+        obj,
+        indent=indent,
+        sort_keys=sort_keys,
+        default=default,
+    )
+
+
+def sha256_file(path: str | os.PathLike[str], *, chunk_size: int = 1024 * 1024) -> str:
+    """Stream-hash a file on disk using SHA-256 without loading it into memory."""
+    with open(path, "rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        while chunk := fh.read(chunk_size):
+            h.update(chunk)
+        return h.hexdigest()

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict
@@ -17,6 +16,7 @@ from nse_quant.data_platform.gold_quote_features import (
     FEATURE_VERSION,
     build_quote_price_candidate,
 )
+from nse_quant.data_platform.json_codec import sha256_hex
 
 STORE_VERSION = "gold-provider-price-builds@1"
 COMMAND = "build.provider_quote_prices@1"
@@ -29,7 +29,7 @@ def _canonical(value: object) -> str:
 
 
 def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+    return sha256_hex(_canonical(value).encode())
 
 
 def _pin(value: object) -> bool:
@@ -116,9 +116,7 @@ def persist_quote_price_build(
             gold.execute("BEGIN TRANSACTION")
             try:
                 gold.execute(f"CREATE SCHEMA IF NOT EXISTS {builds.rsplit('.', 1)[0]}")
-                gold.execute(
-                    f"CREATE TABLE IF NOT EXISTS {schema_versions} (version INTEGER PRIMARY KEY)"
-                )
+                gold.execute(f"CREATE TABLE IF NOT EXISTS {schema_versions} (version INTEGER PRIMARY KEY)")
                 existing = gold.execute(f"SELECT version FROM {schema_versions}").fetchall()
                 if existing and existing != [(1,)]:
                     raise ValueError("UNSUPPORTED_GOLD_QUOTE_SCHEMA")
@@ -242,8 +240,7 @@ def persist_quote_price_build(
                     raise ValueError("GOLD_BUILD_VERSION_CONTENT_MISMATCH")
             else:
                 history = gold.execute(
-                    f"SELECT build_id FROM {builds} WHERE input_revision_id=? "
-                    "ORDER BY build_id LIMIT ?",
+                    f"SELECT build_id FROM {builds} WHERE input_revision_id=? ORDER BY build_id LIMIT ?",
                     [input_id, MAX_HISTORY + 1],
                 ).fetchall()
                 if len(history) > MAX_HISTORY:

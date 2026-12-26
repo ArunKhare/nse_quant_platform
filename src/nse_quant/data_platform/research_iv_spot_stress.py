@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import platform
 import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.research_option_model import BsmValues, ScenarioTerms
@@ -19,7 +19,7 @@ MAX_RESULT_BYTES = 65536
 
 
 def canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return canonical_hash_bytes(value)
 
 
 def validate_shocks(shocks_bps: tuple[int, ...]) -> tuple[int, ...]:
@@ -108,11 +108,7 @@ def compute_research_iv_spot_stress(
     from nse_quant.data_platform import research_option_model as model
 
     validate_shocks(shocks_bps)
-    if (
-        model.VERSION != "research-european-bsm-iv@1"
-        or model.SIGMA_LOW != 0.000001
-        or model.SIGMA_HIGH != 5.0
-    ):
+    if model.VERSION != "research-european-bsm-iv@1" or model.SIGMA_LOW != 0.000001 or model.SIGMA_HIGH != 5.0:
         raise ValueError("RESEARCH_STRESS_UNSUPPORTED_MODEL_PROFILE")
     model.scenario_terms_sha256(terms)
     if type(fixed_implied_volatility) is not float:
@@ -153,7 +149,7 @@ def compute_research_iv_spot_stress(
         scipy.__version__,
         platform.python_version(),
     ]
-    fingerprint = hashlib.sha256(canonical(content)).hexdigest()
+    fingerprint = sha256_hex(canonical(content))
     result = ResearchIvSpotStress(
         VERSION,
         model.VERSION,

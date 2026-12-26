@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import http.client
 import json
 import re
@@ -12,6 +11,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 CAPTURE_VERSION = "kite-instrument-http@2"
 HOST = "api.kite.trade"
@@ -93,10 +96,7 @@ class HttpCapture:
     returned_bytes_not_retained: int = 0
 
     def __post_init__(self) -> None:
-        if (
-            type(self.returned_bytes_not_retained) is not int
-            or self.returned_bytes_not_retained < 0
-        ):
+        if type(self.returned_bytes_not_retained) is not int or self.returned_bytes_not_retained < 0:
             raise ValueError("INVALID_UNRETAINED_BYTE_COUNT")
         if not isinstance(self.raw_body, bytes):
             raise TypeError("EXACT_BODY_BYTES_REQUIRED")
@@ -137,9 +137,7 @@ class HttpCapture:
             "method": "GET",
             "path": self.path,
             "request_started_at": self.request_started_at.isoformat(),
-            "headers_received_at": (
-                self.headers_received_at.isoformat() if self.headers_received_at else None
-            ),
+            "headers_received_at": (self.headers_received_at.isoformat() if self.headers_received_at else None),
             "first_chunk_returned_at": (
                 self.first_chunk_returned_at.isoformat() if self.first_chunk_returned_at else None
             ),
@@ -153,7 +151,7 @@ class HttpCapture:
             "reason_code": self.reason_code,
             "body_bytes": len(self.raw_body),
             "returned_bytes_not_retained": self.returned_bytes_not_retained,
-            "captured_body_hash": hashlib.sha256(self.raw_body).hexdigest(),
+            "captured_body_hash": sha256_hex(self.raw_body),
             "body_representation": "HTTP_ENTITY_BODY_CONTENT_CODING_PRESERVED",
             "payload_is_incomplete": not self.body_complete,
             "provider_published_at": None,
@@ -210,9 +208,7 @@ def fetch_instrument_response(
     not_retained = 0
     try:
         factory = connection_factory or http.client.HTTPSConnection
-        connection = factory(
-            HOST, timeout=policy.connect_timeout_seconds, context=ssl.create_default_context()
-        )
+        connection = factory(HOST, timeout=policy.connect_timeout_seconds, context=ssl.create_default_context())
         connection.connect()
         if connection.sock is None:
             raise OSError("NO_CONNECTED_SOCKET")

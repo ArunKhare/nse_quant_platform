@@ -10,6 +10,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex
+
 VERSION = "research-iv-current-stage-inspection@1"
 SERVICE_VERSION = "research-iv-first-stage-current-source-revalidation@1"
 PATH_NAMES = (
@@ -44,7 +46,7 @@ MAX_SUMMARY_BYTES = 16384
 
 
 def _pin(value: object) -> bool:
-    return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return is_sha256_hex(value)
 
 
 @contextmanager
@@ -108,10 +110,7 @@ def _summary(result: Any, stage_pin: str, reviewed_fingerprint: str) -> tuple[st
         )
         or type(result.reason_codes) is not tuple
         or not 1 <= len(result.reason_codes) <= 64
-        or any(
-            type(code) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", code) is None
-            for code in result.reason_codes
-        )
+        or any(type(code) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", code) is None for code in result.reason_codes)
         or len(set(result.reason_codes)) != len(result.reason_codes)
     ):
         raise ValueError("IV_CURRENT_STAGE_INSPECTION_CONTRACT_MISMATCH")
@@ -140,7 +139,7 @@ def _summary(result: Any, stage_pin: str, reviewed_fingerprint: str) -> tuple[st
         "read_only_execution": True,
         **{key: getattr(result, key) for key in (*OBSERVATION_FLAGS, *DENIAL_FLAGS)},
     }
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    raw = canonical_hash_bytes(value).decode("utf-8")
     if len(raw.encode()) > MAX_SUMMARY_BYTES:
         raise ValueError("IV_CURRENT_STAGE_INSPECTION_DIAGNOSTIC_LIMIT")
     return raw, 0 if positive else 2

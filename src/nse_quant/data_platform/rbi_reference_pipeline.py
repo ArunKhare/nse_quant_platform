@@ -7,12 +7,14 @@ exact batch rather than fetching a second observation for the same scope.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 from nse_quant.data_platform.rbi_91day_tbill_proxy import (
     DATASET,
     NORMALIZER_ID,
@@ -40,7 +42,7 @@ def _canonical(value: object) -> bytes:
 
 
 def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_hex(raw)
 
 
 def rbi_reference_request_window(session_day: date) -> tuple[datetime, datetime]:
@@ -54,9 +56,7 @@ def rbi_reference_request_window(session_day: date) -> tuple[datetime, datetime]
     )
 
 
-def rbi_reference_batch_key(
-    *, from_dt: datetime, to_dt: datetime
-) -> str:
+def rbi_reference_batch_key(*, from_dt: datetime, to_dt: datetime) -> str:
     """Reproduce the provider-neutral ingestion scope identity exactly."""
     if (
         from_dt.tzinfo is None
@@ -99,8 +99,7 @@ def _recover_unassessed_rbi_batches(
     assessed = {
         str(row[0])
         for row in silver.execute(
-            f"SELECT batch_key FROM silver.{ASSESSMENTS} "
-            "WHERE normalizer_id=? AND normalizer_version=?",
+            f"SELECT batch_key FROM silver.{ASSESSMENTS} WHERE normalizer_id=? AND normalizer_version=?",
             [NORMALIZER_ID, NORMALIZER_VERSION],
         ).fetchall()
     }
@@ -115,11 +114,7 @@ def _recover_unassessed_rbi_batches(
             batch_key=batch_key,
             expected_manifest_sha256=manifest_sha256,
         )
-        if (
-            source["provider_id"] != PROVIDER_ID
-            or source["dataset"] != DATASET
-            or source["subject"] != SUBJECT
-        ):
+        if source["provider_id"] != PROVIDER_ID or source["dataset"] != DATASET or source["subject"] != SUBJECT:
             raise ValueError("RBI_REFERENCE_PENDING_BATCH_SCOPE_MISMATCH")
         result = normalize_reference_data_batch(
             bronze,
@@ -185,11 +180,7 @@ def acquire_and_normalize_rbi_reference(
             batch_key=batch_key,
             expected_manifest_sha256=manifest_sha256,
         )
-        if (
-            source["provider_id"] != PROVIDER_ID
-            or source["dataset"] != DATASET
-            or source["subject"] != SUBJECT
-        ):
+        if source["provider_id"] != PROVIDER_ID or source["dataset"] != DATASET or source["subject"] != SUBJECT:
             raise ValueError("RBI_REFERENCE_BRONZE_BATCH_SCOPE_MISMATCH")
         acquisition = {
             "batch_key": batch_key,
@@ -251,8 +242,6 @@ def acquire_and_normalize_rbi_reference(
     }
 
 
-def initialize_rbi_reference_silver(
-    silver: Any, *, allow_shared_catalog: bool = False
-) -> None:
+def initialize_rbi_reference_silver(silver: Any, *, allow_shared_catalog: bool = False) -> None:
     """Initialize RBI reference Silver in its governed catalog explicitly."""
     initialize_reference_data_silver(silver, allow_shared_catalog=allow_shared_catalog)

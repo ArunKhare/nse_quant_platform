@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.data_platform.policy_checkpoint_record import (
     CheckpointRecord,
     canonical,
@@ -56,8 +58,7 @@ def _owned(conn: Any) -> None:
     if not any(row[1] == current and row[2] for row in databases):
         raise ValueError("FILE_BACKED_CHECKPOINT_DATABASE_REQUIRED")
     tables = conn.execute(
-        "SELECT table_schema,table_name FROM information_schema.tables "
-        "WHERE table_catalog=current_database()"
+        "SELECT table_schema,table_name FROM information_schema.tables WHERE table_catalog=current_database()"
     ).fetchall()
     allowed = {
         ("policy_checkpoint", "schema_versions"),
@@ -99,20 +100,15 @@ def initialize_policy_checkpoints(conn: Any) -> None:
         )
         definitions = _name(conn, "policy_checkpoint", "definitions")
         conn.execute(
-            f"CREATE TABLE IF NOT EXISTS {definitions} (version INTEGER PRIMARY KEY,"
-            "definition_json VARCHAR NOT NULL)"
+            f"CREATE TABLE IF NOT EXISTS {definitions} (version INTEGER PRIMARY KEY,definition_json VARCHAR NOT NULL)"
         )
-        known = conn.execute(
-            f"SELECT version,definition_json FROM {definitions} LIMIT 2"
-        ).fetchall()
+        known = conn.execute(f"SELECT version,definition_json FROM {definitions} LIMIT 2").fetchall()
         if found:
             if known != [(1, DEFINITION)]:
                 raise ValueError("CHECKPOINT_DEFINITION_NOT_ADOPTABLE")
         else:
             nonempty = any(
-                conn.execute(
-                    f"SELECT 1 FROM {_name(conn, 'policy_checkpoint', table)} LIMIT 1"
-                ).fetchone()
+                conn.execute(f"SELECT 1 FROM {_name(conn, 'policy_checkpoint', table)} LIMIT 1").fetchone()
                 for table in ("records", "attempts")
             )
             if known or nonempty:
@@ -128,13 +124,10 @@ def initialize_policy_checkpoints(conn: Any) -> None:
 def _snapshot(conn: Any, scope: str, active_job: str | None = None) -> CheckpointView:
     _owned(conn)
     for schema in ("policy_checkpoint", "medallion_audit"):
-        if conn.execute(
-            f"SELECT version FROM {_name(conn, schema, 'schema_versions')} LIMIT 2"
-        ).fetchall() != [(1,)]:
+        if conn.execute(f"SELECT version FROM {_name(conn, schema, 'schema_versions')} LIMIT 2").fetchall() != [(1,)]:
             raise CheckpointReviewRequired("CHECKPOINT_SCHEMA_NOT_SUPPORTED")
     if conn.execute(
-        f"SELECT version,definition_json FROM "
-        f"{_name(conn, 'policy_checkpoint', 'definitions')} LIMIT 2"
+        f"SELECT version,definition_json FROM {_name(conn, 'policy_checkpoint', 'definitions')} LIMIT 2"
     ).fetchall() != [(1, DEFINITION)]:
         raise CheckpointReviewRequired("CHECKPOINT_DEFINITION_MISMATCH")
     records = conn.execute(
@@ -168,7 +161,7 @@ def _snapshot(conn: Any, scope: str, active_job: str | None = None) -> Checkpoin
         ):
             raise CheckpointReviewRequired("CHECKPOINT_RECORD_CLOCK_OR_SIZE_INVALID")
         try:
-            value = json.loads(raw)
+            value = loads(raw)
             if not isinstance(value, dict) or canonical(value) != raw:
                 raise CheckpointReviewRequired("CHECKPOINT_CANONICAL_RECORD_REQUIRED")
             if not isinstance(value.get("denied_keys"), list):
@@ -186,11 +179,7 @@ def _snapshot(conn: Any, scope: str, active_job: str | None = None) -> Checkpoin
     remaining = dict(decoded)
     head = None
     while remaining:
-        children = [
-            item
-            for item in remaining.values()
-            if item.previous_id == (head.checkpoint_id if head else None)
-        ]
+        children = [item for item in remaining.values() if item.previous_id == (head.checkpoint_id if head else None)]
         if len(children) != 1:
             raise CheckpointReviewRequired("CHECKPOINT_FORK_OR_UNLINKED_HISTORY")
         candidate = children[0]
@@ -209,25 +198,17 @@ def _snapshot(conn: Any, scope: str, active_job: str | None = None) -> Checkpoin
             "ORDER BY event_index LIMIT 7",
             [job],
         ).fetchall()
-        expected = (
-            ("PLANNED", "RUNNING") if job == active_job else ("PLANNED", "RUNNING", "SUCCEEDED")
-        )
+        expected = ("PLANNED", "RUNNING") if job == active_job else ("PLANNED", "RUNNING", "SUCCEEDED")
         if (
             parent is not None
             or command != COMMAND
             or not pin(config)
-            or any(
-                not isinstance(x, str) or not 0 < len(x) <= 4096 or x != x.strip()
-                for x in (actor, revision)
-            )
+            or any(not isinstance(x, str) or not 0 < len(x) <= 4096 or x != x.strip() for x in (actor, revision))
             or not isinstance(clock, datetime)
             or clock.tzinfo is None
             or tuple(row[0] for row in events) != tuple(range(1, len(expected) + 1))
             or tuple(row[1] for row in events) != expected
-            or any(
-                row[3] is not None or not isinstance(row[2], datetime) or row[2].tzinfo is None
-                for row in events
-            )
+            or any(row[3] is not None or not isinstance(row[2], datetime) or row[2].tzinfo is None for row in events)
         ):
             raise CheckpointReviewRequired("CHECKPOINT_FAILED_OR_INCOMPLETE_AUDIT_OBLIGATION")
         if job != active_job and (job not in linked or linked[job] != config):
@@ -256,10 +237,7 @@ def _snapshot(conn: Any, scope: str, active_job: str | None = None) -> Checkpoin
             [
                 VERSION,
                 scope,
-                [
-                    [item.checkpoint_id, asdict(item), origins[item.checkpoint_id]]
-                    for item in ordered
-                ],
+                [[item.checkpoint_id, asdict(item), origins[item.checkpoint_id]] for item in ordered],
                 attempts,
                 audit_rows,
                 [[row[0], row[4].astimezone(UTC).isoformat()] for row in sorted(records)],
@@ -269,9 +247,7 @@ def _snapshot(conn: Any, scope: str, active_job: str | None = None) -> Checkpoin
     return CheckpointView(scope, head, tuple(item.checkpoint_id for item in ordered), fingerprint)
 
 
-def read_policy_checkpoint(
-    conn: Any, *, policy_id: str, governance_key_sha256: str
-) -> CheckpointView:
+def read_policy_checkpoint(conn: Any, *, policy_id: str, governance_key_sha256: str) -> CheckpointView:
     scope = series_id(policy_id, governance_key_sha256)
     conn.execute("BEGIN TRANSACTION")
     try:
@@ -325,7 +301,7 @@ def record_policy_checkpoint(
         raise ValueError("CHECKPOINT_SIGNED_WINDOW_CONSTRAINTS_NOT_SATISFIED")
     last = result.observations[-1]
     scope = series_id(last.policy_id, expected_governance_key_sha256)
-    denied = tuple(sorted(json.loads(snapshots[-1].policy_bytes)["denied_keys"]))
+    denied = tuple(sorted(loads(snapshots[-1].policy_bytes)["denied_keys"]))
     candidate = CheckpointRecord(
         scope,
         expected_previous_id,
@@ -340,9 +316,7 @@ def record_policy_checkpoint(
         initialize_policy_checkpoints(conn)
     _owned(conn)
     # Resolve every prior obligation before planning a new job; no later-success repair.
-    read_policy_checkpoint(
-        conn, policy_id=last.policy_id, governance_key_sha256=expected_governance_key_sha256
-    )
+    read_policy_checkpoint(conn, policy_id=last.policy_id, governance_key_sha256=expected_governance_key_sha256)
     ledger = AuditLedger(conn)
     job = ledger.plan_job(
         command_name=COMMAND,

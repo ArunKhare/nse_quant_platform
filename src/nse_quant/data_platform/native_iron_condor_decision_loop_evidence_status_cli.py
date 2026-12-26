@@ -13,6 +13,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    dumps_str,
+)
 from nse_quant.data_platform.native_iron_condor_decision_reconciliation_boundary import (
     replay_reconciliation_with_authoritative_boundary,
 )
@@ -74,5 +77,5 @@ def main(argv: list[str] | None = None) -> int:
     except Rejected as error:
         print(json.dumps({"rejected": str(error)}, sort_keys=True))
         return 2
-    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+    print(dumps_str(result, sort_keys=True))
     return 0

@@ -9,6 +9,9 @@ from nse_quant.data_platform import observed_key_lifecycle as lifecycle
 from nse_quant.data_platform import publication_admission as admission
 from nse_quant.data_platform import quote_publication_reader as publications
 from nse_quant.data_platform import signed_temporal_evidence as temporal
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 
 if TYPE_CHECKING:
     from nse_quant.data_platform.observed_key_lifecycle import LifecycleScope, ObservedKeyLifecycle
@@ -98,9 +101,7 @@ def assess_native_publication_temporal(
         or not temporal.pin(expected_declaration_tip_sha256)
     ):
         raise temporal.TemporalEvidenceRejected("NATIVE_TEMPORAL_DECLARATION_BOUND")
-    if any(
-        type(x) is not bytes or not 0 < len(x) <= temporal.MAX_RECORD_BYTES for x in declarations
-    ):
+    if any(type(x) is not bytes or not 0 < len(x) <= temporal.MAX_RECORD_BYTES for x in declarations):
         raise temporal.TemporalEvidenceRejected("NATIVE_TEMPORAL_DECLARATION_BOUND")
     if sum(len(x) for x in declarations) > temporal.MAX_RECORD_TOTAL:
         raise temporal.TemporalEvidenceRejected("NATIVE_TEMPORAL_DECLARATION_AGGREGATE")
@@ -253,6 +254,5 @@ def assess_native_publication_temporal(
 
 
 def json_source(frozen: str) -> object:
-    import json
 
-    return json.loads(frozen)["source"]
+    return loads(frozen)["source"]

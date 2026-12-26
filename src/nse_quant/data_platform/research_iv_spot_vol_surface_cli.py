@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import re
@@ -12,6 +11,10 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 VERSION = "research-iv-spot-vol-surface-inspection@1"
 SERVICE_VERSION = "native-research-iv-hypothetical-spot-vol-surface@1"
@@ -52,9 +55,7 @@ def _pin(value: object) -> bool:
 
 
 def _vol_shifts(values: list[str]) -> tuple[int, ...]:
-    if not 1 <= len(values) <= 8 or any(
-        re.fullmatch(r"(?:0|-?[1-9][0-9]{0,3})", v) is None for v in values
-    ):
+    if not 1 <= len(values) <= 8 or any(re.fullmatch(r"(?:0|-?[1-9][0-9]{0,3})", v) is None for v in values):
         raise ValueError("CANONICAL_BOUNDED_ABSOLUTE_VOL_SHIFT_TOKENS_REQUIRED")
     result = tuple(int(v) for v in values)
     if result != tuple(sorted(set(result))) or any(not -5000 <= v <= 5000 for v in result):
@@ -154,7 +155,7 @@ def _surface_payload(value: Any, shifts: tuple[int, ...]) -> dict[str, Any]:
     if len(raw) > api.MAX_SURFACE_BYTES:
         raise ValueError("SURFACE_INSPECTION_PAYLOAD_BYTE_LIMIT")
     unsigned = api.canonical(asdict(replace(value, evidence_fingerprint="")))
-    if hashlib.sha256(unsigned).hexdigest() != value.evidence_fingerprint:
+    if sha256_hex(unsigned) != value.evidence_fingerprint:
         raise ValueError("SURFACE_INSPECTION_PAYLOAD_FINGERPRINT_MISMATCH")
     for version in (value.scipy_version, value.python_version):
         if type(version) is not str or re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", version) is None:
@@ -198,10 +199,7 @@ def _surface_payload(value: Any, shifts: tuple[int, ...]) -> dict[str, Any]:
         )
     columns: list[dict[str, Any]] = []
     for column, shift in zip(value.columns, shifts, strict=True):
-        if (
-            type(column) is not api.SurfaceVolColumn
-            or type(column.volatility) is not api.ShiftedVolatility
-        ):
+        if type(column) is not api.SurfaceVolColumn or type(column.volatility) is not api.ShiftedVolatility:
             raise ValueError("SURFACE_INSPECTION_TYPED_COLUMN_REQUIRED")
         # Actual coordinate helper verifies decimal/float/hex consistency, not price/model truth.
         if column.volatility != api.shifted_volatility(value.base_volatility, shift):
@@ -233,9 +231,7 @@ def _surface_payload(value: Any, shifts: tuple[int, ...]) -> dict[str, Any]:
     )
 
 
-def _summary(
-    value: Any, record_pin: str, fingerprint: str, shifts: tuple[int, ...]
-) -> tuple[str, int]:
+def _summary(value: Any, record_pin: str, fingerprint: str, shifts: tuple[int, ...]) -> tuple[str, int]:
     if (
         not _pin(record_pin)
         or not _pin(fingerprint)
@@ -255,10 +251,7 @@ def _summary(
         or any(getattr(value, k) is not None for k in NULL_FIELDS)
         or type(value.reason_codes) is not tuple
         or not 1 <= len(value.reason_codes) <= 16
-        or any(
-            type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None
-            for c in value.reason_codes
-        )
+        or any(type(c) is not str or re.fullmatch(r"[A-Z0-9_]{1,128}", c) is None for c in value.reason_codes)
         or len(set(value.reason_codes)) != len(value.reason_codes)
     ):
         raise ValueError("SURFACE_INSPECTION_NATIVE_RESULT_CONTRACT")
@@ -317,15 +310,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
     if not _pin(args.stress_record_id_pin) or not _pin(args.recording_fingerprint):
-        parser.error(
-            "Exact lowercase reviewed stress record ID and full recording fingerprint required"
-        )
+        parser.error("Exact lowercase reviewed stress record ID and full recording fingerprint required")
     try:
         shifts = _vol_shifts(args.vol_shift_bps)
     except ValueError:
-        parser.error(
-            "1..8 sorted unique canonical absolute-vol basis-point shifts in -5000..5000 required"
-        )
+        parser.error("1..8 sorted unique canonical absolute-vol basis-point shifts in -5000..5000 required")
     paths = tuple(getattr(args, name.replace("-", "_")) for name in PATH_NAMES)
     if any(not 0 < len(p) <= 4096 or any(ord(c) < 32 for c in p) for p in paths):
         parser.error("Bounded nonempty literal database paths required")
