@@ -1914,6 +1914,7 @@ source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
     { name = "cryptography" },
+    { name = "curl-cffi" },
     { name = "dash" },
     { name = "duckdb" },
     { name = "duckdb-extensions" },
@@ -1975,6 +1976,7 @@ dev = [
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.10.4" },
     { name = "cryptography", specifier = ">=46.0.0" },
+    { name = "curl-cffi", specifier = ">=0.16.3" },
     { name = "dash", specifier = ">=2.18.0" },
     { name = "duckdb", specifier = ">=2.0.0,<3.0.0" },
     { name = "duckdb-extension-quack", marker = "extra == 'quack'", specifier = ">=2.0.0,<3.0.0" },

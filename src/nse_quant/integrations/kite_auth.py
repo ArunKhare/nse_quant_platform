@@ -8,12 +8,19 @@ import logging
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import cast
+from typing import Any, cast
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import pyotp
 import requests
 from kiteconnect import KiteConnect
+
+try:
+    from curl_cffi import requests as cffi_requests
+    from curl_cffi.requests.exceptions import RequestException as CffiRequestException
+except ImportError:  # pragma: no cover
+    cffi_requests = None  # type: ignore[assignment]
+    CffiRequestException = requests.RequestException  # type: ignore[misc, assignment]
 
 from nse_quant.core.settings import Settings, get_settings
 
@@ -21,6 +28,7 @@ logger = logging.getLogger(__name__)
 MAX_AUTH_REDIRECTS = 5
 FALLBACK_HOST = "127.0.0.1"
 FALLBACK_PORT = 8000
+KITE_BASE_URL = "https://kite.zerodha.com"
 
 
 class AuthError(RuntimeError):
@@ -35,11 +43,9 @@ class TokenReceiverHandler(BaseHTTPRequestHandler):
     """Extract the token from a Zerodha callback redirect, regardless of its path."""
 
     def do_GET(self):
-        # Dynamically parse parameters out of any URL path structure (e.g., /kite/callback)
         query_params = parse_qs(urlparse(self.path).query)
 
         if "request_token" in query_params:
-            # Safely return the string value instead of a list item array
             cast(TokenReceiverServer, self.server).captured_token = query_params["request_token"][0]
 
             self.send_response(200)
@@ -53,7 +59,7 @@ class TokenReceiverHandler(BaseHTTPRequestHandler):
 margin-top: 100px; background-color: #f4f7f6;">
                     <div style="display: inline-block; padding: 40px; background: white; \
 border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                        <h2 style="color: #2ecc71; margin-bottom: 10px;">✅ Authentication \
+                        <h2 style="color: #2ecc71; margin-bottom: 10px;">Authentication \
 Successful!</h2>
                         <p style="color: #666; font-size: 15px;">Python intercepted the token. \
 You can safely close this browser window.</p>
@@ -63,20 +69,18 @@ You can safely close this browser window.</p>
             """
             self.wfile.write(bytes(success_html, "utf-8"))
         else:
-            # Fallback error response for missing parameters
             self.send_response(400)
             self.send_header("Content-type", "text/html")
             self.end_headers()
             self.wfile.write(
                 bytes(
-                    "<html><body><h2>❌ Authentication Failed</h2>"
+                    "<html><body><h2>Authentication Failed</h2>"
                     "<p>No request token found in query parameters.</p></body></html>",
                     "utf-8",
                 )
             )
 
     def log_message(self, format, *args):
-        # Suppress server terminal log cluttering
         return
 
 
@@ -103,6 +107,34 @@ def extract_request_token(url):
     return values[0] if values else None
 
 
+def _create_headless_session() -> Any:
+    """Create a browser-impersonating HTTP session to satisfy Cloudflare TLS/HTTP2 checks."""
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Origin": KITE_BASE_URL,
+        "Referer": f"{KITE_BASE_URL}/",
+        "X-Kite-Version": "3",
+    }
+    if cffi_requests is not None:
+        session: Any = cffi_requests.Session(impersonate="chrome")
+        session.headers.update(headers)
+        return session
+
+    logger.warning("curl_cffi not installed; falling back to standard requests session")
+    session = requests.Session()
+    session.headers.update(
+        {
+            **headers,
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+        }
+    )
+    return session
+
+
 def follow_authorization_redirects(session, login_url, timeout_seconds: int):
     current_url = login_url
     for hop in range(MAX_AUTH_REDIRECTS):
@@ -119,7 +151,8 @@ def follow_authorization_redirects(session, login_url, timeout_seconds: int):
         ):
             raise AuthError("Authorization left Kite without a request_token; check app redirect settings")
         response = session.get(current_url, allow_redirects=False, timeout=timeout_seconds)
-        response.raise_for_status()
+        if response.status_code >= 400:
+            raise AuthError(f"Authorization hop {hop + 1} failed with HTTP {response.status_code}")
         logger.info("Authorization hop %d: HTTP %d, path=%s", hop + 1, response.status_code, parsed.path)
         location = response.headers.get("Location")
         if response.status_code in (301, 302, 303, 307, 308) and location:
@@ -133,10 +166,16 @@ def follow_authorization_redirects(session, login_url, timeout_seconds: int):
 
 
 def post_auth(session, path, payload, label, timeout_seconds: int):
-    # FIXED: Cleaned up the 'https://://zerodha.com' typo causing the InvalidURL crash
-    response = session.post(
-        "https://kite.zerodha.com" + path, data=payload, allow_redirects=False, timeout=timeout_seconds
-    )
+    try:
+        response = session.post(
+            KITE_BASE_URL + path,
+            data=payload,
+            allow_redirects=False,
+            timeout=timeout_seconds,
+        )
+    except (requests.RequestException, CffiRequestException, OSError) as exc:
+        raise AuthError(f"{label} connection failed ({type(exc).__name__})") from exc
+
     if response.status_code != 200:
         raise AuthError(f"{label} returned HTTP {response.status_code}")
     try:
@@ -154,8 +193,16 @@ def headless_request_token(kite, settings: Settings | None = None):
     secret = normalize_totp_secret(secrets.kite_totp_secret)
     if not secrets.kite_user_id or not secrets.kite_password:
         raise AuthError("KITE_USER_ID or KITE_PASSWORD is missing")
-    logger.info("Initiating headless session acquisition")
-    with requests.Session() as session:
+
+    timeout_seconds = settings.market_data.kite.authentication_timeout_seconds
+    logger.info("Initiating headless session acquisition (impersonate=%s)", cffi_requests is not None)
+
+    with _create_headless_session() as session:
+        try:
+            session.get(f"{KITE_BASE_URL}/", allow_redirects=True, timeout=timeout_seconds)
+        except (requests.RequestException, CffiRequestException, OSError) as exc:
+            raise AuthError(f"Initial Kite handshake failed ({type(exc).__name__})") from exc
+
         data = post_auth(
             session,
             "/api/login",
@@ -164,12 +211,13 @@ def headless_request_token(kite, settings: Settings | None = None):
                 "password": secrets.kite_password,
             },
             "Password validation",
-            settings.market_data.kite.authentication_timeout_seconds,
+            timeout_seconds,
         )
         request_id = data.get("request_id")
         if not request_id:
             raise AuthError("Password response is missing request_id")
         logger.info("Step 1/2: Primary password validation cleared")
+
         post_auth(
             session,
             "/api/twofa",
@@ -179,13 +227,14 @@ def headless_request_token(kite, settings: Settings | None = None):
                 "twofa_value": pyotp.TOTP(secret).now(),
             },
             "TOTP validation",
-            settings.market_data.kite.authentication_timeout_seconds,
+            timeout_seconds,
         )
         logger.info("Step 2/2: Two-factor verification cleared")
+
         return follow_authorization_redirects(
             session,
             kite.login_url(),
-            settings.market_data.kite.authentication_timeout_seconds,
+            timeout_seconds,
         )
 
 
@@ -194,9 +243,8 @@ def manual_request_token(kite, settings: Settings | None = None):
     settings = settings or get_settings()
 
     host = FALLBACK_HOST
-    port = FALLBACK_PORT  # Default explicitly to port 8000 based on your app configuration
+    port = FALLBACK_PORT
 
-    # Attempt to extract target port out of local settings layer if configured
     try:
         redirect_url = settings.secrets.kite_redirect_uri
         if redirect_url:
@@ -216,7 +264,6 @@ def manual_request_token(kite, settings: Settings | None = None):
     print("Complete Kite login in your browser. Login URL:", url)
     webbrowser.open(url)
 
-    # Bound the callback wait; authentication must fail closed on timeout.
     deadline = time.monotonic() + settings.market_data.kite.authentication_timeout_seconds
     try:
         while httpd.captured_token is None and time.monotonic() < deadline:
@@ -233,7 +280,7 @@ def manual_request_token(kite, settings: Settings | None = None):
     return token
 
 
-def get_authenticated_kite(mode=None, settings: Settings | None = None):
+def get_authenticated_kite(mode=None, settings: Settings | None = None, *, allow_manual_fallback: bool = True):
     settings = settings or get_settings()
     secrets = settings.secrets
     if not secrets.kite_api_key or not secrets.kite_api_secret:
@@ -246,10 +293,22 @@ def get_authenticated_kite(mode=None, settings: Settings | None = None):
         kite.set_access_token(secrets.kite_access_token)
         kite.profile()
         return kite
+
     mode = mode or secrets.kite_auth_mode
     if mode not in {"manual", "headless"}:
         raise AuthError("KITE_AUTH_MODE must be manual or headless")
-    request_token = manual_request_token(kite, settings) if mode == "manual" else headless_request_token(kite, settings)
+
+    if mode == "manual":
+        request_token = manual_request_token(kite, settings)
+    else:
+        try:
+            request_token = headless_request_token(kite, settings)
+        except AuthError as exc:
+            if not allow_manual_fallback:
+                raise
+            logger.warning("Headless login failed (%s); falling back to browser login", exc)
+            request_token = manual_request_token(kite, settings)
+
     payload = kite.generate_session(request_token, api_secret=secrets.kite_api_secret)
     token = payload.get("access_token")
     if not token:

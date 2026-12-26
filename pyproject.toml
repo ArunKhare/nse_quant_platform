@@ -33,6 +33,7 @@ dependencies = [
   "pyarrow>=26.0.0",
   "cryptography>=46.0.0",
   "orjson>=3.10.0",
+  "curl-cffi>=0.16.3",
 ]
 
 [project.optional-dependencies]
