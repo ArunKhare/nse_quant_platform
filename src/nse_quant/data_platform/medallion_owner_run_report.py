@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import tempfile
 from collections import Counter
@@ -10,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from nse_quant.data_platform.json_codec import dumps_str
 
 _FAILURE_STATUSES = {
     "FAILED",
@@ -254,7 +255,7 @@ def write_run_summary(report_root: Path, summary: dict[str, object]) -> tuple[Pa
     run_dir = report_root / run_id
     json_path = run_dir / "summary.json"
     markdown_path = run_dir / "summary.md"
-    json_content = json.dumps(summary, indent=2, sort_keys=True, default=str) + "\n"
+    json_content = dumps_str(summary, sort_keys=True, indent_2=True, default=str) + "\n"
     markdown_content = render_run_summary_markdown(summary)
     _atomic_write(json_path, json_content)
     _atomic_write(markdown_path, markdown_content)

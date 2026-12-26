@@ -6,14 +6,13 @@ not calculate Greeks/IV, publish Gold, or assert decision eligibility.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, date, datetime
 from typing import Any
 
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads, sha256_hex as _sha
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     PAYLOAD_FORMAT,
     SOURCE,
@@ -38,11 +37,7 @@ MAX_QUOTES_PER_SESSION = 2_000_000
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _validate_revision_payload(payload: bytes) -> None:
@@ -357,7 +352,7 @@ def normalize_native_option_chain_session(
         if len(prepared) + len(records) > MAX_QUOTES_PER_SESSION:
             raise ValueError("NATIVE_OPTION_SILVER_SESSION_QUOTE_BOUND")
         for raw_record in records:
-            record = json.loads(raw_record)
+            record = loads(raw_record)
             fields = record["stored_fields"]
             quote = fields["quote"]
             instrument = quote["instrument"]

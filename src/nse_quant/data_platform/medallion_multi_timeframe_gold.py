@@ -7,8 +7,6 @@ decision-ineligible until the separate atomic context gate is implemented.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from datetime import UTC, date, datetime, timedelta
 from statistics import mean
@@ -17,6 +15,13 @@ from typing import Any
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_hash_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_hex as _sha,
+)
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.session_candle_resampler import (
     SESSION_RESAMPLER_VERSION,
@@ -35,11 +40,7 @@ class MultiTimeframeGoldRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def _sha(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _number(value: object) -> float:
@@ -286,8 +287,8 @@ def publish_multi_timeframe_gold(
         if received > cutoff or recorded > cutoff or received > recorded or timestamp >= cutoff - timedelta(minutes=1):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_AVAILABILITY_INVALID")
         try:
-            source = json.loads(bytes(source_payload))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            source = loads(bytes(source_payload))
+        except (UnicodeDecodeError, JSONDecodeError) as exc:
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_PAYLOAD_INVALID") from exc
         open_value, high_value, low_value, close_value = (_number(opened), _number(high), _number(low), _number(close))
         source_timestamp = (
@@ -501,7 +502,7 @@ def publish_multi_timeframe_gold(
 
 
 def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
-    if not isinstance(build_id, str) or len(build_id) != 64:
+    if not is_sha256_hex(build_id):
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_BUILD_ID_INVALID")
     row = conn.execute(
         """
@@ -540,8 +541,8 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     if version != VERSION or eligible is not False or _sha(pins) != manifest or _sha(payload) != payload_sha:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_INTEGRITY_FAILURE")
     try:
-        pin_rows, document = json.loads(pins), json.loads(payload)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        pin_rows, document = loads(pins), loads(payload)
+    except (UnicodeDecodeError, JSONDecodeError) as exc:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_PAYLOAD_INVALID") from exc
     if (
         not isinstance(pin_rows, list)

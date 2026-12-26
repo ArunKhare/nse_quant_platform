@@ -7,11 +7,15 @@ eligibility. Every expiry retains its exact Gold/Silver/Bronze lineage pins.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes,
+    is_sha256_hex as _pin,
+    sha256_hex,
+)
 
 COHORT_VERSION = "option_chain_cohort@1"
 
@@ -21,18 +25,14 @@ class OptionChainCohortRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
+    return canonical_utf8_bytes(
         value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
         default=lambda item: item.isoformat() if isinstance(item, (date, datetime)) else item,
-    ).encode("utf-8")
+    )
 
 
 def _sha(value: object) -> str:
-    return hashlib.sha256(_canonical(value)).hexdigest()
+    return sha256_hex(_canonical(value))
 
 
 def _aware(value: object, field: str) -> datetime:
@@ -48,10 +48,6 @@ def _aware(value: object, field: str) -> datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise OptionChainCohortRejected(f"OPTION_CHAIN_COHORT_{field}_MUST_BE_AWARE")
     return parsed.astimezone(UTC)
-
-
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def assemble_option_chain_cohort(

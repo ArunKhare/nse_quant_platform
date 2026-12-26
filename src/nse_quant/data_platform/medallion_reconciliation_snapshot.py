@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -19,6 +18,7 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.json_codec import canonical_hash_str, sha256_canonical
 
 _SNAPSHOT_DIR = ".medallion-reconciliation-snapshots"
 _RECONCILIATION_LOCK = "medallion-reconciliation.lock"
@@ -211,8 +211,7 @@ def _catalog_manifest(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
 
 
 def _catalog_sha256(manifest: dict[str, Any]) -> str:
-    encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":"), default=str).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return sha256_canonical(manifest, ensure_ascii=True, default=str)
 
 
 def _copy_database(
@@ -299,8 +298,7 @@ def verified_owner_snapshot(owner_path: Path) -> Iterator[VerifiedOwnerSnapshot]
             if source_catalog != snapshot_catalog:
                 raise ReconciliationSnapshotError("MEDALLION_SNAPSHOT_CATALOG_MISMATCH")
             snapshot_digest = _sha256_file(snapshot_path)
-            source_identity_bytes = json.dumps(before, sort_keys=True, separators=(",", ":")).encode()
-            source_identity = hashlib.sha256(source_identity_bytes).hexdigest()
+            source_identity = sha256_canonical(before, ensure_ascii=True)
             snapshot = VerifiedOwnerSnapshot(
                 run_id=run_id,
                 path=snapshot_path,
@@ -321,7 +319,7 @@ def verified_owner_snapshot(owner_path: Path) -> Iterator[VerifiedOwnerSnapshot]
                 "created_at": datetime.now(UTC).isoformat(),
             }
             (run_dir / "snapshot.json").write_text(
-                json.dumps(marker, sort_keys=True, separators=(",", ":")) + "\n",
+                canonical_hash_str(marker, sort_keys=True, ensure_ascii=True) + "\n",
                 encoding="utf-8",
             )
             yield snapshot

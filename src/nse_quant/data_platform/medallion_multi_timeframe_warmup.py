@@ -8,8 +8,6 @@ decision eligibility.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +22,7 @@ from nse_quant.data_platform.analytics_warmup import (
     evaluate_analytics_warmup,
 )
 from nse_quant.data_platform.analytics_warmup_store import record_analytics_warmup_checkpoint
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex, sha256_hex as _sha256
 from nse_quant.market_data.session_candle_resampler import (
     SESSION_RESAMPLER_VERSION,
     latest_completed_session_candles,
@@ -68,11 +67,7 @@ class MedallionMultiTimeframeWarmupResult:
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def _sha256(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _session_pin(
@@ -184,15 +179,9 @@ def evaluate_medallion_multi_timeframe_warmup(
     lineage_by_day: dict[str, list[tuple[str, str, str, datetime]]] = {}
     for source_id, revision_id, payload_hash, candle_ts, opened, high, low, close, volume in rows:
         if (
-            not isinstance(source_id, str)
-            or len(source_id) != 64
-            or any(char not in "0123456789abcdef" for char in source_id)
-            or not isinstance(revision_id, str)
-            or len(revision_id) != 64
-            or any(char not in "0123456789abcdef" for char in revision_id)
-            or not isinstance(payload_hash, str)
-            or len(payload_hash) != 64
-            or any(char not in "0123456789abcdef" for char in payload_hash)
+            not is_sha256_hex(source_id)
+            or not is_sha256_hex(revision_id)
+            or not is_sha256_hex(payload_hash)
             or not isinstance(candle_ts, datetime)
             or candle_ts.tzinfo is None
             or candle_ts.utcoffset() is None

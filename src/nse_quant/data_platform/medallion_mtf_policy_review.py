@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any, TypedDict
 
 from nse_quant.core.settings import Settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy, WarmupState
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex as _sha256
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     TIMEFRAME_REQUIREMENTS,
     evaluate_medallion_multi_timeframe_warmup,
@@ -30,11 +29,7 @@ class _ActiveInstrument(TypedDict):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def _sha256(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _table_exists(conn: Any, schema: str, table: str) -> bool:
