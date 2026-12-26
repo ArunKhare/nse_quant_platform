@@ -44,29 +44,29 @@ def evaluate_execution_quality(
         spread_pct = (ask - bid) / bid * 100.0
         if spread_pct > settings.max_spread_pct:
             failures.append("spread_too_wide")
-        else:
-            failures.append("missing_or_invalid_quote")
-        if depth is None or depth < settings.min_depth:
-            failures.append("insufficient_depth")
-        if (
-            risk_reward_ratio is None
-            or not math.isfinite(risk_reward_ratio)
-            or risk_reward_ratio < settings.min_risk_reward
-        ):
-            failures.append("insufficient_risk_reward")
-        if (
-            expected_slippage_pct is None
-            or not math.isfinite(expected_slippage_pct)
-            or expected_slippage_pct < 0
-            or expected_slippage_pct > settings.max_expected_slippage_pct
-        ):
-            failures.append("slippage_too_high_or_missing")
-        if (
-            time_to_event_days is None
-            or not math.isfinite(time_to_event_days)
-            or time_to_event_days <= settings.max_time_to_event_days
-        ):
-            failures.append("event_risk_too_close_or_missing")
+    else:
+        failures.append("missing_or_invalid_quote")
+    if depth is None or depth < settings.min_depth:
+        failures.append("insufficient_depth")
+    if (
+        risk_reward_ratio is None
+        or not math.isfinite(risk_reward_ratio)
+        or risk_reward_ratio < settings.min_risk_reward
+    ):
+        failures.append("insufficient_risk_reward")
+    if (
+        expected_slippage_pct is None
+        or not math.isfinite(expected_slippage_pct)
+        or expected_slippage_pct < 0
+        or expected_slippage_pct > settings.max_expected_slippage_pct
+    ):
+        failures.append("slippage_too_high_or_missing")
+    if (
+        time_to_event_days is None
+        or not math.isfinite(time_to_event_days)
+        or time_to_event_days <= settings.max_time_to_event_days
+    ):
+        failures.append("event_risk_too_close_or_missing")
 
     tradeable = not failures
     return {

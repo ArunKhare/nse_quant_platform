@@ -153,7 +153,7 @@ def revalidate_captured_publication_use(
                 sha256_hex(fresh_bytes),
             ]
         ).encode()
-    ).hexdigest()
+    )
     facts: dict[str, Any] = {
         "archived_capture_verified": True,
         "current_request_checked": True,

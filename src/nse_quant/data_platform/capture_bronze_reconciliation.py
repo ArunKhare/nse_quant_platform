@@ -12,6 +12,7 @@ from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_na
 from nse_quant.data_platform.capture_health import inspect_capture
 from nse_quant.data_platform.json_codec import (
     JSONDecodeError,
+    is_sha256_hex,
     loads,
     sha256_hex,
 )
@@ -269,7 +270,7 @@ def reconcile_capture_session(
             not isinstance(ingestion_job_id, str)
             or not ingestion_job_id
             or not isinstance(manifest_sha256, str)
-            or not sha256_hex(manifest_sha256)
+            or not is_sha256_hex(manifest_sha256)
             or receipt_segments != len(segments)
             or receipt_records != expected_records
         ):

@@ -506,6 +506,7 @@ class MedallionCaptureConsumer:
             raw = ack_path.read_bytes()
             ack = orjson.loads(raw)
             ack_sha256 = sha256_hex(raw)
+            manifests.put(raw)
             preserved.append(
                 {
                     "file": ack_path.name,

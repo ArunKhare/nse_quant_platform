@@ -10,7 +10,7 @@ from typing import Any
 from nse_quant.data_platform import admission_capture as store
 from nse_quant.data_platform import publication_admission as policy
 from nse_quant.data_platform.feature_bundle import valid_pin
-from nse_quant.data_platform.json_codec import is_sha256_hex, loads
+from nse_quant.data_platform.json_codec import loads
 
 READER_VERSION = "publication-admission-capture-consumer@1"
 MAX_ROWS = 1001
@@ -314,7 +314,7 @@ def read_admission_capture(captures: Any, *, receipt_id: str) -> AdmissionCaptur
     except ValueError as error:
         # Only service-owned validation codes; SQL/operational failures still raise.
         code = str(error)
-        reasons = (code if is_sha256_hex(code) else "CAPTURE_CONTENT_NOT_VERIFIED",)
+        reasons = (code if re.fullmatch(r"[A-Z0-9_]{1,128}", code) else "CAPTURE_CONTENT_NOT_VERIFIED",)
     except BaseException:
         captures.execute("ROLLBACK")
         raise

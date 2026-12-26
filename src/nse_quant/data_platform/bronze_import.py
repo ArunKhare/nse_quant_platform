@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         manifests = ManifestStore(args.manifest_root)
         payload = canonical_hash_bytes(plan)
-        manifests.put(canonical_hash_bytes(payload))
+        manifests.put(payload)
         job = ledger.plan_job(
             command_name="ingest.bronze_events@1",
             actor_id=args.actor,
