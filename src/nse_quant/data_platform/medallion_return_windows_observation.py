@@ -5,12 +5,17 @@ contract. It is not a publication, availability, authenticity, or decision permi
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_hash_bytes,
+    is_sha256_hex as _pin,
+    loads,
+    sha256_hex as _sha,
+)
 from nse_quant.data_platform.medallion_return_windows_gold import (
     read_return_windows_gold,
 )
@@ -42,17 +47,7 @@ class ReturnWindowsObservationRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode()
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _instant(value: object) -> str:
@@ -207,8 +202,8 @@ def replay_return_windows_gold_observation(
     if not _pin(expected_recording_id):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_PIN_MISMATCH")
     try:
-        doc = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
+        doc = loads(raw)
+    except (UnicodeDecodeError, JSONDecodeError, ValueError, TypeError):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_MALFORMED") from None
     expected_fields = {
         "version", "build_id", "actor_id", "code_revision", "recorded_at",
@@ -287,8 +282,8 @@ def replay_return_windows_gold_observation(
     ):
         raise ReturnWindowsObservationRejected("OBSERVATION_FULL_READ_MISMATCH")
     try:
-        observation_doc = json.loads(observation)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
+        observation_doc = loads(observation)
+    except (UnicodeDecodeError, JSONDecodeError, ValueError, TypeError):
         raise ReturnWindowsObservationRejected("OBSERVATION_COMPLETE_BYTES_INVALID") from None
     if (
         type(observation_doc) is not dict

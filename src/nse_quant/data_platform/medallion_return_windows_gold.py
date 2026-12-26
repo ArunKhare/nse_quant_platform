@@ -6,7 +6,6 @@ calculation or publication packages. Its outputs are research analytics only.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import re
@@ -20,7 +19,9 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.json_codec import (
     JSONDecodeError,
     canonical_hash_bytes,
+    is_sha256_hex as _pin,
     loads,
+    sha256_hex as _sha,
 )
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,6 @@ MAX_ROWS = 16000
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
 MAX_RATIONAL_BITS = 8192
 
-_HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
 _HEX40_RE = re.compile(r"^[a-f0-9]{40}\Z")
 
 
@@ -56,14 +56,6 @@ class ReturnWindowPolicy:
 
 def _canonical(value: object) -> bytes:
     return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and _HEX64_RE.fullmatch(value) is not None
 
 
 def _bounded(value: Fraction) -> Fraction:

@@ -5,14 +5,19 @@ This is a persistence/replay boundary, not a source assembler or eligibility gat
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, date, datetime
 from enum import Enum
 from typing import Any
 
 from nse_quant.core.regime_registry import IvState, Skew
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    canonical_utf8_bytes as _json,
+    is_sha256_hex as _pin,
+    loads,
+    sha256_hex as _sha,
+)
 from nse_quant.research.institutional_regime_v5 import (
     VERSION as CLASSIFIER_VERSION,
 )
@@ -29,18 +34,6 @@ PIN_KEYS = {"native_surface_recording", "india_vix_history_file", "daily_candle_
 
 class InstitutionalRegimeGoldRejected(ValueError):
     """Regime Gold input, publication or replay was rejected."""
-
-
-def _json(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode()
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
 def _clock(value: object, field: str) -> datetime:
@@ -274,7 +267,7 @@ def publish(
             "knowledge_cutoff": knowledge.isoformat(),
             "source_manifest_sha256": manifest,
             "source_pins": pin_doc,
-            "classifier_inputs": json.loads(input_raw),
+            "classifier_inputs": loads(input_raw),
             "result": result,
             "publication_asserted": False,
             "decision_eligibility_asserted": False,
@@ -406,8 +399,8 @@ def read(conn: Any, *, build_id: str) -> dict[str, Any]:
     ):
         raise InstitutionalRegimeGoldRejected("REGIME_GOLD_INTEGRITY_FAILURE")
     try:
-        pdoc, idoc, doc = json.loads(pins), json.loads(inputs), json.loads(payload)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        pdoc, idoc, doc = loads(pins), loads(inputs), loads(payload)
+    except (UnicodeDecodeError, JSONDecodeError) as exc:
         raise InstitutionalRegimeGoldRejected("REGIME_GOLD_DOCUMENT_MALFORMED") from exc
     if (
         _json(pdoc) != pins

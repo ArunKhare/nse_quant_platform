@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -12,6 +10,13 @@ from zoneinfo import ZoneInfo
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_india_vix_history, native_surface_recording
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    is_sha256_hex,
+    loads,
+    sha256_canonical,
+    sha256_hex,
+)
 from nse_quant.data_platform.medallion_market_daily_candles import VERSION as DAILY_CANDLE_SILVER_VERSION
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.research.institutional_regime_price_action_v5 import (
@@ -33,8 +38,7 @@ class RegimeSourceUnavailable(ValueError):
 
 
 def _sha(value: object) -> str:
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    return hashlib.sha256(raw).hexdigest()
+    return sha256_canonical(value, ensure_ascii=True)
 
 
 def _aware(value: Any, reason: str) -> datetime:
@@ -231,14 +235,14 @@ def _daily_bars(
             opened, high, low, close, volume, recorded_at, published, eligible, payload_value,
         ) = row
         if (
-            any(not isinstance(value, str) or len(value) != 64 for value in
+            any(not is_sha256_hex(value) for value in
                 (source_id, revision_id, payload_hash, envelope_hash))
             or not isinstance(candle_ts, datetime) or candle_ts.tzinfo is None
             or not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None
             or published is not False or eligible is not False
             or type(volume) is not int or volume < 0
             or not isinstance(payload_value, (bytes, bytearray))
-            or hashlib.sha256(bytes(payload_value)).hexdigest() != payload_hash
+            or sha256_hex(bytes(payload_value)) != payload_hash
         ):
             raise RegimeSourceUnavailable("daily_candle_source_lineage_invalid")
         stamp = _aware(candle_ts, "daily_candle_timestamp_invalid")
@@ -246,8 +250,8 @@ def _daily_bars(
         if stamp >= as_of or recorded > as_of:
             raise RegimeSourceUnavailable("daily_candle_point_in_time_invalid")
         try:
-            source_document = json.loads(bytes(payload_value))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            source_document = loads(bytes(payload_value))
+        except (UnicodeDecodeError, JSONDecodeError) as exc:
             raise RegimeSourceUnavailable("daily_candle_source_payload_invalid") from exc
         source_timestamp = (
             normalize_kite_rest_timestamp(source_document.get("date"), field="date")
