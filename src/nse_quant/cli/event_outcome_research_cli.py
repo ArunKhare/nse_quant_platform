@@ -8,12 +8,15 @@ eligibility, and never enables live trading.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 
 class EventOutcomeResearchSettings(BaseModel):
@@ -37,7 +40,7 @@ def panel_id(
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    return sha256_hex(canonical)
 
 
 def build_event_outcome_panel(
@@ -118,11 +121,7 @@ def build_event_outcome_panel(
     spot_return = None
     before_spot = baseline.get("spot")
     after_spot = observed.get("spot")
-    if (
-        isinstance(before_spot, (int, float))
-        and isinstance(after_spot, (int, float))
-        and float(before_spot) != 0.0
-    ):
+    if isinstance(before_spot, (int, float)) and isinstance(after_spot, (int, float)) and float(before_spot) != 0.0:
         spot_return = (float(after_spot) - float(before_spot)) / float(before_spot) * 100.0
 
     panel = {

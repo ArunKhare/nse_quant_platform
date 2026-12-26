@@ -8,13 +8,16 @@ decision eligibility, and never enables live trading.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 
 class EventImpactSynthesisValidationSettings(BaseModel):
@@ -37,7 +40,7 @@ def validation_id(
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    return sha256_hex(canonical)
 
 
 def validate_event_impact_synthesis(
@@ -113,10 +116,7 @@ def validate_event_impact_synthesis(
     high_volatility = volatility_impact == "high"
     large_move = spot_return is not None and abs(spot_return) >= 1.0
     iv_crush = (
-        iv_change is not None
-        and expected_move_change is not None
-        and iv_change < 0.0
-        and expected_move_change < 0.0
+        iv_change is not None and expected_move_change is not None and iv_change < 0.0 and expected_move_change < 0.0
     )
 
     useful = (high_volatility and large_move) or (not high_volatility and not large_move)

@@ -14,6 +14,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nse_quant.data_platform.json_codec import (
+    loads,
+)
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 
@@ -50,7 +53,7 @@ def build_event_outcome_panel(
     panel_rows = []
     complete_count = 0
     for reaction_id, event_id_row, instrument_row, captured_at, payload in rows:
-        payload_dict = json.loads(payload) if isinstance(payload, str) else payload
+        payload_dict = loads(payload) if isinstance(payload, str) else payload
         complete = payload_dict.get("complete", False)
         if complete:
             complete_count += 1
@@ -59,9 +62,7 @@ def build_event_outcome_panel(
                 "reaction_id": reaction_id,
                 "event_id": event_id_row,
                 "instrument": instrument_row,
-                "captured_at": captured_at.isoformat()
-                if hasattr(captured_at, "isoformat")
-                else captured_at,
+                "captured_at": captured_at.isoformat() if hasattr(captured_at, "isoformat") else captured_at,
                 "complete": complete,
                 "payload": payload_dict,
             }

@@ -14,6 +14,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nse_quant.data_platform.json_codec import (
+    dumps_str,
+)
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 
@@ -138,7 +141,7 @@ def export_event_impact_validation(
         }
 
     output_path.write_text(
-        json.dumps(export, sort_keys=True, separators=(",", ":")),
+        dumps_str(export, sort_keys=True),
         encoding="utf-8",
     )
 

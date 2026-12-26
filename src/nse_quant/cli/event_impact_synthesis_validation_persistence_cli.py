@@ -8,7 +8,6 @@ and never enables live trading.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +15,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nse_quant.data_platform.json_codec import (
+    dumps_str,
+    sha256_hex,
+)
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 
@@ -41,7 +44,7 @@ def persistence_id(
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    return sha256_hex(canonical)
 
 
 def persist_event_impact_validation(
@@ -158,7 +161,7 @@ def persist_event_impact_validation(
             record["event_id"],
             record["instrument"],
             record["decision_ts"],
-            json.dumps(record["validation"], sort_keys=True, separators=(",", ":")),
+            dumps_str(record["validation"], sort_keys=True),
             persisted_at,
         ],
     )

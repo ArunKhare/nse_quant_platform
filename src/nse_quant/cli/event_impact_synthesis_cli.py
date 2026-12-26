@@ -8,13 +8,16 @@ eligibility, and never enables live trading.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from nse_quant.data_platform.json_codec import (
+    sha256_hex,
+)
 
 
 class EventImpactSynthesisSettings(BaseModel):
@@ -38,7 +41,7 @@ def synthesis_id(
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    return hashlib.sha256(canonical).hexdigest()
+    return sha256_hex(canonical)
 
 
 def synthesize_event_impact(
@@ -105,9 +108,7 @@ def synthesize_event_impact(
         confidence = None
 
     action = (
-        "BLOCK_NEW_ENTRIES"
-        if settings.block_new_entries and mapping.get("volatility_impact") == "high"
-        else "OBSERVE"
+        "BLOCK_NEW_ENTRIES" if settings.block_new_entries and mapping.get("volatility_impact") == "high" else "OBSERVE"
     )
 
     evidence = {
