@@ -6,8 +6,6 @@ checkpoint persistence uses the existing Medallion-owned warmup store.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -21,6 +19,7 @@ from nse_quant.data_platform.analytics_warmup import (
     evaluate_analytics_warmup,
 )
 from nse_quant.data_platform.analytics_warmup_store import record_analytics_warmup_checkpoint
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex as _sha256
 from nse_quant.research.har_realized_volatility import (
     HAR_MONTH_DAYS,
     HAR_TRAINING_WINDOW,
@@ -55,11 +54,7 @@ class MedallionHARWarmupResult:
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def _sha256(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _session_pin(day: date, rows: list[tuple[str, str, str, datetime]]) -> str:

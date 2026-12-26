@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform.json_codec import canonical_utf8_bytes as _canonical, sha256_hex
 
 FAMILIES = (
     "spot_features",
@@ -18,12 +17,6 @@ FAMILIES = (
     "institutional_regime",
     "option_chain",
 )
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
 
 
 def _clock(value: object, field: str) -> datetime:
@@ -50,7 +43,7 @@ def policy_document(policy: Any) -> dict[str, Any]:
 
 
 def policy_sha256(policy: Any) -> str:
-    return hashlib.sha256(_canonical(policy_document(policy))).hexdigest()
+    return sha256_hex(_canonical(policy_document(policy)))
 
 
 def _session_age(
@@ -84,7 +77,7 @@ def evaluate(
 ) -> dict[str, Any]:
     """Assess exact six-family member clocks; this never grants eligibility."""
     document = policy_document(policy)
-    policy_hash = hashlib.sha256(_canonical(document)).hexdigest()
+    policy_hash = sha256_hex(_canonical(document))
     market = _clock(market_as_of, "CONTEXT_MARKET_AS_OF")
     knowledge = _clock(knowledge_cutoff, "CONTEXT_KNOWLEDGE_CUTOFF")
     if market > knowledge:

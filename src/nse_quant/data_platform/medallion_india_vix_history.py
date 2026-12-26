@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import json
 import math
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -13,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex as _sha
 
 VERSION = "india-vix-historical-csv@1"
 SOURCE = "india_vix_historical_csv"
@@ -29,12 +28,8 @@ class IndiaVixHistoryRejected(ValueError):
     """Historical India VIX input failed its governed source contract."""
 
 
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
 def _json(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return canonical_hash_bytes(value, sort_keys=True, ensure_ascii=True)
 
 
 def _number(value: str, name: str, optional: bool = False) -> float | None:
