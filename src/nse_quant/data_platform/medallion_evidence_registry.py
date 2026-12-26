@@ -5,15 +5,27 @@ artifacts and research approval events. It computes bounded policy-impact
 projections but does not calculate scores, size positions or grant
 decision/execution eligibility.
 """
+
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from datetime import UTC, datetime
 from typing import Any, TypeGuard
 
 from nse_quant.core.regime_registry import is_canonical_regime_label
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    loads,
+)
+from nse_quant.data_platform.json_codec import (
+    canonical_utf8_bytes as _canonical,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
+    sha256_hex as _sha,
+)
 
 REGISTRY_VERSION = "medallion-evidence-registry@1"
 POLICY_SNAPSHOT_VERSION = "medallion-evidence-policy-snapshot@1"
@@ -32,31 +44,18 @@ FAMILY_DEFINITIONS: dict[str, dict[str, str]] = {
     "option_chain": {"evidence_id": "nse.medallion.option-chain", "source": "gold.option_chain_feature_sets"},
 }
 ALLOWED_ROLES = {
-    "hard_gate", "soft_score", "confirmation", "contradiction",
-    "observation", "veto", "risk_sizing",
+    "hard_gate",
+    "soft_score",
+    "confirmation",
+    "contradiction",
+    "observation",
+    "veto",
+    "risk_sizing",
 }
 
 
 class EvidenceRegistryRejected(ValueError):
     """Evidence registry or policy snapshot failed its immutable contract."""
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
 
 
 def normalize_policy_snapshot(policy: dict[str, Any]) -> dict[str, Any]:
@@ -169,28 +168,35 @@ def initialize(conn: Any) -> None:
     )
 
     expected_policy_columns = (
-        "snapshot_id", "strategy_id", "strategy_version_id", "policy_id",
-        "policy_version", "payload", "payload_sha256", "created_at",
+        "snapshot_id",
+        "strategy_id",
+        "strategy_version_id",
+        "policy_id",
+        "policy_version",
+        "payload",
+        "payload_sha256",
+        "created_at",
     )
     expected_evaluation_columns = (
-        "evaluation_id", "symbol", "evidence_family", "source_build_id",
-        "source_payload_sha256", "policy_snapshot_id", "role", "payload",
-        "payload_sha256", "created_at",
+        "evaluation_id",
+        "symbol",
+        "evidence_family",
+        "source_build_id",
+        "source_payload_sha256",
+        "policy_snapshot_id",
+        "role",
+        "payload",
+        "payload_sha256",
+        "created_at",
     )
     policy_columns = tuple(
-        str(row[1]) for row in conn.execute(
-            "PRAGMA table_info('gold.evidence_policy_snapshots')"
-        ).fetchall()
+        str(row[1]) for row in conn.execute("PRAGMA table_info('gold.evidence_policy_snapshots')").fetchall()
     )
     evaluation_columns = tuple(
-        str(row[1]) for row in conn.execute(
-            "PRAGMA table_info('gold.evidence_evaluations')"
-        ).fetchall()
+        str(row[1]) for row in conn.execute("PRAGMA table_info('gold.evidence_evaluations')").fetchall()
     )
     governance_columns = tuple(
-        str(row[1]) for row in conn.execute(
-            "PRAGMA table_info('gold.research_governance_records')"
-        ).fetchall()
+        str(row[1]) for row in conn.execute("PRAGMA table_info('gold.research_governance_records')").fetchall()
     )
     if (
         policy_columns != expected_policy_columns
@@ -201,11 +207,7 @@ def initialize(conn: Any) -> None:
 
 
 def _finite_number(value: object) -> TypeGuard[int | float]:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
 
 
 def _impact_result(
@@ -251,9 +253,7 @@ def _impact_result(
     if family == "vrp":
         gate = payload.get("gate")
         vrp_policy = strategy_config.get("vrp_gate")
-        configured_minimum = (
-            vrp_policy.get("minimum_vrp") if isinstance(vrp_policy, dict) else None
-        )
+        configured_minimum = vrp_policy.get("minimum_vrp") if isinstance(vrp_policy, dict) else None
         published_minimum = gate.get("configured_minimum_vrp") if isinstance(gate, dict) else None
         if (
             not isinstance(gate, dict)
@@ -284,10 +284,7 @@ def _impact_result(
         if not isinstance(regime, dict):
             result["reason"] = "INSTITUTIONAL_REGIME_RESULT_MISSING"
             return result
-        if (
-            regime.get("research_only") is not False
-            or regime.get("eligibility_approved") is not True
-        ):
+        if regime.get("research_only") is not False or regime.get("eligibility_approved") is not True:
             result["reason"] = "INSTITUTIONAL_REGIME_DECISION_USE_NOT_APPROVED"
             return result
         if regime.get("thresholds_provisional") is not False:
@@ -309,10 +306,7 @@ def _impact_result(
             not isinstance(allowed, list)
             or not allowed
             or not isinstance(blocked, list)
-            or any(
-                not isinstance(item, str) or not is_canonical_regime_label(item)
-                for item in [*allowed, *blocked]
-            )
+            or any(not isinstance(item, str) or not is_canonical_regime_label(item) for item in [*allowed, *blocked])
             or bool(set(allowed) & set(blocked))
         ):
             result["reason"] = "STRATEGY_REGIME_ALLOWLIST_INVALID"
@@ -362,21 +356,11 @@ def evaluate_policy_impact(
             "source_payload_sha256": member.get("payload_sha256"),
         }
 
-    blocking = sorted(
-        family for family, item in families.items()
-        if item["effect"] == "WOULD_BLOCK_NEW_ENTRY"
-    )
-    hard_gates = sorted(
-        family for family, item in families.items()
-        if item["role"] == "hard_gate"
-    )
-    passed = sorted(
-        family for family, item in families.items()
-        if item["status"] == "PASSED"
-    )
+    blocking = sorted(family for family, item in families.items() if item["effect"] == "WOULD_BLOCK_NEW_ENTRY")
+    hard_gates = sorted(family for family, item in families.items() if item["role"] == "hard_gate")
+    passed = sorted(family for family, item in families.items() if item["status"] == "PASSED")
     unresolved = sorted(
-        family for family, item in families.items()
-        if item["status"] in {"NOT_EVALUATED", "UNRESOLVED_BLOCKED"}
+        family for family, item in families.items() if item["status"] in {"NOT_EVALUATED", "UNRESOLVED_BLOCKED"}
     )
     document = {
         "version": POLICY_IMPACT_VERSION,
@@ -389,10 +373,10 @@ def evaluate_policy_impact(
         "symbol": symbol,
         "families": families,
         "summary": {
-            "status": "BLOCKED" if blocking else (
-                "PARTIAL" if unresolved else (
-                    "NO_BLOCKING_HARD_GATE_REPORTED" if passed else "NO_HARD_GATE_EVALUATED"
-                )
+            "status": "BLOCKED"
+            if blocking
+            else (
+                "PARTIAL" if unresolved else ("NO_BLOCKING_HARD_GATE_REPORTED" if passed else "NO_HARD_GATE_EVALUATED")
             ),
             "would_block_new_entries": bool(blocking),
             "blocking_families": blocking,
@@ -423,9 +407,7 @@ def persist_bundle_evidence(
     initialize(conn)
     strategy_config = policy.get("strategy_config")
     if isinstance(strategy_config, dict):
-        strategy_artifact = normalize_strategy_version(
-            snapshot["strategy_id"], strategy_config
-        )
+        strategy_artifact = normalize_strategy_version(snapshot["strategy_id"], strategy_config)
         strategy_raw = _canonical(strategy_artifact)
         strategy_sha = _sha(strategy_raw)
         _persist_governance_record(
@@ -437,7 +419,7 @@ def persist_bundle_evidence(
         )
     snapshot_raw = _canonical(snapshot)
     old_snapshot = conn.execute(
-        'SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 '
+        "SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 "
         'FROM "gold"."evidence_policy_snapshots" WHERE snapshot_id=?',
         [snapshot["snapshot_id"]],
     ).fetchone()
@@ -456,7 +438,8 @@ def persist_bundle_evidence(
             ],
         )
     elif (
-        tuple(old_snapshot[:4]) != (
+        tuple(old_snapshot[:4])
+        != (
             snapshot["strategy_id"],
             snapshot["strategy_version_id"],
             snapshot["policy_id"],
@@ -494,10 +477,20 @@ def persist_bundle_evidence(
         }
         evaluation_raw = _canonical(evidence_document)
         evaluation_sha = _sha(evaluation_raw)
-        evaluation_id = _sha(_canonical([
-            EVALUATION_VERSION, symbol, family, build_id, payload_sha,
-            snapshot["snapshot_id"], role, evaluation_sha,
-        ]))
+        evaluation_id = _sha(
+            _canonical(
+                [
+                    EVALUATION_VERSION,
+                    symbol,
+                    family,
+                    build_id,
+                    payload_sha,
+                    snapshot["snapshot_id"],
+                    role,
+                    evaluation_sha,
+                ]
+            )
+        )
         old = conn.execute(
             'SELECT payload,payload_sha256 FROM "gold"."evidence_evaluations" WHERE evaluation_id=?',
             [evaluation_id],
@@ -577,13 +570,26 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
     # or mutate the registry. Check the existing schema through catalog reads.
     expected_columns = {
         "evidence_policy_snapshots": (
-            "snapshot_id", "strategy_id", "strategy_version_id", "policy_id",
-            "policy_version", "payload", "payload_sha256", "created_at",
+            "snapshot_id",
+            "strategy_id",
+            "strategy_version_id",
+            "policy_id",
+            "policy_version",
+            "payload",
+            "payload_sha256",
+            "created_at",
         ),
         "evidence_evaluations": (
-            "evaluation_id", "symbol", "evidence_family", "source_build_id",
-            "source_payload_sha256", "policy_snapshot_id", "role", "payload",
-            "payload_sha256", "created_at",
+            "evaluation_id",
+            "symbol",
+            "evidence_family",
+            "source_build_id",
+            "source_payload_sha256",
+            "policy_snapshot_id",
+            "role",
+            "payload",
+            "payload_sha256",
+            "created_at",
         ),
     }
     for table, expected in expected_columns.items():
@@ -592,14 +598,15 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
             raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
 
     stored_snapshot = conn.execute(
-        'SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 '
+        "SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 "
         'FROM "gold"."evidence_policy_snapshots" WHERE snapshot_id=?',
         [snapshot["snapshot_id"]],
     ).fetchone()
     snapshot_raw = _canonical(snapshot)
     if (
         stored_snapshot is None
-        or tuple(stored_snapshot[:4]) != (
+        or tuple(stored_snapshot[:4])
+        != (
             snapshot["strategy_id"],
             snapshot["strategy_version_id"],
             snapshot["policy_id"],
@@ -627,18 +634,32 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
             raise EvidenceRegistryRejected("EVIDENCE_EVALUATION_NOT_PERSISTED")
         raw = bytes(row[6])
         try:
-            document = json.loads(raw)
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            document = loads(raw)
+        except (UnicodeDecodeError, JSONDecodeError) as exc:
             raise EvidenceRegistryRejected("EVIDENCE_EVALUATION_PAYLOAD_INVALID") from exc
-        expected_id = _sha(_canonical([
-            EVALUATION_VERSION, symbol, family, member.get("build_id"),
-            member.get("payload_sha256"), snapshot["snapshot_id"],
-            snapshot["family_roles"][family], row[7],
-        ]))
+        expected_id = _sha(
+            _canonical(
+                [
+                    EVALUATION_VERSION,
+                    symbol,
+                    family,
+                    member.get("build_id"),
+                    member.get("payload_sha256"),
+                    snapshot["snapshot_id"],
+                    snapshot["family_roles"][family],
+                    row[7],
+                ]
+            )
+        )
         if (
-            row[:6] != (
-                symbol, family, member.get("build_id"), member.get("payload_sha256"),
-                snapshot["snapshot_id"], snapshot["family_roles"][family],
+            row[:6]
+            != (
+                symbol,
+                family,
+                member.get("build_id"),
+                member.get("payload_sha256"),
+                snapshot["snapshot_id"],
+                snapshot["family_roles"][family],
             )
             or _sha(raw) != row[7]
             or _canonical(document) != raw
@@ -690,9 +711,7 @@ GOVERNANCE_RECORD_COLUMNS = (
 
 
 def _governance_schema(conn: Any) -> None:
-    columns = _catalog_table_columns(
-        conn, schema="gold", table="research_governance_records"
-    )
+    columns = _catalog_table_columns(conn, schema="gold", table="research_governance_records")
     if columns != GOVERNANCE_RECORD_COLUMNS:
         raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_SCHEMA_UNSUPPORTED")
 
@@ -738,12 +757,14 @@ def normalize_experiment_definition(
         raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_DEFINITION_INVALID")
     definition_sha = _sha(_canonical(definition))
     experiment_version_id = _sha(
-        _canonical([
-            EXPERIMENT_DEFINITION_VERSION,
-            experiment_id,
-            strategy_version_id,
-            definition_sha,
-        ])
+        _canonical(
+            [
+                EXPERIMENT_DEFINITION_VERSION,
+                experiment_id,
+                strategy_version_id,
+                definition_sha,
+            ]
+        )
     )
     return {
         "version": EXPERIMENT_DEFINITION_VERSION,
@@ -766,11 +787,7 @@ def _validate_research_artifact(
     if record_type == "STRATEGY_VERSION":
         strategy_id = payload.get("strategy_id")
         strategy_config = payload.get("strategy_config")
-        config_sha = (
-            _sha(_canonical(strategy_config))
-            if isinstance(strategy_config, dict)
-            else None
-        )
+        config_sha = _sha(_canonical(strategy_config)) if isinstance(strategy_config, dict) else None
         if (
             payload.get("version") != STRATEGY_VERSION_ARTIFACT_VERSION
             or not isinstance(strategy_id, str)
@@ -786,18 +803,16 @@ def _validate_research_artifact(
         experiment_id = payload.get("experiment_id")
         strategy_version_id = payload.get("strategy_version_id")
         definition = payload.get("definition")
-        definition_sha = (
-            _sha(_canonical(definition))
-            if isinstance(definition, dict)
-            else None
-        )
+        definition_sha = _sha(_canonical(definition)) if isinstance(definition, dict) else None
         expected_id = _sha(
-            _canonical([
-                EXPERIMENT_DEFINITION_VERSION,
-                experiment_id,
-                strategy_version_id,
-                definition_sha,
-            ])
+            _canonical(
+                [
+                    EXPERIMENT_DEFINITION_VERSION,
+                    experiment_id,
+                    strategy_version_id,
+                    definition_sha,
+                ]
+            )
         )
         if (
             payload.get("version") != EXPERIMENT_DEFINITION_VERSION
@@ -874,8 +889,8 @@ def _read_governance_record(conn: Any, record_id: str) -> tuple[str, str, str, d
         return None
     raw = bytes(row[3])
     try:
-        payload = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        payload = loads(raw)
+    except (UnicodeDecodeError, JSONDecodeError) as exc:
         raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_PAYLOAD_INVALID") from exc
     if (
         not isinstance(payload, dict)
@@ -934,11 +949,7 @@ def persist_experiment_definition(
     if len(strategy_row) != 1:
         raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_NOT_REGISTERED")
     strategy_record = _read_governance_record(conn, str(strategy_row[0][0]))
-    if (
-        strategy_record is None
-        or strategy_record[0] != "STRATEGY_VERSION"
-        or strategy_record[1] != strategy_version_id
-    ):
+    if strategy_record is None or strategy_record[0] != "STRATEGY_VERSION" or strategy_record[1] != strategy_version_id:
         raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_INVALID")
     _validate_research_artifact(
         strategy_record[0],
@@ -1159,10 +1170,7 @@ def verify_research_approval(
     previous: str | None = None
     prior_stamp: datetime | None = None
     for stamp, approval_id, document in approvals:
-        if (
-            document.get("supersedes_approval_id") != previous
-            or (prior_stamp is not None and stamp <= prior_stamp)
-        ):
+        if document.get("supersedes_approval_id") != previous or (prior_stamp is not None and stamp <= prior_stamp):
             raise EvidenceRegistryRejected("RESEARCH_APPROVAL_HISTORY_FORKED_OR_INVALID")
         previous = approval_id
         prior_stamp = stamp
