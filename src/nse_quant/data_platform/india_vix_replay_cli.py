@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from collections.abc import Sequence
@@ -12,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+
+from nse_quant.data_platform.json_codec import canonical_hash_str, dumps_str, is_sha256_hex
 
 VERSION = "india-vix-replay-report@1"
 EXIT_VALID = 0
@@ -38,7 +39,7 @@ OBSERVATION_FIELDS = (
 
 
 def _revision(value: str) -> str:
-    if re.fullmatch(r"[a-f0-9]{64}", value) is None:
+    if not is_sha256_hex(value):
         raise argparse.ArgumentTypeError("revision must be exactly 64 lowercase hexadecimal characters")
     return value
 
@@ -111,11 +112,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             bronze = stack.enter_context(duckdb.connect(str(bp), read_only=True))
             silver = stack.enter_context(duckdb.connect(str(sp), read_only=True))
             report, code = _result(_replay(bronze, silver, revision_id=args.revision_id), args.revision_id)
-        rendered = json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        rendered = canonical_hash_str(report, sort_keys=True, ensure_ascii=True)
     except Exception:
         # Never echo exception text: DuckDB/JSON errors may contain source payloads or paths.
         print(
-            json.dumps(
+            dumps_str(
                 dict(
                     report_version=VERSION,
                     status="verification_failed",

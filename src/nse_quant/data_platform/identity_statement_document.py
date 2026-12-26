@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    is_sha256_hex as pin,
+    sha256_hex as sha,
+)
 
 VERSION = "underlying-statement-document@1"
 PAYLOAD_FORMAT = "underlying_identity_statement_jsonl@1"
@@ -31,15 +36,7 @@ class StatementDocumentRejected(ValueError):
 
 
 def canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-def sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def pin(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def strict_json(raw: str) -> Any:

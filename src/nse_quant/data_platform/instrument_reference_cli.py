@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 from pathlib import Path
 
 from nse_quant.data_platform.instrument_reference import MAX_ARTIFACT_BYTES
+from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex, sha256_hex
 
 
 def _hash(value: str) -> str:
-    if len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+    if not is_sha256_hex(value):
         raise argparse.ArgumentTypeError("Lowercase SHA-256 required")
     return value
 
@@ -56,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "import_session_id": args.import_session_id,
                 "source_record_id": args.source_record_id,
-                "artifact_hash": hashlib.sha256(raw).hexdigest(),
+                "artifact_hash": sha256_hex(raw),
                 "artifact_bytes": len(raw),
                 "original_provider_receipt_known": False,
             }
@@ -73,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
     if not args.execute:
-        print(json.dumps({"status": "PLANNED", "plan": plan}))
+        print(dumps_str({"status": "PLANNED", "plan": plan}))
         return 0
     if not args.actor.strip() or not args.code_revision.strip():
         parser.error("Actor and code revision required")
@@ -124,14 +123,14 @@ def main(argv: list[str] | None = None) -> int:
                 bronze.close()
             output = {"reference_revision_id": revision}
     except Exception:
-        print(json.dumps({"status": "FAILED", "reason_code": "REFERENCE_OPERATION_FAILED"}))
+        print(dumps_str({"status": "FAILED", "reason_code": "REFERENCE_OPERATION_FAILED"}))
         return 1
     status = (
         "COMMITTED_WITH_CONFLICTS"
         if output.get("receipt_conflict_requires_review")
         else "COMMITTED"
     )
-    print(json.dumps({"status": status, **output}))
+    print(dumps_str({"status": status, **output}))
     return 0
 
 

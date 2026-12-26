@@ -7,7 +7,6 @@ this module never silently heals them. Open independent read-only replay handles
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -16,6 +15,7 @@ from typing import Any
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+from nse_quant.data_platform.json_codec import loads
 from nse_quant.market_data.india_vix_inputs import VERSION as NORMALIZER_VERSION
 from nse_quant.market_data.india_vix_inputs import RawVixCapture, normalize_vix_capture
 
@@ -133,7 +133,7 @@ def _bronze(conn: Any, event_id: str, envelope: str) -> tuple[str, RawVixCapture
     raw = bytes(row[8])
     if row[:2] != (event_id, envelope) or len(raw) > MAX_BYTES:
         raise ValueError("VIX_VARIANT_OR_BOUND_MISMATCH")
-    doc = json.loads(raw)
+    doc = loads(raw)
     if set(doc) != {"version", "capture"} or doc["version"] != VERSION:
         raise ValueError("VIX_CAPTURE_VERSION_MISMATCH")
     fields = doc["capture"]
@@ -341,7 +341,7 @@ def _silver(conn: Any, revision_id: str) -> tuple[bytes, bytes]:
     raw, digest = one(conn, f"SELECT context,context_sha256 FROM {sets} WHERE revision_id=?", [revision_id])
     ordinal, value = one(conn, f"SELECT ordinal,record_bytes FROM {records} WHERE revision_id=?", [revision_id])
     context, record = bytes(raw), bytes(value)
-    doc = json.loads(context)
+    doc = loads(context)
     if (
         len(context) > MAX_BYTES
         or len(record) > MAX_BYTES
@@ -420,7 +420,7 @@ def replay_vix_silver(bronze: Any, silver: Any, *, revision_id: str) -> dict[str
     base.readonly(bronze)
     base.readonly(silver)
     context, record = _silver(silver, revision_id)
-    doc = json.loads(context)
+    doc = loads(context)
     policy = doc["policy"]
     if policy["session_is_open"] is not None:
         raise ValueError("UNSUPPORTED_CALENDAR_AUTHORITY")
@@ -432,4 +432,4 @@ def replay_vix_silver(bronze: Any, silver: Any, *, revision_id: str) -> dict[str
     )
     if reproduced != (context, record):
         raise ValueError("VIX_REPLAY_MISMATCH")
-    return json.loads(record)
+    return loads(record)

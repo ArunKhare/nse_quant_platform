@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import date
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_str,
+    is_sha256_hex,
+    sha256_canonical,
+)
 
 PARSER_VERSION = "kite-instruments-csv@1"
 RESOLVER_VERSION = "pinned-token-reference@1"
@@ -31,11 +35,11 @@ COLUMNS = (
 
 
 def canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_hash_str(value, sort_keys=True, ensure_ascii=True)
 
 
 def fingerprint(value: object) -> str:
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return sha256_canonical(value, ensure_ascii=True)
 
 
 @dataclass(frozen=True)
@@ -173,7 +177,7 @@ def resolve_token(
     reference_revision_id: str,
     instrument_token: int,
 ) -> TokenResolution:
-    if not re.fullmatch(r"[0-9a-f]{64}", reference_revision_id):
+    if not is_sha256_hex(reference_revision_id):
         raise ValueError("PINNED_REFERENCE_REVISION_REQUIRED")
     if type(instrument_token) is not int or not 0 < instrument_token < 2**32:
         raise ValueError("INVALID_PROVIDER_TOKEN")

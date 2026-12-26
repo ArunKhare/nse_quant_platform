@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 from dataclasses import asdict
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,13 +20,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args(argv)
-    if any(
-        re.fullmatch(r"[a-f0-9]{64}", pin) is None for pin in (args.assertion_id, args.plan_sha256)
-    ):
+    if any(not is_sha256_hex(pin) for pin in (args.assertion_id, args.plan_sha256)):
         parser.error("Exact assertion and original-plan SHA256 pins required")
     if not args.inspect:
         print(
-            json.dumps(
+            dumps_str(
                 {
                     "status": "PLANNED",
                     "read_only": True,
@@ -74,10 +72,10 @@ def main(argv: list[str] | None = None) -> int:
                 original_plan=plan_bytes,
                 expected_plan_sha256=args.plan_sha256,
             )
-        print(json.dumps(asdict(result), sort_keys=True))
+        print(dumps_str(asdict(result), sort_keys=True))
         return 0 if result.status == "matched_untrusted_statement_support" else 2
     except Exception:
-        print(json.dumps({"status": "ERROR", "reason_code": "IDENTITY_STATEMENT_CONTENT_FAILED"}))
+        print(dumps_str({"status": "ERROR", "reason_code": "IDENTITY_STATEMENT_CONTENT_FAILED"}))
         return 1
 
 
