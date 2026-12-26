@@ -149,8 +149,8 @@ def revalidate_captured_publication_use(
                 asdict(after),
                 receipt_id,
                 fresh.receipt_id,
-                sha256_hex(original_bytes).hexdigest(),
-                sha256_hex(fresh_bytes).hexdigest(),
+                sha256_hex(original_bytes),
+                sha256_hex(fresh_bytes),
             ]
         ).encode()
     ).hexdigest()

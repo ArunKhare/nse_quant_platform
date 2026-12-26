@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from nse_quant.data_platform.instrument_reference import MAX_ARTIFACT_BYTES
-from nse_quant.data_platform.json_codec import dumps_str, is_sha256_hex, sha256_hex
+from nse_quant.data_platform.json_codec import is_sha256_hex, sha256_hex
 
 
 def _hash(value: str) -> str:
@@ -72,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
     if not args.execute:
-        print(dumps_str({"status": "PLANNED", "plan": plan}))
+        print(json.dumps({"status": "PLANNED", "plan": plan}))
         return 0
     if not args.actor.strip() or not args.code_revision.strip():
         parser.error("Actor and code revision required")
@@ -123,14 +124,10 @@ def main(argv: list[str] | None = None) -> int:
                 bronze.close()
             output = {"reference_revision_id": revision}
     except Exception:
-        print(dumps_str({"status": "FAILED", "reason_code": "REFERENCE_OPERATION_FAILED"}))
+        print(json.dumps({"status": "FAILED", "reason_code": "REFERENCE_OPERATION_FAILED"}))
         return 1
-    status = (
-        "COMMITTED_WITH_CONFLICTS"
-        if output.get("receipt_conflict_requires_review")
-        else "COMMITTED"
-    )
-    print(dumps_str({"status": status, **output}))
+    status = "COMMITTED_WITH_CONFLICTS" if output.get("receipt_conflict_requires_review") else "COMMITTED"
+    print(json.dumps({"status": status, **output}))
     return 0
 
 
