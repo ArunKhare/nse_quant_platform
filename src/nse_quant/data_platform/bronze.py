@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Any
 
 import duckdb
+import orjson
 import pyarrow as pa
 
 from nse_quant.core.settings import get_settings
@@ -57,8 +58,13 @@ def sha256(payload: bytes) -> str:
     return sha256_hex(payload)
 
 
+def _json_bytes(value: object) -> bytes:
+    raw = orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+    return raw if raw.isascii() else canonical_hash_bytes(value)
+
+
 def _json(value: object) -> str:
-    return canonical_hash_bytes(value).decode("utf-8")
+    return _json_bytes(value).decode("ascii")
 
 
 def _instant(value: datetime) -> str:
@@ -124,13 +130,13 @@ class BronzeEvent:
     @cached_property
     def capture_event_id(self) -> str:
         return sha256(
-            _json(
+            _json_bytes(
                 [
                     self.source,
                     self.capture_session_id,
                     self.source_record_id,
                 ]
-            ).encode()
+            )
         )
 
     @cached_property
@@ -313,12 +319,12 @@ class BronzeEventStore:
                 f"({aggregate_payload_bytes} > {max_batch_payload_bytes} bytes)"
             )
         fingerprint = sha256(
-            _json(
+            _json_bytes(
                 {
                     "input_file_hash": input_file_hash,
                     "events": [(event.capture_event_id, event.envelope_hash) for event in events],
                 }
-            ).encode()
+            )
         )
         with self._lock:
             catalog = _current_catalog(self.conn)
@@ -391,10 +397,14 @@ class BronzeEventStore:
                     cols["source"].append(event.source)
                     cols["capture_session_id"].append(event.capture_session_id)
                     cols["source_record_id"].append(event.source_record_id)
-                    cols["received_at"].append(event.received_at.astimezone(UTC))
+                    cols["received_at"].append(
+                        event.received_at if event.received_at.tzinfo is UTC else event.received_at.astimezone(UTC)
+                    )
                     cols["recorded_at"].append(recorded_at)
                     cols["exchange_ts"].append(
-                        event.exchange_ts.astimezone(UTC) if event.exchange_ts is not None else None
+                        (event.exchange_ts if event.exchange_ts.tzinfo is UTC else event.exchange_ts.astimezone(UTC))
+                        if event.exchange_ts is not None
+                        else None
                     )
                     cols["payload"].append(event.payload)
                     cols["payload_hash"].append(event.payload_hash)
@@ -478,11 +488,20 @@ class BronzeEventStore:
                 self.conn.execute("ROLLBACK")
                 raise
 
-    def conflicting_event_ids(self) -> tuple[str, ...]:
-        return tuple(
-            row[0]
-            for row in self.conn.execute(
-                f"SELECT capture_event_id FROM {self.object_name('event_variants')} "
+    def conflicting_event_ids(self, event_ids: list[str] | tuple[str, ...] | None = None) -> tuple[str, ...]:
+        table = self.object_name("event_variants")
+        if event_ids is not None:
+            if not event_ids:
+                return ()
+            rows = self.conn.execute(
+                f"SELECT capture_event_id FROM {table} "
+                "WHERE capture_event_id IN (SELECT unnest(?)) "
+                "GROUP BY capture_event_id HAVING count(*) > 1 ORDER BY capture_event_id",
+                [list(event_ids)],
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                f"SELECT capture_event_id FROM {table} "
                 "GROUP BY capture_event_id HAVING count(*) > 1 ORDER BY capture_event_id"
             ).fetchall()
-        )
+        return tuple(row[0] for row in rows)

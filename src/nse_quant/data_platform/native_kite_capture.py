@@ -16,7 +16,7 @@ import queue
 import re
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -760,6 +760,8 @@ class VerifiedSegment:
     path: Path
     sha256: str
     records: int
+    raw_bytes: bytes | None = field(default=None, compare=False, repr=False)
+    parsed_events: tuple[Any, ...] | None = field(default=None, compare=False, repr=False)
 
 
 def verify_sealed_session(
@@ -767,6 +769,7 @@ def verify_sealed_session(
     *,
     trusted_segment_receipt: Callable[[VerifiedSegment], bool] | None = None,
     acknowledgement_manifest_root: Path | None = None,
+    include_parsed_events: bool = False,
 ) -> tuple[VerifiedSegment, ...]:
     if session_dir.is_symlink() or any(
         (session_dir / name).is_symlink() for name in ("session_start.json", "session_final.json")
@@ -913,7 +916,10 @@ def verify_sealed_session(
             observed_payload_hashes.extend([None] * records)
             observed_record_segments.extend([filename] * records)
         else:
+            from nse_quant.data_platform.bronze_import import build_bronze_event
+
             observed_records = 0
+            segment_events: list[Any] | None = [] if include_parsed_events else None
             for line in segment_bytes.splitlines(keepends=True):
                 envelope = loads(line)
                 observed_records += 1
@@ -944,8 +950,18 @@ def verify_sealed_session(
                     raise CaptureFailure("Envelope payload checksum mismatch")
                 observed_payload_hashes.append(payload_hash)
                 observed_record_segments.append(filename)
+                if segment_events is not None:
+                    segment_events.append(build_bronze_event(envelope, payload=payload))
             if observed_records != records:
                 raise CaptureFailure("Segment record count mismatch")
+            if segment_events is not None:
+                verified_segment = VerifiedSegment(
+                    path,
+                    seal["sha256"],
+                    records,
+                    raw_bytes=segment_bytes,
+                    parsed_events=tuple(segment_events),
+                )
         total += records
         paths.append(verified_segment)
         expected += 1

@@ -458,11 +458,15 @@ class MedallionCaptureConsumer:
         """Read, checksum, parse and validate one sealed segment off the writer thread."""
         if segment.path.is_symlink():
             raise CaptureFailure("Capture segment became a symlink after verification")
-        with segment.path.open("rb") as handle:
-            raw = handle.read(8_388_609)
-        if len(raw) > 8_388_608 or sha256_hex(raw) != segment.sha256:
-            raise CaptureFailure("Capture segment changed after verification")
-        events = parse_events(raw)
+        if segment.raw_bytes is not None and segment.parsed_events is not None:
+            raw = segment.raw_bytes
+            events = segment.parsed_events
+        else:
+            with segment.path.open("rb") as handle:
+                raw = handle.read(8_388_609)
+            if len(raw) > 8_388_608 or sha256_hex(raw) != segment.sha256:
+                raise CaptureFailure("Capture segment changed after verification")
+            events = parse_events(raw)
         if len(events) != segment.records:
             raise CaptureFailure("Capture segment record count changed")
         MedallionCaptureConsumer._validate_segment_events(
@@ -1431,6 +1435,7 @@ class MedallionCaptureConsumer:
                             is not None
                         ),
                         acknowledgement_manifest_root=manifests.root,
+                        include_parsed_events=True,
                     )
                 finally:
                     logger.info(

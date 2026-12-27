@@ -3,6 +3,7 @@
 The recording is a frozen evidence component for the next refusal-evidence
 contract. It is not a publication, availability, authenticity, or decision permit.
 """
+
 from __future__ import annotations
 
 import re
@@ -12,8 +13,12 @@ from typing import Any
 from nse_quant.data_platform.json_codec import (
     JSONDecodeError,
     canonical_hash_bytes,
-    is_sha256_hex as _pin,
     loads,
+)
+from nse_quant.data_platform.json_codec import (
+    is_sha256_hex as _pin,
+)
+from nse_quant.data_platform.json_codec import (
     sha256_hex as _sha,
 )
 from nse_quant.data_platform.medallion_return_windows_gold import (
@@ -156,9 +161,7 @@ def observe_return_windows_gold(
         raise ReturnWindowsObservationRejected("OBSERVATION_FULL_READ_DRIFT")
     first_bracket = _bracket(first_started, first_completed)
     second_bracket = _bracket(second_started, second_completed)
-    if datetime.fromisoformat(second_bracket["started_at"]) < datetime.fromisoformat(
-        first_bracket["completed_at"]
-    ):
+    if datetime.fromisoformat(second_bracket["started_at"]) < datetime.fromisoformat(first_bracket["completed_at"]):
         raise ReturnWindowsObservationRejected("OBSERVATION_READS_NOT_INDEPENDENTLY_BRACKETED")
 
     observed_sha = _sha(first_bytes)
@@ -193,9 +196,7 @@ def observe_return_windows_gold(
     return raw
 
 
-def replay_return_windows_gold_observation(
-    raw: bytes, *, expected_recording_id: str
-) -> dict[str, object]:
+def replay_return_windows_gold_observation(raw: bytes, *, expected_recording_id: str) -> dict[str, object]:
     """Validate the exact frozen observation and all read/recording metadata."""
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_RECORDING_BYTES:
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_BYTE_BOUND")
@@ -206,11 +207,21 @@ def replay_return_windows_gold_observation(
     except (UnicodeDecodeError, JSONDecodeError, ValueError, TypeError):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_MALFORMED") from None
     expected_fields = {
-        "version", "build_id", "actor_id", "code_revision", "recorded_at",
-        "first_read", "second_read", "observation_bytes_hex", "observation_sha256",
-        "publication_asserted", "decision_eligibility_asserted",
-        "source_authenticity_asserted", "availability_verified",
-        "economic_validity_verified", "authoritative_market_coverage_verified",
+        "version",
+        "build_id",
+        "actor_id",
+        "code_revision",
+        "recorded_at",
+        "first_read",
+        "second_read",
+        "observation_bytes_hex",
+        "observation_sha256",
+        "publication_asserted",
+        "decision_eligibility_asserted",
+        "source_authenticity_asserted",
+        "availability_verified",
+        "economic_validity_verified",
+        "authoritative_market_coverage_verified",
         "recording_id",
     }
     if (
@@ -267,8 +278,7 @@ def replay_return_windows_gold_observation(
         )
         second_completed = datetime.fromisoformat(second_bracket["completed_at"])
         if (
-            datetime.fromisoformat(second_bracket["started_at"])
-            < datetime.fromisoformat(first_bracket["completed_at"])
+            datetime.fromisoformat(second_bracket["started_at"]) < datetime.fromisoformat(first_bracket["completed_at"])
             or recorded_at < second_completed
         ):
             raise ValueError
@@ -297,12 +307,8 @@ def replay_return_windows_gold_observation(
         or type(observation_doc["policy"]) is not dict
         or type(observation_doc["source_pins"]) is not list
         or len(observation_doc["source_pins"]) != observation_doc["source_row_count"]
-        or any(
-            type(pin_row) is not list or len(pin_row) != 12
-            for pin_row in observation_doc["source_pins"]
-        )
-        or _sha(_canonical(observation_doc["source_pins"]))
-        != observation_doc["source_manifest_sha256"]
+        or any(type(pin_row) is not list or len(pin_row) != 12 for pin_row in observation_doc["source_pins"])
+        or _sha(_canonical(observation_doc["source_pins"])) != observation_doc["source_manifest_sha256"]
         or type(observation_doc["payload"]) is not dict
         or not _pin(observation_doc["source_manifest_sha256"])
         or not _pin(observation_doc["payload_sha256"])
@@ -313,8 +319,7 @@ def replay_return_windows_gold_observation(
         or not observation_doc["job_id"]
         or observation_doc["decision_eligibility_asserted"] is not False
         or observation_doc["payload"].get("version") != observation_doc["version"]
-        or observation_doc["payload"].get("source_manifest_sha256")
-        != observation_doc["source_manifest_sha256"]
+        or observation_doc["payload"].get("source_manifest_sha256") != observation_doc["source_manifest_sha256"]
         or observation_doc["payload"].get("publication_asserted") is not False
         or observation_doc["payload"].get("decision_eligibility_asserted") is not False
         or _canonical(observation_doc) != observation

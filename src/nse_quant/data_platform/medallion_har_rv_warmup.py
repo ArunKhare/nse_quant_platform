@@ -4,6 +4,7 @@ Reads canonical provider-captured 1m revisions from the unified Medallion
 store. It never writes Silver/Gold or grants decision eligibility. Optional
 checkpoint persistence uses the existing Medallion-owned warmup store.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,7 +20,8 @@ from nse_quant.data_platform.analytics_warmup import (
     evaluate_analytics_warmup,
 )
 from nse_quant.data_platform.analytics_warmup_store import record_analytics_warmup_checkpoint
-from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex as _sha256
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.json_codec import sha256_hex as _sha256
 from nse_quant.research.har_realized_volatility import (
     HAR_MONTH_DAYS,
     HAR_TRAINING_WINDOW,
@@ -129,9 +131,7 @@ def evaluate_medallion_har_rv_warmup(
         local_day,
         include_special=False,
     )
-    completed_sessions = [
-        session for session in candidates if session.closes_at.astimezone(UTC) < cutoff
-    ]
+    completed_sessions = [session for session in candidates if session.closes_at.astimezone(UTC) < cutoff]
     sessions = completed_sessions[-SESSION_COUNT:]
     if len(sessions) != SESSION_COUNT:
         raise ValueError("HAR_RV_WARMUP_CALENDAR_HISTORY_INSUFFICIENT")
@@ -197,26 +197,18 @@ def evaluate_medallion_har_rv_warmup(
         pins.append(_session_pin(session.session_date, lineage_by_day[session.session_date]))
 
     valid_session_dates = {
-        session.session_date
-        for session in sessions
-        if session.session_date.isoformat() not in incomplete
+        session.session_date for session in sessions if session.session_date.isoformat() not in incomplete
     }
-    complete_candle_rows = [
-        row for row in candle_rows if row[0].astimezone(IST).date() in valid_session_dates
-    ]
+    complete_candle_rows = [row for row in candle_rows if row[0].astimezone(IST).date() in valid_session_dates]
     daily = build_daily_rv_observations(
         complete_candle_rows,
         calendar=calendar,
         as_of=cutoff,
     )
     selected_dates = {session.session_date for session in sessions[1:]}
-    selected_observations = tuple(
-        item for item in daily if item.session_date in selected_dates
-    )
+    selected_observations = tuple(item for item in daily if item.session_date in selected_dates)
     source_quality_passed = (
-        not incomplete
-        and len(pins) == SESSION_COUNT
-        and len(selected_observations) == MINIMUM_DAILY_OBSERVATIONS
+        not incomplete and len(pins) == SESSION_COUNT and len(selected_observations) == MINIMUM_DAILY_OBSERVATIONS
     )
     selected_observations = selected_observations[-MINIMUM_DAILY_OBSERVATIONS:]
     selected_pins = tuple(pins[-SESSION_COUNT:])
@@ -256,9 +248,7 @@ def evaluate_medallion_har_rv_warmup(
     )
     forecast: float | None = None
     if source_quality_passed:
-        forecast, forecast_details = forecast_har_rv_30d(
-            [item.realized_variance for item in selected_observations]
-        )
+        forecast, forecast_details = forecast_har_rv_30d([item.realized_variance for item in selected_observations])
     else:
         forecast_details = {
             "method": "har_rv_5m_intraday_plus_overnight",

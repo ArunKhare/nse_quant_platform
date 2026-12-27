@@ -22,7 +22,8 @@ from nse_quant.data_platform.analytics_warmup import (
     evaluate_analytics_warmup,
 )
 from nse_quant.data_platform.analytics_warmup_store import record_analytics_warmup_checkpoint
-from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex, sha256_hex as _sha256
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, is_sha256_hex
+from nse_quant.data_platform.json_codec import sha256_hex as _sha256
 from nse_quant.market_data.session_candle_resampler import (
     SESSION_RESAMPLER_VERSION,
     latest_completed_session_candles,
@@ -225,15 +226,9 @@ def evaluate_medallion_multi_timeframe_warmup(
             last_selected = max(datetime.fromisoformat(day).date() for day in selected_dates)
             expected_session_dates = {
                 session.session_date.isoformat()
-                for session in calendar.sessions_between(
-                    first_selected, last_selected, include_special=True
-                )
+                for session in calendar.sessions_between(first_selected, last_selected, include_special=True)
             }
-        selected_quality = [
-            quality_by_date[day]
-            for day in sorted(expected_session_dates)
-            if day in quality_by_date
-        ]
+        selected_quality = [quality_by_date[day] for day in sorted(expected_session_dates) if day in quality_by_date]
         quality_complete = (
             len(selected_dates) > 0
             and expected_session_dates.issubset(quality_by_date)
@@ -241,14 +236,10 @@ def evaluate_medallion_multi_timeframe_warmup(
             and all(item.complete for item in selected_quality)
         )
         pins = tuple(
-            _session_pin(day, lineage_by_day[day])
-            for day in sorted(expected_session_dates)
-            if day in lineage_by_day
+            _session_pin(day, lineage_by_day[day]) for day in sorted(expected_session_dates) if day in lineage_by_day
         )
         quality_passed = (
-            quality_complete
-            and len(selected_bars) >= required
-            and len(pins) == len(expected_session_dates)
+            quality_complete and len(selected_bars) >= required and len(pins) == len(expected_session_dates)
         )
         if selected_bars:
             starts = [bar.bucket_start.replace(tzinfo=UTC) for bar in selected_bars]
@@ -312,9 +303,7 @@ def evaluate_medallion_multi_timeframe_warmup(
                 "window_start": window_start.isoformat() if window_start is not None else None,
                 "window_end": window_end.isoformat() if window_end is not None else None,
                 "latest_completed_bucket_at": latest_at.isoformat() if latest_at is not None else None,
-                "age_seconds": (
-                    (cutoff - latest_at).total_seconds() if latest_at is not None else None
-                ),
+                "age_seconds": ((cutoff - latest_at).total_seconds() if latest_at is not None else None),
                 "maximum_observed_gap_seconds": maximum_gap,
                 "sessions_evaluated": len(selected_quality),
                 "complete_sessions": sum(item.complete for item in selected_quality),

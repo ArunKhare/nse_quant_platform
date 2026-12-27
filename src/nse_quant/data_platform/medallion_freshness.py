@@ -7,7 +7,8 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform.json_codec import canonical_utf8_bytes as _canonical, sha256_hex
+from nse_quant.data_platform.json_codec import canonical_utf8_bytes as _canonical
+from nse_quant.data_platform.json_codec import sha256_hex
 
 FAMILIES = (
     "spot_features",
@@ -164,15 +165,11 @@ def evaluate(
                             if timeframe not in timeframe_limits:
                                 continue
                             timeframe_value = (
-                                member_timeframes.get(timeframe)
-                                if isinstance(member_timeframes, dict)
-                                else None
+                                member_timeframes.get(timeframe) if isinstance(member_timeframes, dict) else None
                             )
                             if timeframe_value is None:
                                 raise ValueError(f"MISSING_MULTI_TIMEFRAME_{timeframe}_BUILT_BUCKET")
-                            timeframe_clock = _clock(
-                                timeframe_value, f"MULTI_TIMEFRAME_{timeframe}_AS_OF"
-                            )
+                            timeframe_clock = _clock(timeframe_value, f"MULTI_TIMEFRAME_{timeframe}_AS_OF")
                             if timeframe_clock > market:
                                 raise ValueError("FUTURE_MULTI_TIMEFRAME_BUCKET")
                             age_seconds = (market - timeframe_clock).total_seconds()
@@ -192,9 +189,8 @@ def evaluate(
                     "MULTI_TIMEFRAME_FRESHNESS_LIMIT_MISSING",
                 }
                 has_policy_failure = any(reason in policy_failures for reason in reasons)
-                before_update_boundary = (
-                    family in {"spot_features", "multi_timeframe", "vrp", "option_chain"}
-                    and (session is None or market.astimezone(IST) < session.opens_at)
+                before_update_boundary = family in {"spot_features", "multi_timeframe", "vrp", "option_chain"} and (
+                    session is None or market.astimezone(IST) < session.opens_at
                 )
                 if has_policy_failure:
                     # An incomplete or unconfigured evidence scope is a policy
@@ -230,10 +226,7 @@ def evaluate(
         "all_fresh": all_fresh,
         "publication_allowed": (
             all_fresh
-            or (
-                mode == "observe"
-                and not any(item["status"] == "DEFERRED" for item in family_results.values())
-            )
+            or (mode == "observe" and not any(item["status"] == "DEFERRED" for item in family_results.values()))
         ),
         "decision_eligibility_asserted": False,
     }

@@ -13,12 +13,8 @@ import duckdb
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, sha256
 from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_str, loads
 
-
-def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
-    if len(raw) > 16_777_216:
-        raise ValueError("Input exceeds 16 MiB")
-    events = []
-    required = {
+_REQUIRED_ENVELOPE_KEYS = frozenset(
+    {
         "envelope_version",
         "source",
         "capture_session_id",
@@ -28,41 +24,54 @@ def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
         "payload_format",
         "origin_kind",
     }
-    optional = {"exchange_ts", "provider_event_id", "instrument_ref", "payload_sha256"}
-    for line in raw.decode("utf-8").splitlines():
+)
+_OPTIONAL_ENVELOPE_KEYS = frozenset({"exchange_ts", "provider_event_id", "instrument_ref", "payload_sha256"})
+_ALLOWED_ENVELOPE_KEYS = _REQUIRED_ENVELOPE_KEYS | _OPTIONAL_ENVELOPE_KEYS
+_REQUIRED_STR_KEYS = _REQUIRED_ENVELOPE_KEYS - {"envelope_version"}
+
+
+def build_bronze_event(item: object, *, payload: bytes | None = None) -> BronzeEvent:
+    if not isinstance(item, dict) or not _REQUIRED_ENVELOPE_KEYS.issubset(item):
+        raise ValueError("Incomplete event envelope")
+    if not _ALLOWED_ENVELOPE_KEYS.issuperset(item) or type(item["envelope_version"]) is not int:
+        raise ValueError("Unknown envelope fields or invalid version")
+    if item["envelope_version"] != 1:
+        raise ValueError("Unsupported event envelope version")
+    for key in _REQUIRED_STR_KEYS:
+        if not isinstance(item[key], str):
+            raise ValueError("Envelope fields must use declared string types")
+    for key in _OPTIONAL_ENVELOPE_KEYS:
+        if item.get(key) is not None and not isinstance(item[key], str):
+            raise ValueError("Optional envelope fields must be strings or null")
+    raw_payload = payload if payload is not None else base64.b64decode(item["payload_base64"], validate=True)
+    event = BronzeEvent(
+        source=item["source"],
+        capture_session_id=item["capture_session_id"],
+        source_record_id=item["source_record_id"],
+        received_at=datetime.fromisoformat(item["received_at"]),
+        payload=raw_payload,
+        payload_format=item["payload_format"],
+        origin_kind=item["origin_kind"],
+        exchange_ts=(datetime.fromisoformat(item["exchange_ts"]) if item.get("exchange_ts") else None),
+        provider_event_id=item.get("provider_event_id"),
+        instrument_ref=item.get("instrument_ref"),
+    )
+    if len(event.payload) > 1_048_576:
+        raise ValueError("Payload exceeds 1 MiB")
+    declared_payload_hash = item.get("payload_sha256")
+    if declared_payload_hash is not None and declared_payload_hash != event.payload_hash:
+        raise ValueError("Capture envelope payload checksum mismatch")
+    return event
+
+
+def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
+    if len(raw) > 16_777_216:
+        raise ValueError("Input exceeds 16 MiB")
+    events = []
+    for line in raw.splitlines():
         if not line.strip():
             continue
-        item = loads(line)
-        if not isinstance(item, dict) or not required.issubset(item):
-            raise ValueError("Incomplete event envelope")
-        if set(item) - required - optional or type(item["envelope_version"]) is not int:
-            raise ValueError("Unknown envelope fields or invalid version")
-        if item["envelope_version"] != 1:
-            raise ValueError("Unsupported event envelope version")
-        for key in required - {"envelope_version"}:
-            if not isinstance(item[key], str):
-                raise ValueError("Envelope fields must use declared string types")
-        for key in optional:
-            if item.get(key) is not None and not isinstance(item[key], str):
-                raise ValueError("Optional envelope fields must be strings or null")
-        event = BronzeEvent(
-            source=item["source"],
-            capture_session_id=item["capture_session_id"],
-            source_record_id=item["source_record_id"],
-            received_at=datetime.fromisoformat(item["received_at"]),
-            payload=base64.b64decode(item["payload_base64"], validate=True),
-            payload_format=item["payload_format"],
-            origin_kind=item["origin_kind"],
-            exchange_ts=(datetime.fromisoformat(item["exchange_ts"]) if item.get("exchange_ts") else None),
-            provider_event_id=item.get("provider_event_id"),
-            instrument_ref=item.get("instrument_ref"),
-        )
-        if len(event.payload) > 1_048_576:
-            raise ValueError("Payload exceeds 1 MiB")
-        declared_payload_hash = item.get("payload_sha256")
-        if declared_payload_hash is not None and declared_payload_hash != event.payload_hash:
-            raise ValueError("Capture envelope payload checksum mismatch")
-        events.append(event)
+        events.append(build_bronze_event(loads(line)))
         if len(events) > 10_000:
             raise ValueError("Input exceeds 10,000 events")
     if not events:
@@ -154,8 +163,8 @@ def main(argv: list[str] | None = None) -> int:
                 input_artifact=raw,
                 job_id=job,
             )
-            conflicts = set(store.conflicting_event_ids())
-            affected = sorted({event.capture_event_id for event in events} & conflicts)
+            batch_event_ids = sorted({event.capture_event_id for event in events})
+            affected = list(store.conflicting_event_ids(batch_event_ids))
             summary = {
                 "job_id": job,
                 "plan_hash": sha256(payload),
