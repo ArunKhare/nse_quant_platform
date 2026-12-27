@@ -532,15 +532,15 @@ medallion:
   bronze:
     enabled: true
     root_path: data/medallion/bronze
-    # 16 MiB per event, 1024 MiB aggregate event + input-artifact budget.
-    max_payload_bytes: 16777216
-    max_batch_payload_bytes: 1073741824
+    # 32 MiB per event, 2048 MiB aggregate event + input-artifact budget.
+    max_payload_bytes: 33554432
+    max_batch_payload_bytes: 2147483648
     require_original_first_write: true
   silver:
     enabled: true
     root_path: data/medallion/silver
-    # 16MiB Per-revision serialization ceiling; writer enforcement is a separate gate.
-    max_revision_bytes: 16777216
+    # 32MiB Per-revision serialization ceiling; writer enforcement is a separate gate.
+    max_revision_bytes: 33554432
     require_source_link: true
   gold:
     enabled: true
