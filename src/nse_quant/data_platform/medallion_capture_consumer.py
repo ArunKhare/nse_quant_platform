@@ -141,6 +141,16 @@ _OPEN_CAPTURE_SESSION_LOG_INTERVAL_SECONDS = 30.0
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
 
 
+class _SessionIngestPaused(Exception):
+    """Raised when the configured per-cycle ingest quantum is exhausted."""
+
+    def __init__(self, *, session_id: str, ingested: int, remaining: int) -> None:
+        super().__init__(f"ingest quantum exhausted session={session_id} ingested={ingested} remaining={remaining}")
+        self.session_id = session_id
+        self.ingested = ingested
+        self.remaining = remaining
+
+
 def _orjson_dumps_str(payload: Any) -> str:
     """Serialize structured telemetry payloads quickly with deterministic sorted keys."""
     return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS, default=str).decode("utf-8")
@@ -189,6 +199,9 @@ class MedallionOwnerAlreadyRunning(RuntimeError):
 class MedallionCaptureConsumer:
     """Consume completed capture sessions into one unified Medallion database."""
 
+    _VERIFY_PIN_NAME = ".owner_verify_pin.json"
+    _REJECTION_MEMO_NAME = ".owner_rejected.json"
+
     def __init__(
         self,
         *,
@@ -211,6 +224,9 @@ class MedallionCaptureConsumer:
         decision_context_evidence_policy: dict[str, object] | None = None,
         decision_context_underlyings: tuple[str, ...] = (),
         segment_prepare_workers: int = 2,
+        ingest_segment_quantum: int = 500,
+        ingest_time_budget_seconds: float = 180.0,
+        bulk_segment_threshold: int = 1000,
         duckdb_memory_limit: str = "4GB",
         historical_source_memory_limit: str = "2GB",
     ) -> None:
@@ -245,6 +261,19 @@ class MedallionCaptureConsumer:
         if type(segment_prepare_workers) is not int or not 1 <= segment_prepare_workers <= 8:
             raise ValueError("Segment preparation workers must be between 1 and 8")
         self.segment_prepare_workers = segment_prepare_workers
+        if type(ingest_segment_quantum) is not int or not 1 <= ingest_segment_quantum <= 100_000:
+            raise ValueError("Ingest segment quantum must be between 1 and 100000")
+        if (
+            not isinstance(ingest_time_budget_seconds, (int, float))
+            or isinstance(ingest_time_budget_seconds, bool)
+            or not 1.0 <= float(ingest_time_budget_seconds) <= 3600.0
+        ):
+            raise ValueError("Ingest time budget must be between 1 and 3600 seconds")
+        if type(bulk_segment_threshold) is not int or not 1 <= bulk_segment_threshold <= 1_000_000:
+            raise ValueError("Bulk segment threshold must be between 1 and 1000000")
+        self.ingest_segment_quantum = ingest_segment_quantum
+        self.ingest_time_budget_seconds = float(ingest_time_budget_seconds)
+        self.bulk_segment_threshold = bulk_segment_threshold
         if not duckdb_memory_limit or not historical_source_memory_limit:
             raise ValueError("Medallion DuckDB memory limits must be configured")
         self.duckdb_memory_limit = duckdb_memory_limit
@@ -311,6 +340,8 @@ class MedallionCaptureConsumer:
         self._completed_session_ids: set[str] = set()
         self._session_failures: dict[str, tuple[int, float]] = {}
         self._open_capture_session_last_log: dict[str, float] = {}
+        self._artifact_digest_cache: dict[str, str] = {}
+        self._preserved_acks: dict[str, tuple[tuple[int, int], list[dict[str, object]]]] = {}
         self._instrument_registry_initialized = False
         self._instrument_registry_session_date: str | None = None
         self._initialized_store_signature: tuple[Path, tuple[str, ...]] | None = None
@@ -498,15 +529,22 @@ class MedallionCaptureConsumer:
             )
         )
 
-    @staticmethod
-    def _preserve_acknowledgements(session_dir: Path, manifests: ManifestStore) -> list[dict[str, object]]:
+    def _preserve_acknowledgements(self, session_dir: Path, manifests: ManifestStore) -> list[dict[str, object]]:
         start = orjson.loads((session_dir / "session_start.json").read_bytes())
         if start.get("acknowledgement_version") != 1:
             return []
+        ack_paths = sorted(session_dir.glob("ack-*.json"))
+        if any(path.is_symlink() for path in ack_paths):
+            raise CaptureFailure("Symlinked acknowledgement is not accepted")
+        try:
+            signature = (len(ack_paths), sum(path.stat().st_size for path in ack_paths))
+        except OSError as exc:
+            raise CaptureFailure("Capture acknowledgement became unreadable") from exc
+        cached = self._preserved_acks.get(session_dir.name)
+        if cached is not None and cached[0] == signature:
+            return [dict(item) for item in cached[1]]
         preserved: list[dict[str, object]] = []
-        for ack_path in sorted(session_dir.glob("ack-*.json")):
-            if ack_path.is_symlink():
-                raise CaptureFailure("Symlinked acknowledgement is not accepted")
+        for ack_path in ack_paths:
             raw = ack_path.read_bytes()
             ack = orjson.loads(raw)
             ack_sha256 = sha256_hex(raw)
@@ -523,7 +561,103 @@ class MedallionCaptureConsumer:
                     "data_durable_at": ack["data_durable_at"],
                 }
             )
-        return preserved
+        self._preserved_acks[session_dir.name] = (signature, preserved)
+        return [dict(item) for item in preserved]
+
+    def _load_verification_pin(self, session_dir: Path, *, final_sha256: str) -> tuple[VerifiedSegment, ...] | None:
+        """Trust a prior full verification of this sealed session when unchanged."""
+        pin_path = session_dir / self._VERIFY_PIN_NAME
+        if pin_path.is_symlink() or not pin_path.is_file():
+            return None
+        try:
+            pin = orjson.loads(pin_path.read_bytes())
+        except (OSError, ValueError):
+            return None
+        if (
+            not isinstance(pin, dict)
+            or pin.get("version") != 1
+            or pin.get("session_final_sha256") != final_sha256
+            or pin.get("code_revision") != self.code_revision
+        ):
+            return None
+        rows = pin.get("segments")
+        if not isinstance(rows, list) or not rows:
+            return None
+        segments: list[VerifiedSegment] = []
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or not isinstance(row.get("file"), str)
+                or not isinstance(row.get("sha256"), str)
+                or len(row["sha256"]) != 64
+                or isinstance(row.get("records"), bool)
+                or not isinstance(row.get("records"), int)
+                or row["records"] < 1
+            ):
+                return None
+            segment_path = session_dir / row["file"]
+            if segment_path.is_symlink() or not segment_path.is_file():
+                return None
+            segments.append(VerifiedSegment(segment_path, row["sha256"], row["records"]))
+        try:
+            seal_count = sum(1 for item in session_dir.iterdir() if item.name.endswith(".seal.json"))
+        except OSError:
+            return None
+        if seal_count != len(segments):
+            return None
+        return tuple(segments)
+
+    def _write_verification_pin(
+        self, session_dir: Path, *, final_sha256: str, segments: tuple[VerifiedSegment, ...]
+    ) -> None:
+        pin_path = session_dir / self._VERIFY_PIN_NAME
+        if pin_path.is_symlink():
+            return
+        payload = {
+            "version": 1,
+            "session_dir": session_dir.name,
+            "session_final_sha256": final_sha256,
+            "code_revision": self.code_revision,
+            "segments": [{"file": item.path.name, "sha256": item.sha256, "records": item.records} for item in segments],
+        }
+        tmp_path = session_dir / (self._VERIFY_PIN_NAME + ".tmp")
+        tmp_path.write_bytes(orjson.dumps(payload))
+        os.replace(tmp_path, pin_path)
+
+    def _load_rejection_memo(self, session_dir: Path, *, final_sha256: str) -> dict[str, object] | None:
+        """Return a terminal rejection verdict for an unchanged session under this code revision."""
+        memo_path = session_dir / self._REJECTION_MEMO_NAME
+        if memo_path.is_symlink() or not memo_path.is_file():
+            return None
+        try:
+            memo = orjson.loads(memo_path.read_bytes())
+        except (OSError, ValueError):
+            return None
+        if (
+            not isinstance(memo, dict)
+            or memo.get("version") != 1
+            or memo.get("session_final_sha256") != final_sha256
+            or memo.get("code_revision") != self.code_revision
+            or not isinstance(memo.get("reason"), str)
+        ):
+            return None
+        return memo
+
+    def _write_rejection_memo(self, session_dir: Path, *, final_sha256: str, error_type: str, reason: str) -> None:
+        memo_path = session_dir / self._REJECTION_MEMO_NAME
+        if memo_path.is_symlink():
+            return
+        payload = {
+            "version": 1,
+            "session_dir": session_dir.name,
+            "session_final_sha256": final_sha256,
+            "code_revision": self.code_revision,
+            "reason": f"{error_type}: {reason[:240]}",
+            "recorded_at": datetime.now(UTC).isoformat(),
+        }
+        tmp_path = session_dir / (self._REJECTION_MEMO_NAME + ".tmp")
+        tmp_path.write_bytes(orjson.dumps(payload))
+        os.replace(tmp_path, memo_path)
 
     def _note_session_preload_failure(self, session_id: str) -> tuple[int, float]:
         attempts = self._session_failures.get(session_id, (0, 0.0))[0] + 1
@@ -531,8 +665,8 @@ class MedallionCaptureConsumer:
         self._session_failures[session_id] = (attempts, time.monotonic() + delay)
         return attempts, delay
 
-    @staticmethod
     def _preload_session_segment_receipts(
+        self,
         conn: duckdb.DuckDBPyConnection,
         *,
         session_id: str,
@@ -566,18 +700,21 @@ class MedallionCaptureConsumer:
         if not batch_rows_raw:
             return {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
-        artifact_sha256_by_hash: dict[str, str] = {}
-        if input_hashes:
+        uncached_hashes = [h for h in input_hashes if h not in self._artifact_digest_cache]
+        if uncached_hashes:
             for artifact_hash, digest in conn.execute(
                 f"""
                 SELECT artifact_hash, sha256(artifact_bytes)
                 FROM {artifacts}
                 WHERE artifact_hash IN (SELECT unnest(?))
                 """,
-                [input_hashes],
+                [uncached_hashes],
             ).fetchall():
                 if artifact_hash is not None and digest is not None:
-                    artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
+                    self._artifact_digest_cache[str(artifact_hash)] = str(digest)
+        artifact_sha256_by_hash: dict[str, str] = {
+            h: self._artifact_digest_cache[h] for h in input_hashes if h in self._artifact_digest_cache
+        }
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])
@@ -802,6 +939,8 @@ class MedallionCaptureConsumer:
         segments: tuple[VerifiedSegment, ...],
         *,
         preloaded_session_rows: dict[str, list[tuple[Any, ...]]] | None = None,
+        max_ingested_segments: int | None = None,
+        ingest_time_budget_seconds: float | None = None,
     ) -> dict[str, object]:
         ingest_started = time.perf_counter()
         logger.info(
@@ -868,6 +1007,7 @@ class MedallionCaptureConsumer:
             receipt_reconciliation_started = time.perf_counter()
             receipt_lookup_seconds = 0.0
             manifest_write_seconds = 0.0
+            quantum_started = time.perf_counter()
             first_sequences: list[int] = []
             sequence = 1
             for item in segments:
@@ -950,6 +1090,15 @@ class MedallionCaptureConsumer:
                             receipt.inserted_variants,
                             receipt.exact_retries,
                         )
+                        if (max_ingested_segments is not None and ingested_segment_count >= max_ingested_segments) or (
+                            ingest_time_budget_seconds is not None
+                            and time.perf_counter() - quantum_started >= ingest_time_budget_seconds
+                        ):
+                            raise _SessionIngestPaused(
+                                session_id=session_id,
+                                ingested=ingested_segment_count,
+                                remaining=len(segments) - cached_segment_count - ingested_segment_count,
+                            )
                     session_item: dict[str, object] = {
                         "child_job_id": child,
                         "segment": segment.path.name,
@@ -1237,7 +1386,8 @@ class MedallionCaptureConsumer:
                 continue
             self._open_capture_session_last_log.pop(session_dir.name, None)
             try:
-                final = orjson.loads(final_path.read_bytes())
+                final_bytes = final_path.read_bytes()
+                final = orjson.loads(final_bytes)
                 status = final.get("status")
                 if status not in ("CLOSED", "INTERRUPTED"):
                     logger.debug(
@@ -1256,6 +1406,18 @@ class MedallionCaptureConsumer:
                     raise CaptureFailure("Capture session identity is missing")
                 if session_dir.name != session_id:
                     raise CaptureFailure("Capture session directory identity mismatch")
+                memo = self._load_rejection_memo(session_dir, final_sha256=sha256_hex(final_bytes))
+                if memo is not None:
+                    self._completed_session_ids.add(session_id)
+                    outcomes.append(
+                        {
+                            "status": "REJECTED_TERMINAL_CACHED",
+                            "session": session_dir.name,
+                            "reason": memo["reason"],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
                 if session_id in self._completed_session_ids:
                     already_completed_count += 1
                     continue
@@ -1331,7 +1493,8 @@ class MedallionCaptureConsumer:
                 if (
                     max_silver_replays_this_cycle == 0
                     and not session_dir.name.startswith("historical-")
-                    and sum(1 for p in session_dir.iterdir() if p.name.endswith(".seal.json")) > 1000
+                    and sum(1 for p in session_dir.iterdir() if p.name.endswith(".seal.json"))
+                    > self.bulk_segment_threshold
                 ):
                     outcomes.append(
                         {
@@ -1422,21 +1585,36 @@ class MedallionCaptureConsumer:
                     session_id,
                 )
                 segments: tuple[VerifiedSegment, ...] = ()
+                pinned_segments = self._load_verification_pin(session_dir, final_sha256=sha256_hex(final_bytes))
                 try:
-                    segments = verify_sealed_session(
-                        session_dir,
-                        trusted_segment_receipt=lambda segment, session_id=session_id, rows=preloaded_session_rows: (
-                            self._committed_segment_receipt(
-                                conn,
-                                session_id=session_id,
-                                segment=segment,
-                                preloaded_session_rows=rows,
-                            )
-                            is not None
-                        ),
-                        acknowledgement_manifest_root=manifests.root,
-                        include_parsed_events=True,
-                    )
+                    if pinned_segments is not None:
+                        segments = pinned_segments
+                        _emit_consumer_event(
+                            "CAPTURE_SESSION_VERIFY_PIN_HIT",
+                            session_id=session_id,
+                            segments=len(segments),
+                        )
+                    else:
+                        segments = verify_sealed_session(
+                            session_dir,
+                            trusted_segment_receipt=(
+                                lambda segment, session_id=session_id, rows=preloaded_session_rows: (
+                                    self._committed_segment_receipt(
+                                        conn,
+                                        session_id=session_id,
+                                        segment=segment,
+                                        preloaded_session_rows=rows,
+                                    )
+                                    is not None
+                                )
+                            ),
+                            acknowledgement_manifest_root=manifests.root,
+                            include_parsed_events=True,
+                        )
+                    if segments:
+                        self._write_verification_pin(
+                            session_dir, final_sha256=sha256_hex(final_bytes), segments=segments
+                        )
                 finally:
                     logger.info(
                         "Capture session stage completed stage=sealed_session_verification session=%s "
@@ -1465,6 +1643,12 @@ class MedallionCaptureConsumer:
                     type(exc).__name__,
                     str(exc)[:240],
                 )
+                self._write_rejection_memo(
+                    session_dir,
+                    final_sha256=sha256_hex(final_bytes),
+                    error_type=type(exc).__name__,
+                    reason=str(exc)[:240],
+                )
                 outcomes.append(
                     {
                         "status": "REJECTED",
@@ -1473,6 +1657,7 @@ class MedallionCaptureConsumer:
                     }
                 )
                 continue
+            is_bulk_session = len(segments) > self.bulk_segment_threshold
             try:
                 outcome = self._ingest_session(
                     conn,
@@ -1482,7 +1667,26 @@ class MedallionCaptureConsumer:
                     session_dir,
                     segments,
                     preloaded_session_rows=preloaded_session_rows,
+                    max_ingested_segments=self.ingest_segment_quantum if is_bulk_session else None,
+                    ingest_time_budget_seconds=self.ingest_time_budget_seconds if is_bulk_session else None,
                 )
+            except _SessionIngestPaused as pause:
+                _emit_consumer_event(
+                    "CAPTURE_SESSION_INGESTION_PAUSED",
+                    session_id=pause.session_id,
+                    ingested_segments=pause.ingested,
+                    remaining_segments=pause.remaining,
+                )
+                outcomes.append(
+                    {
+                        "status": "INGESTION_PAUSED_QUANTUM",
+                        "session_id": pause.session_id,
+                        "ingested_segments": pause.ingested,
+                        "remaining_segments": pause.remaining,
+                        "decision_eligibility_asserted": False,
+                    }
+                )
+                continue
             except Exception as exc:
                 # A failed session may have committed earlier segment batches.
                 # Keep its deterministic batch identities for replay, but do
