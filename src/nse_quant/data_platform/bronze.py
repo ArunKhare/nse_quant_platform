@@ -371,13 +371,22 @@ class BronzeEventStore:
                     raise ValueError("Stored input artifact does not match its hash")
                 event_ids = list(dict.fromkeys(event.capture_event_id for event in events))
                 session_ids = list(dict.fromkeys(event.capture_session_id for event in events))
-                existing_rows = self.conn.execute(
-                    f"""SELECT capture_event_id, envelope_hash
-                    FROM {variants_table}
-                    WHERE capture_session_id IN (SELECT unnest(?))
-                      AND capture_event_id IN (SELECT unnest(?))""",
-                    [session_ids, event_ids],
-                ).fetchall()
+                if len(session_ids) == 1:
+                    existing_rows = self.conn.execute(
+                        f"""SELECT capture_event_id, envelope_hash
+                        FROM {variants_table}
+                        WHERE capture_session_id = ?
+                          AND capture_event_id IN (SELECT unnest(?))""",
+                        [session_ids[0], event_ids],
+                    ).fetchall()
+                else:
+                    existing_rows = self.conn.execute(
+                        f"""SELECT capture_event_id, envelope_hash
+                        FROM {variants_table}
+                        WHERE capture_session_id IN (SELECT unnest(?))
+                          AND capture_event_id IN (SELECT unnest(?))""",
+                        [session_ids, event_ids],
+                    ).fetchall()
                 variants_by_event: dict[str, set[str]] = {}
                 for capture_event_id, envelope_hash in existing_rows:
                     variants_by_event.setdefault(capture_event_id, set()).add(envelope_hash)

@@ -665,11 +665,12 @@ class MedallionCaptureConsumer:
         self._session_failures[session_id] = (attempts, time.monotonic() + delay)
         return attempts, delay
 
+    @staticmethod
     def _preload_session_segment_receipts(
-        self,
         conn: duckdb.DuckDBPyConnection,
         *,
         session_id: str,
+        artifact_digest_cache: dict[str, str] | None = None,
     ) -> dict[str, list[tuple[Any, ...]]]:
         """Load all committed batch, artifact hash, variant count, and audit rows for a session."""
         batches = qualified_bronze_name(conn, "ingest_batches")
@@ -699,22 +700,18 @@ class MedallionCaptureConsumer:
         ).fetchall()
         if not batch_rows_raw:
             return {}
+        cache = artifact_digest_cache if artifact_digest_cache is not None else {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
-        uncached_hashes = [h for h in input_hashes if h not in self._artifact_digest_cache]
+        uncached_hashes = [h for h in input_hashes if h not in cache]
         if uncached_hashes:
-            for artifact_hash, digest in conn.execute(
-                f"""
-                SELECT artifact_hash, sha256(artifact_bytes)
-                FROM {artifacts}
-                WHERE artifact_hash IN (SELECT unnest(?))
-                """,
-                [uncached_hashes],
-            ).fetchall():
-                if artifact_hash is not None and digest is not None:
-                    self._artifact_digest_cache[str(artifact_hash)] = str(digest)
-        artifact_sha256_by_hash: dict[str, str] = {
-            h: self._artifact_digest_cache[h] for h in input_hashes if h in self._artifact_digest_cache
-        }
+            for artifact_hash in uncached_hashes:
+                row = conn.execute(
+                    f"SELECT sha256(artifact_bytes) FROM {artifacts} WHERE artifact_hash = ?",
+                    [artifact_hash],
+                ).fetchone()
+                if row is not None and row[0] is not None:
+                    cache[artifact_hash] = str(row[0])
+        artifact_sha256_by_hash: dict[str, str] = {h: cache[h] for h in input_hashes if h in cache}
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])
@@ -1007,7 +1004,7 @@ class MedallionCaptureConsumer:
             receipt_reconciliation_started = time.perf_counter()
             receipt_lookup_seconds = 0.0
             manifest_write_seconds = 0.0
-            quantum_started = time.perf_counter()
+            quantum_started: float | None = None
             first_sequences: list[int] = []
             sequence = 1
             for item in segments:
@@ -1061,6 +1058,8 @@ class MedallionCaptureConsumer:
                             segment.records,
                         )
                     else:
+                        if quantum_started is None:
+                            quantum_started = time.perf_counter()
                         if pending_future is None:
                             raise RuntimeError("Capture segment preparation future is missing")
                         raw, events = pending_future.result()
@@ -1080,6 +1079,7 @@ class MedallionCaptureConsumer:
                                 input_artifact=raw,
                                 job_id=child,
                             )
+                        self._artifact_digest_cache[segment.sha256] = segment.sha256
                         ingested_segment_count += 1
                         if ingested_segment_count % 500 == 0:
                             conn.execute("CHECKPOINT")
@@ -1094,6 +1094,17 @@ class MedallionCaptureConsumer:
                             ingest_time_budget_seconds is not None
                             and time.perf_counter() - quantum_started >= ingest_time_budget_seconds
                         ):
+                            conn.execute("CHECKPOINT")
+                            raise _SessionIngestPaused(
+                                session_id=session_id,
+                                ingested=ingested_segment_count,
+                                remaining=len(segments) - cached_segment_count - ingested_segment_count,
+                            )
+                        if (max_ingested_segments is not None and ingested_segment_count >= max_ingested_segments) or (
+                            ingest_time_budget_seconds is not None
+                            and time.perf_counter() - quantum_started >= ingest_time_budget_seconds
+                        ):
+                            conn.execute("CHECKPOINT")
                             raise _SessionIngestPaused(
                                 session_id=session_id,
                                 ingested=ingested_segment_count,
@@ -1243,6 +1254,8 @@ class MedallionCaptureConsumer:
                 code_revision=self.code_revision,
             )
         except Exception as exc:  # noqa: BLE001
+            if _is_duckdb_interrupt(exc):
+                raise
             logger.warning(
                 "Native option-chain Silver normalization failed session=%s parent_job_id=%s error=%s: %s",
                 capture_session_id,
@@ -1533,6 +1546,7 @@ class MedallionCaptureConsumer:
                     preloaded_session_rows = self._preload_session_segment_receipts(
                         conn,
                         session_id=session_id,
+                        artifact_digest_cache=self._artifact_digest_cache,
                     )
                 except duckdb.OutOfMemoryException as exc:
                     attempts, delay = self._note_session_preload_failure(session_id)
@@ -1691,6 +1705,8 @@ class MedallionCaptureConsumer:
                 # A failed session may have committed earlier segment batches.
                 # Keep its deterministic batch identities for replay, but do
                 # not let one large/backlogged session starve later sessions.
+                if _is_duckdb_interrupt(exc):
+                    raise
                 logger.error(
                     "Capture session ingestion failed session=%s error=%s: %s",
                     session_id,
@@ -1935,6 +1951,8 @@ class MedallionCaptureConsumer:
     def _open_store(self) -> tuple[duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger]:
         open_started = time.perf_counter()
         self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
+        spill_dir = self.medallion_db.parent / "duckdb_tmp"
+        spill_dir.mkdir(parents=True, exist_ok=True)
         db_existed = self.medallion_db.exists()
         conn = duckdb.connect(
             str(self.medallion_db),
@@ -1942,6 +1960,9 @@ class MedallionCaptureConsumer:
                 "memory_limit": self.duckdb_memory_limit,
                 "checkpoint_threshold": "2048MB",
                 "enable_object_cache": "true",
+                "threads": "4",
+                "preserve_insertion_order": "false",
+                "temp_directory": str(spill_dir),
             },
         )
         _log_connection_settings(conn, label="medallion_owner")
@@ -5307,3 +5328,7 @@ def configured_consumer(
             configured.india_vix_history_csv.expanduser() if configured.india_vix_history_csv is not None else None
         ),
     )
+
+
+def _is_duckdb_interrupt(exc: BaseException) -> bool:
+    return isinstance(exc, duckdb.InterruptException) or "Query interrupted" in str(exc)

@@ -465,15 +465,21 @@ def _read_recording_bytes_unchecked(
             if len(batch_rows) != 1:
                 raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_RECEIPT_MISSING_OR_AMBIGUOUS")
             batch = batch_rows[0]
-            batch_events = conn.execute(
-                """
-                SELECT capture_event_id, envelope_hash, ingest_sequence, first_job_id
-                FROM bronze.event_variants
-                WHERE first_batch_key = ?
-                ORDER BY ingest_sequence
-                """,
-                [batch_key],
-            ).fetchall()
+            prefetched_batch_events = (
+                validation_cache.get("prefetched_batch_events") if validation_cache is not None else None
+            )
+            if isinstance(prefetched_batch_events, dict) and batch_key in prefetched_batch_events:
+                batch_events = prefetched_batch_events.pop(batch_key)
+            else:
+                batch_events = conn.execute(
+                    """
+                    SELECT capture_event_id, envelope_hash, ingest_sequence, first_job_id
+                    FROM bronze.event_variants
+                    WHERE capture_session_id = ? AND first_batch_key = ?
+                    ORDER BY ingest_sequence
+                    """,
+                    [session_id, batch_key],
+                ).fetchall()
             _verify_attempt_manifest_segment(
                 conn,
                 attempt_row=segment_parent,

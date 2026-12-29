@@ -1,6 +1,6 @@
 {
-  "run_id": "95e1456b9bd24f5796e54d9f7fafe96d",
-  "updated_at": "2026-12-23T10:24:16.644411+05:30",
+  "run_id": "b21f5effd1054d8d8f71339c916e43b5",
+  "updated_at": "2026-12-29T09:41:29.411439+05:30",
   "symbol": "NIFTY",
   "loop_status": "decision_context_unavailable",
   "decision_trigger": "context_poll",

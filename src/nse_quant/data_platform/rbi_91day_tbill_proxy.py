@@ -344,6 +344,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
     assessment = read_reference_data_silver(
         bronze_reader,
         silver_reader,
+        allow_shared_catalog=bronze_reader is silver_reader,
         revision_id=assessment_pin.revision_id,
         expected_context_sha256=assessment_pin.context_sha256,
         normalizer=RBI91DayTBillYieldNormalizer(),

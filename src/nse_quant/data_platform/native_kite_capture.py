@@ -487,6 +487,8 @@ class RawFrameJournalWorker:
         self._closed = Event()
         self._lock = Lock()
         self._accepting = True
+        self._closing = False
+        self._dropped_during_shutdown = 0
         self._session_clean = True
         self._submitted = 0
         self._durable = 0
@@ -564,6 +566,9 @@ class RawFrameJournalWorker:
             raise ValueError("Canonical instrument reference must be a nonempty string")
         with self._lock:
             if not self._accepting or self._failed.is_set():
+                if self._closing and not self._failed.is_set():
+                    self._dropped_during_shutdown += 1
+                    return False
                 self._rejected += 1
                 if not self._closed.is_set():
                     self._last_error = self._last_error or "INTAKE_NOT_ACCEPTING"
@@ -607,6 +612,9 @@ class RawFrameJournalWorker:
             raise ValueError("Instrument reference must be a string")
         with self._lock:
             if not self._accepting or self._failed.is_set():
+                if self._closing and not self._failed.is_set():
+                    self._dropped_during_shutdown += 1
+                    return False
                 self._rejected += 1
                 if not self._closed.is_set():
                     self._last_error = self._last_error or "INTAKE_NOT_ACCEPTING"
@@ -666,6 +674,11 @@ class RawFrameJournalWorker:
             return self._rejected
 
     @property
+    def dropped_during_shutdown_count(self) -> int:
+        with self._lock:
+            return self._dropped_during_shutdown
+
+    @property
     def pending_count(self) -> int:
         return self._queue.qsize()
 
@@ -677,6 +690,7 @@ class RawFrameJournalWorker:
     def close(self, *, clean: bool) -> bool:
         """Drain queued observations and close the session within a fixed bound."""
         with self._lock:
+            self._closing = True
             self._accepting = False
             self._session_clean = clean
             self._stop.set()

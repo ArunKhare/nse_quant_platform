@@ -6,6 +6,7 @@ import argparse
 from datetime import UTC, datetime
 
 from nse_quant.market_data.replay_exporter import ReplayExporter
+
 from nse_quant.persistence.store_factory import open_market_data_store
 
 

@@ -145,6 +145,7 @@ def resolve_native_surface_reference_artifacts(
     calendar_assessment = read_reference_data_silver(
         bronze_reader,
         silver_reader,
+        allow_shared_catalog=bronze_reader is silver_reader,
         revision_id=calendar_pin.revision_id,
         expected_context_sha256=calendar_pin.context_sha256,
         normalizer=ExpiryCalendarNormalizer(),
@@ -152,6 +153,7 @@ def resolve_native_surface_reference_artifacts(
     forward_assessment = read_reference_data_silver(
         bronze_reader,
         silver_reader,
+        allow_shared_catalog=bronze_reader is silver_reader,
         revision_id=forward_pin.revision_id,
         expected_context_sha256=forward_pin.context_sha256,
         normalizer=MatchedForwardNormalizer(),
@@ -159,6 +161,7 @@ def resolve_native_surface_reference_artifacts(
     rate_assessment = read_reference_data_silver(
         bronze_reader,
         silver_reader,
+        allow_shared_catalog=bronze_reader is silver_reader,
         revision_id=rate_pin.revision_id,
         expected_context_sha256=rate_pin.context_sha256,
         normalizer=RiskFreeRateNormalizer(),

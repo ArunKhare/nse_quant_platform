@@ -59,6 +59,7 @@ _SILVER_WRITE_SCHEMA = pa.schema(
         ("source_revision", pa.string()),
     ]
 )
+FETCH_CHUNK_SIZE = 50_000
 logger = logging.getLogger(__name__)
 
 
@@ -210,6 +211,55 @@ def normalize_kite_session(
 ) -> dict[str, object]:
     """Normalize every supported decoded tick in one committed capture session."""
     run_started = time.perf_counter()
+    staged_count = 0
+    token_id = uuid4().hex
+    temp_table = f"_silver_market_obs_stage_{token_id}"
+    arrow_view = f"_silver_market_obs_batch_{token_id}"
+    staged_count = 0
+    temp_table_created = False
+    inserted_count = 0
+    existing_count = 0
+    distinct_events = 0
+
+    def _stage_arrow_batch(arrow_batch: pa.RecordBatch) -> None:
+        nonlocal staged_count, temp_table_created
+        if not temp_table_created:
+            conn.execute(
+                f"""
+                CREATE TEMP TABLE "{temp_table}" (
+                    capture_event_id VARCHAR,
+                    envelope_hash VARCHAR,
+                    payload_hash VARCHAR,
+                    capture_session_id VARCHAR,
+                    source_record_id VARCHAR,
+                    instrument_token BIGINT,
+                    instrument_ref VARCHAR,
+                    exchange_ts TIMESTAMPTZ,
+                    received_at TIMESTAMPTZ,
+                    last_price DOUBLE,
+                    open_price DOUBLE,
+                    high_price DOUBLE,
+                    low_price DOUBLE,
+                    close_price DOUBLE,
+                    volume BIGINT,
+                    oi BIGINT,
+                    source_payload BLOB,
+                    source_revision VARCHAR
+                )
+                """
+            )
+            temp_table_created = True
+
+        registered = False
+        try:
+            conn.register(arrow_view, arrow_batch)
+            registered = True
+            conn.execute(f'INSERT INTO "{temp_table}" SELECT * FROM "{arrow_view}"')
+        finally:
+            if registered:
+                conn.unregister(arrow_view)
+        staged_count += arrow_batch.num_rows
+
     if not all(
         isinstance(value, str) and value.strip()
         for value in (capture_session_id, parent_job_id, actor_id, code_revision)
@@ -241,24 +291,55 @@ def normalize_kite_session(
     )
 
     fetch_started = time.perf_counter()
-    logger.info("Silver normalization stage started stage=bronze_fetch session=%s", capture_session_id)
-    bronze = conn.execute(
-        "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
-        "source_record_id, received_at, exchange_ts, payload_format, "
-        "envelope_json, source, origin_kind "
-        'FROM "bronze"."event_variants" WHERE capture_session_id=? '
-        "AND source=? AND payload_format=? ORDER BY ingest_sequence LIMIT ?",
-        [capture_session_id, "kite_websocket", PAYLOAD_FORMAT, MAX_ROWS + 1],
-    ).fetchall()
-    total_selected = len(bronze)
+    logger.info(
+        "Silver normalization stage started stage=bronze_fetch session=%s",
+        capture_session_id,
+    )
+    meta = conn.execute(
+        "SELECT COUNT(*), MIN(ingest_sequence), MAX(ingest_sequence) "
+        'FROM "bronze"."event_variants" '
+        "WHERE capture_session_id=? AND source=? AND payload_format=?",
+        [capture_session_id, "kite_websocket", PAYLOAD_FORMAT],
+    ).fetchone()
+    total_selected = int(meta[0]) if meta else 0
+    min_seq = meta[1] if meta else None
+    max_seq = meta[2] if meta else None
+
     if total_selected > MAX_ROWS:
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
+
     logger.info(
         "Silver normalization stage completed stage=bronze_fetch session=%s rows=%d duration_ms=%.2f",
         capture_session_id,
         total_selected,
         (time.perf_counter() - fetch_started) * 1000,
     )
+
+    def _iter_bronze_rows():
+        if total_selected == 0 or min_seq is None or max_seq is None:
+            return
+        chunk_start = int(min_seq)
+        seq_end = int(max_seq)
+        while chunk_start <= seq_end:
+            chunk_stop = chunk_start + FETCH_CHUNK_SIZE
+            rows = conn.execute(
+                "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
+                "source_record_id, received_at, exchange_ts, payload_format, "
+                "envelope_json, source, origin_kind "
+                'FROM "bronze"."event_variants" '
+                "WHERE capture_session_id=? AND source=? AND payload_format=? "
+                "AND ingest_sequence >= ? AND ingest_sequence < ? "
+                "ORDER BY ingest_sequence",
+                [
+                    capture_session_id,
+                    "kite_websocket",
+                    PAYLOAD_FORMAT,
+                    chunk_start,
+                    chunk_stop,
+                ],
+            ).fetchall()
+            yield from rows
+            chunk_start = chunk_stop
 
     validation_started = time.perf_counter()
     logger.info(
@@ -268,7 +349,7 @@ def normalize_kite_session(
     segment_ends = tuple(end for end, _name in segment_record_ends)
     segment_names = tuple(name for _end, name in segment_record_ends)
     columns: list[list[Any]] = [[] for _ in _SILVER_WRITE_SCHEMA]
-    batches: list[pa.RecordBatch] = []
+    # batches: list[pa.RecordBatch] = []
     lineage_count = 0
     lineage_hasher = hashlib.sha256(b"[")
     validated_canonical_refs: dict[str, str] = {}
@@ -287,273 +368,263 @@ def normalize_kite_session(
     }
     profile_sampled_rows = 0
     next_validation_progress = validation_started + 10.0
+    try:
+        for processed_count, (
+            event_id,
+            envelope_hash,
+            payload_value,
+            payload_hash,
+            record_id,
+            received,
+            exchange,
+            fmt,
+            envelope_json,
+            source,
+            origin_kind,
+        ) in enumerate(_iter_bronze_rows(), start=1):
+            profile_row = processed_count % _VALIDATION_PROFILE_SAMPLE_INTERVAL == 0
+            profile_row_started = time.perf_counter() if profile_row else 0.0
+            if profile_row:
+                profile_sampled_rows += 1
 
-    for processed_count, (
-        event_id,
-        envelope_hash,
-        payload_value,
-        payload_hash,
-        record_id,
-        received,
-        exchange,
-        fmt,
-        envelope_json,
-        source,
-        origin_kind,
-    ) in enumerate(bronze, start=1):
-        profile_row = processed_count % _VALIDATION_PROFILE_SAMPLE_INTERVAL == 0
-        profile_row_started = time.perf_counter() if profile_row else 0.0
-        if profile_row:
-            profile_sampled_rows += 1
+            if payload_value is None:
+                raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+            payload = payload_value if type(payload_value) is bytes else bytes(payload_value)
+            if len(payload) > MAX_PAYLOAD:
+                raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
 
-        if payload_value is None:
-            raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
-        payload = payload_value if type(payload_value) is bytes else bytes(payload_value)
-        if len(payload) > MAX_PAYLOAD:
-            raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+            profile_started = time.perf_counter() if profile_row else 0.0
+            payload_digest = _sha(payload)
+            if profile_row:
+                profile_seconds["payload_hash"] += time.perf_counter() - profile_started
+            if payload_digest != payload_hash:
+                raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+            if source != "kite_websocket" or origin_kind != "live_provider":
+                raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
+            if not isinstance(envelope_json, str):
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
 
-        profile_started = time.perf_counter() if profile_row else 0.0
-        payload_digest = _sha(payload)
-        if profile_row:
-            profile_seconds["payload_hash"] += time.perf_counter() - profile_started
-        if payload_digest != payload_hash:
-            raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
-        if source != "kite_websocket" or origin_kind != "live_provider":
-            raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
-        if not isinstance(envelope_json, str):
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
+            envelope_bytes = envelope_json.encode("utf-8")
+            profile_started = time.perf_counter() if profile_row else 0.0
+            actual_envelope_hash = _sha(envelope_bytes)
+            if profile_row:
+                profile_seconds["envelope_hash"] += time.perf_counter() - profile_started
+            if actual_envelope_hash != envelope_hash:
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
 
-        envelope_bytes = envelope_json.encode("utf-8")
-        profile_started = time.perf_counter() if profile_row else 0.0
-        actual_envelope_hash = _sha(envelope_bytes)
-        if profile_row:
-            profile_seconds["envelope_hash"] += time.perf_counter() - profile_started
-        if actual_envelope_hash != envelope_hash:
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
+            profile_started = time.perf_counter() if profile_row else 0.0
+            try:
+                envelope = json_codec.loads(envelope_bytes)
+            except (TypeError, ValueError, json_codec.JSONDecodeError):
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
+            if profile_row:
+                profile_seconds["json_decode"] += time.perf_counter() - profile_started
+            if not isinstance(envelope, dict):
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
 
-        profile_started = time.perf_counter() if profile_row else 0.0
-        try:
-            envelope = json_codec.loads(envelope_bytes)
-        except (TypeError, ValueError, json_codec.JSONDecodeError):
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
-        if profile_row:
-            profile_seconds["json_decode"] += time.perf_counter() - profile_started
-        if not isinstance(envelope, dict):
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
+            instrument_ref = envelope.get("instrument_ref")
+            if instrument_ref is not None and not isinstance(instrument_ref, str):
+                raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
 
-        instrument_ref = envelope.get("instrument_ref")
-        if instrument_ref is not None and not isinstance(instrument_ref, str):
-            raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+            profile_started = time.perf_counter() if profile_row else 0.0
+            if event_id_prefix is not None and isinstance(record_id, str) and _is_plain_ascii_json(record_id):
+                expected_event_id = _sha(event_id_prefix + record_id.encode("ascii") + b'"]')
+            else:
+                expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
+            if profile_row:
+                profile_seconds["identity_hash"] += time.perf_counter() - profile_started
 
-        profile_started = time.perf_counter() if profile_row else 0.0
-        if event_id_prefix is not None and isinstance(record_id, str) and _is_plain_ascii_json(record_id):
-            expected_event_id = _sha(event_id_prefix + record_id.encode("ascii") + b'"]')
-        else:
-            expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
-        if profile_row:
-            profile_seconds["identity_hash"] += time.perf_counter() - profile_started
+            if (
+                envelope.get("capture_session_id") != capture_session_id
+                or envelope.get("source_record_id") != record_id
+                or envelope.get("source") != source
+                or envelope.get("payload_hash") != payload_hash
+                or envelope.get("payload_format") != fmt
+                or envelope.get("origin_kind") != origin_kind
+                or envelope.get("instrument_ref") != instrument_ref
+                or event_id != expected_event_id
+            ):
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
 
-        if (
-            envelope.get("capture_session_id") != capture_session_id
-            or envelope.get("source_record_id") != record_id
-            or envelope.get("source") != source
-            or envelope.get("payload_hash") != payload_hash
-            or envelope.get("payload_format") != fmt
-            or envelope.get("origin_kind") != origin_kind
-            or envelope.get("instrument_ref") != instrument_ref
-            or event_id != expected_event_id
-        ):
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
+            profile_started = time.perf_counter() if profile_row else 0.0
+            try:
+                tick = json_codec.loads(payload)
+            except (UnicodeDecodeError, ValueError, json_codec.JSONDecodeError):
+                raise ValueError("MEDALLION_MARKET_SILVER_TICK_JSON_INVALID") from None
+            if profile_row:
+                profile_seconds["json_decode"] += time.perf_counter() - profile_started
+            if not isinstance(tick, dict):
+                raise ValueError("MEDALLION_MARKET_SILVER_TICK_OBJECT_REQUIRED")
 
-        profile_started = time.perf_counter() if profile_row else 0.0
-        try:
-            tick = json_codec.loads(payload)
-        except (UnicodeDecodeError, ValueError, json_codec.JSONDecodeError):
-            raise ValueError("MEDALLION_MARKET_SILVER_TICK_JSON_INVALID") from None
-        if profile_row:
-            profile_seconds["json_decode"] += time.perf_counter() - profile_started
-        if not isinstance(tick, dict):
-            raise ValueError("MEDALLION_MARKET_SILVER_TICK_OBJECT_REQUIRED")
+            token = tick.get("instrument_token")
+            if type(token) is not int or not 0 < token <= _INT64_MAX:
+                raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
+            token_str = str(token)
+            canonical_ref = None if instrument_ref == token_str else instrument_ref
+            if canonical_ref is not None:
+                _validate_canonical_ref(canonical_ref, token_str, validated_canonical_refs)
+            elif instrument_ref != token_str:
+                raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_MISSING")
 
-        token = tick.get("instrument_token")
-        if type(token) is not int or not 0 < token <= _INT64_MAX:
-            raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
-        token_str = str(token)
-        canonical_ref = None if instrument_ref == token_str else instrument_ref
-        if canonical_ref is not None:
-            _validate_canonical_ref(canonical_ref, token_str, validated_canonical_refs)
-        elif instrument_ref != token_str:
-            raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_MISSING")
+            receipt = _aware(received)
+            if receipt is None:
+                raise ValueError("MEDALLION_MARKET_SILVER_RECEIPT_CLOCK_INVALID")
+            event_clock = _aware(tick.get("exchange_timestamp")) or _aware(exchange)
+            last = _price(tick.get("last_price"))
+            ohlc = tick.get("ohlc")
+            if ohlc is not None and not isinstance(ohlc, dict):
+                raise ValueError("MEDALLION_MARKET_SILVER_OHLC_OBJECT_INVALID")
+            if isinstance(ohlc, dict):
+                open_price = _price(ohlc.get("open"))
+                high_price = _price(ohlc.get("high"))
+                low_price = _price(ohlc.get("low"))
+                close_price = _price(ohlc.get("close"))
+            else:
+                open_price = high_price = low_price = close_price = None
 
-        receipt = _aware(received)
-        if receipt is None:
-            raise ValueError("MEDALLION_MARKET_SILVER_RECEIPT_CLOCK_INVALID")
-        event_clock = _aware(tick.get("exchange_timestamp")) or _aware(exchange)
-        last = _price(tick.get("last_price"))
-        ohlc = tick.get("ohlc")
-        if ohlc is not None and not isinstance(ohlc, dict):
-            raise ValueError("MEDALLION_MARKET_SILVER_OHLC_OBJECT_INVALID")
-        if isinstance(ohlc, dict):
-            open_price = _price(ohlc.get("open"))
-            high_price = _price(ohlc.get("high"))
-            low_price = _price(ohlc.get("low"))
-            close_price = _price(ohlc.get("close"))
-        else:
-            open_price = high_price = low_price = close_price = None
+            volume = tick.get("volume")
+            oi = tick.get("oi")
+            if volume is not None and (type(volume) is not int or not 0 <= volume <= _INT64_MAX):
+                raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
+            if oi is not None and (type(oi) is not int or not 0 <= oi <= _INT64_MAX):
+                raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
 
-        volume = tick.get("volume")
-        oi = tick.get("oi")
-        if volume is not None and (type(volume) is not int or not 0 <= volume <= _INT64_MAX):
-            raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
-        if oi is not None and (type(oi) is not int or not 0 <= oi <= _INT64_MAX):
-            raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
+            if not (isinstance(event_id, str) and _is_plain_ascii_json(event_id)):
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
+            if not (isinstance(envelope_hash, str) and _is_plain_ascii_json(envelope_hash)):
+                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
+            if not (isinstance(payload_hash, str) and _is_plain_ascii_json(payload_hash)):
+                raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
 
-        if not (isinstance(event_id, str) and _is_plain_ascii_json(event_id)):
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
-        if not (isinstance(envelope_hash, str) and _is_plain_ascii_json(envelope_hash)):
-            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
-        if not (isinstance(payload_hash, str) and _is_plain_ascii_json(payload_hash)):
-            raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+            event_id_b = event_id.encode("ascii")
+            envelope_hash_b = envelope_hash.encode("ascii")
+            payload_hash_b = payload_hash.encode("ascii")
+            profile_started = time.perf_counter() if profile_row else 0.0
+            if canonical_ref is None:
+                revision = _sha(
+                    _V2_REVISION_PREFIX + event_id_b + b'","' + envelope_hash_b + b'","' + payload_hash_b + b'"]'
+                )
+            elif _is_plain_ascii_json(canonical_ref):
+                revision = _sha(
+                    _V3_REVISION_PREFIX
+                    + event_id_b
+                    + b'","'
+                    + envelope_hash_b
+                    + b'","'
+                    + payload_hash_b
+                    + b'","'
+                    + canonical_ref.encode("ascii")
+                    + b'"]'
+                )
+            else:
+                revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]))
+            if profile_row:
+                profile_seconds["revision_hash"] += time.perf_counter() - profile_started
 
-        event_id_b = event_id.encode("ascii")
-        envelope_hash_b = envelope_hash.encode("ascii")
-        payload_hash_b = payload_hash.encode("ascii")
-        profile_started = time.perf_counter() if profile_row else 0.0
-        if canonical_ref is None:
-            revision = _sha(
-                _V2_REVISION_PREFIX + event_id_b + b'","' + envelope_hash_b + b'","' + payload_hash_b + b'"]'
-            )
-        elif _is_plain_ascii_json(canonical_ref):
-            revision = _sha(
-                _V3_REVISION_PREFIX
+            lineage_hasher.update(
+                (b',["' if lineage_count else b'["')
                 + event_id_b
                 + b'","'
                 + envelope_hash_b
                 + b'","'
                 + payload_hash_b
-                + b'","'
-                + canonical_ref.encode("ascii")
                 + b'"]'
             )
-        else:
-            revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]))
-        if profile_row:
-            profile_seconds["revision_hash"] += time.perf_counter() - profile_started
+            lineage_count += 1
 
-        lineage_hasher.update(
-            (b',["' if lineage_count else b'["')
-            + event_id_b
-            + b'","'
-            + envelope_hash_b
-            + b'","'
-            + payload_hash_b
-            + b'"]'
-        )
-        lineage_count += 1
-
-        row_values = (
-            event_id,
-            envelope_hash,
-            payload_hash,
-            capture_session_id,
-            record_id,
-            token,
-            canonical_ref,
-            event_clock,
-            receipt,
-            last,
-            open_price,
-            high_price,
-            low_price,
-            close_price,
-            volume,
-            oi,
-            payload,
-            revision,
-        )
-        for col, item in zip(columns, row_values, strict=True):
-            col.append(item)
-        if len(columns[0]) >= _SILVER_WRITE_BATCH_ROWS:
-            batches.append(_flush_columnar_batch(columns))
-
-        progress_now = time.perf_counter()
-        if processed_count == total_selected or progress_now >= next_validation_progress:
-            logger.info(
-                "Silver normalization progress stage=python_validation session=%s processed=%d total=%d "
-                "segment=%s record=%s python_workers=1",
+            row_values = (
+                event_id,
+                envelope_hash,
+                payload_hash,
                 capture_session_id,
-                processed_count,
-                total_selected,
-                _segment_for_record(record_id, segment_ends, segment_names) or "unknown",
                 record_id,
+                token,
+                canonical_ref,
+                event_clock,
+                receipt,
+                last,
+                open_price,
+                high_price,
+                low_price,
+                close_price,
+                volume,
+                oi,
+                payload,
+                revision,
             )
-            next_validation_progress = progress_now + 10.0
-        if profile_row:
-            profile_seconds["row_total"] += time.perf_counter() - profile_row_started
+            for col, item in zip(columns, row_values, strict=True):
+                col.append(item)
+            if len(columns[0]) >= _SILVER_WRITE_BATCH_ROWS:
+                _stage_arrow_batch(_flush_columnar_batch(columns))
 
-    if columns[0]:
-        batches.append(_flush_columnar_batch(columns))
-    del bronze
+            progress_now = time.perf_counter()
+            if processed_count == total_selected or progress_now >= next_validation_progress:
+                logger.info(
+                    "Silver normalization progress stage=python_validation session=%s processed=%d total=%d "
+                    "segment=%s record=%s python_workers=1",
+                    capture_session_id,
+                    processed_count,
+                    total_selected,
+                    _segment_for_record(record_id, segment_ends, segment_names) or "unknown",
+                    record_id,
+                )
+                next_validation_progress = progress_now + 10.0
+            if profile_row:
+                profile_seconds["row_total"] += time.perf_counter() - profile_row_started
 
-    logger.info(
-        "Silver normalization stage completed stage=python_validation session=%s selected_rows=%d duration_ms=%.2f",
-        capture_session_id,
-        total_selected,
-        (time.perf_counter() - validation_started) * 1000,
-    )
-    profile_scale = total_selected / profile_sampled_rows if profile_sampled_rows else 0.0
-    estimated_profile_ms = {name: seconds * profile_scale * 1000 for name, seconds in profile_seconds.items()}
-    measured_substeps_ms = sum(
-        estimated_profile_ms[name]
-        for name in ("payload_hash", "envelope_hash", "json_decode", "identity_hash", "revision_hash")
-    )
-    logger.info(
-        "Silver normalization validation profile session=%s sampled_rows=%d sample_interval=%d "
-        "estimated_total_ms=%.2f payload_hash_ms=%.2f envelope_hash_ms=%.2f json_decode_ms=%.2f "
-        "identity_hash_ms=%.2f revision_hash_ms=%.2f other_validation_ms=%.2f",
-        capture_session_id,
-        profile_sampled_rows,
-        _VALIDATION_PROFILE_SAMPLE_INTERVAL,
-        estimated_profile_ms["row_total"],
-        estimated_profile_ms["payload_hash"],
-        estimated_profile_ms["envelope_hash"],
-        estimated_profile_ms["json_decode"],
-        estimated_profile_ms["identity_hash"],
-        estimated_profile_ms["revision_hash"],
-        max(0.0, estimated_profile_ms["row_total"] - measured_substeps_ms),
-    )
+        if columns[0]:
+            _stage_arrow_batch(_flush_columnar_batch(columns))
 
-    lineage_started = time.perf_counter()
-    logger.info("Silver normalization stage started stage=lineage_hash session=%s", capture_session_id)
-    lineage_hasher.update(b"]")
-    lineage_hash = lineage_hasher.hexdigest()
-    logger.info(
-        "Silver normalization stage completed stage=lineage_hash session=%s rows=%d duration_ms=%.2f",
-        capture_session_id,
-        lineage_count,
-        (time.perf_counter() - lineage_started) * 1000,
-    )
+        logger.info(
+            "Silver normalization stage completed stage=python_validation session=%s selected_rows=%d duration_ms=%.2f",
+            capture_session_id,
+            total_selected,
+            (time.perf_counter() - validation_started) * 1000,
+        )
+        profile_scale = total_selected / profile_sampled_rows if profile_sampled_rows else 0.0
+        estimated_profile_ms = {name: seconds * profile_scale * 1000 for name, seconds in profile_seconds.items()}
+        measured_substeps_ms = sum(
+            estimated_profile_ms[name]
+            for name in ("payload_hash", "envelope_hash", "json_decode", "identity_hash", "revision_hash")
+        )
+        logger.info(
+            "Silver normalization validation profile session=%s sampled_rows=%d sample_interval=%d "
+            "estimated_total_ms=%.2f payload_hash_ms=%.2f envelope_hash_ms=%.2f json_decode_ms=%.2f "
+            "identity_hash_ms=%.2f revision_hash_ms=%.2f other_validation_ms=%.2f",
+            capture_session_id,
+            profile_sampled_rows,
+            _VALIDATION_PROFILE_SAMPLE_INTERVAL,
+            estimated_profile_ms["row_total"],
+            estimated_profile_ms["payload_hash"],
+            estimated_profile_ms["envelope_hash"],
+            estimated_profile_ms["json_decode"],
+            estimated_profile_ms["identity_hash"],
+            estimated_profile_ms["revision_hash"],
+            max(0.0, estimated_profile_ms["row_total"] - measured_substeps_ms),
+        )
 
-    job = ledger.plan_job(
-        command_name=COMMAND,
-        actor_id=actor_id,
-        scope_ref="sha256:" + _sha(capture_session_id.encode("utf-8")),
-        code_revision=code_revision,
-        parent_job_id=parent_job_id,
-        config_hash=lineage_hash,
-    )
+        lineage_started = time.perf_counter()
+        logger.info("Silver normalization stage started stage=lineage_hash session=%s", capture_session_id)
+        lineage_hasher.update(b"]")
+        lineage_hash = lineage_hasher.hexdigest()
+        logger.info(
+            "Silver normalization stage completed stage=lineage_hash session=%s rows=%d duration_ms=%.2f",
+            capture_session_id,
+            lineage_count,
+            (time.perf_counter() - lineage_started) * 1000,
+        )
 
-    token_id = uuid4().hex
-    temp_table = f"_silver_market_obs_stage_{token_id}"
-    arrow_view = f"_silver_market_obs_batch_{token_id}"
-    temp_table_created = False
-    inserted_count = 0
-    existing_count = 0
-    distinct_events = 0
+        job = ledger.plan_job(
+            command_name=COMMAND,
+            actor_id=actor_id,
+            scope_ref="sha256:" + _sha(capture_session_id.encode("utf-8")),
+            code_revision=code_revision,
+            parent_job_id=parent_job_id,
+            config_hash=lineage_hash,
+        )
 
-    try:
         with ledger.execution(job):
-            if not batches:
+            if staged_count == 0:
                 logger.info(
                     "Silver normalization skipped empty session=%s job_id=%s total_ms=%.2f",
                     capture_session_id,
@@ -561,75 +632,6 @@ def normalize_kite_session(
                     (time.perf_counter() - run_started) * 1000,
                 )
             else:
-                conn.execute(
-                    f"""
-                    CREATE TEMP TABLE "{temp_table}" (
-                        capture_event_id VARCHAR,
-                        envelope_hash VARCHAR,
-                        payload_hash VARCHAR,
-                        capture_session_id VARCHAR,
-                        source_record_id VARCHAR,
-                        instrument_token BIGINT,
-                        instrument_ref VARCHAR,
-                        exchange_ts TIMESTAMPTZ,
-                        received_at TIMESTAMPTZ,
-                        last_price DOUBLE,
-                        open_price DOUBLE,
-                        high_price DOUBLE,
-                        low_price DOUBLE,
-                        close_price DOUBLE,
-                        volume BIGINT,
-                        oi BIGINT,
-                        source_payload BLOB,
-                        source_revision VARCHAR
-                    )
-                    """
-                )
-                temp_table_created = True
-
-                stage_load_started = time.perf_counter()
-                next_stage_progress = stage_load_started + 10.0
-                logger.info(
-                    "Silver normalization stage started stage=silver_stage_load session=%s rows=%d "
-                    "batch_rows=%d python_workers=1",
-                    capture_session_id,
-                    lineage_count,
-                    _SILVER_WRITE_BATCH_ROWS,
-                )
-                staged_count = 0
-                for arrow_batch in batches:
-                    batch_len = arrow_batch.num_rows
-                    registered = False
-                    try:
-                        conn.register(arrow_view, arrow_batch)
-                        registered = True
-                        conn.execute(f'INSERT INTO "{temp_table}" SELECT * FROM "{arrow_view}"')
-                    finally:
-                        if registered:
-                            conn.unregister(arrow_view)
-                    staged_count += batch_len
-                    progress_now = time.perf_counter()
-                    if staged_count == lineage_count or progress_now >= next_stage_progress:
-                        last_record_id = str(arrow_batch.column(4)[batch_len - 1].as_py())
-                        logger.info(
-                            "Silver normalization progress stage=silver_stage_load session=%s processed=%d "
-                            "total=%d segment=%s record=%s batch_rows=%d python_workers=1",
-                            capture_session_id,
-                            staged_count,
-                            lineage_count,
-                            _segment_for_record(last_record_id, segment_ends, segment_names) or "unknown",
-                            last_record_id,
-                            batch_len,
-                        )
-                        next_stage_progress = progress_now + 10.0
-                batches.clear()
-                logger.info(
-                    "Silver normalization stage completed stage=silver_stage_load session=%s rows=%d duration_ms=%.2f",
-                    capture_session_id,
-                    staged_count,
-                    (time.perf_counter() - stage_load_started) * 1000,
-                )
-
                 write_started = time.perf_counter()
                 logger.info(
                     "Silver normalization stage started stage=silver_write session=%s rows=%d python_workers=1",

@@ -108,6 +108,7 @@ def _resolve(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[bytes, str]]:
         revision_id: str,
         expected_context_sha256: str,
         normalizer: Any,
+        allow_shared_catalog: bool = False,
     ) -> dict[str, Any]:
         if isinstance(normalizer, ExpiryCalendarNormalizer):
             key = "calendar"
@@ -152,10 +153,7 @@ def test_resolver_builds_surface_compatible_artifacts_from_exact_assessment_pins
     artifacts = _resolve(monkeypatch)
     assert set(artifacts) == {"calendar", "forward", "rate"}
 
-    decoded = {
-        kind: json.loads(raw)
-        for kind, (raw, digest) in artifacts.items()
-    }
+    decoded = {kind: json.loads(raw) for kind, (raw, digest) in artifacts.items()}
     for raw, digest in artifacts.values():
         assert hashlib.sha256(raw).hexdigest() == digest
     assert decoded["calendar"] == {

@@ -15,6 +15,7 @@ from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolic
 from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads
 from nse_quant.data_platform.json_codec import sha256_hex as _sha
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    _EVENT_VARIANT_COLUMNS,
     PAYLOAD_FORMAT,
     SOURCE,
     read_recording_owner,
@@ -250,9 +251,8 @@ def normalize_native_option_chain_session(
         )
     )
     events = conn.execute(
-        """
-        SELECT capture_event_id, envelope_hash, payload, payload_hash,
-               source_record_id, received_at, capture_session_id
+        f"""
+        SELECT {_EVENT_VARIANT_COLUMNS}
         FROM bronze.event_variants
         WHERE capture_session_id=? AND source=? AND payload_format=?
           AND origin_kind=?
@@ -271,26 +271,54 @@ def normalize_native_option_chain_session(
         raise ValueError("NATIVE_OPTION_SILVER_SESSION_SNAPSHOT_BOUND")
 
     validation_cache: dict[str, Any] = {}
+    if origin_kind == "live_provider":
+        needed_batch_keys = list(dict.fromkeys(str(ev[14]) for ev in events if ev[14] is not None))
+        if needed_batch_keys:
+            import pyarrow as pa
+
+            keys_tbl = pa.table({"first_batch_key": needed_batch_keys})
+            conn.register("_needed_native_batch_keys", keys_tbl)
+            try:
+                batch_event_rows = conn.execute(
+                    """
+                    SELECT v.first_batch_key, v.capture_event_id, v.envelope_hash,
+                           v.ingest_sequence, v.first_job_id
+                    FROM bronze.event_variants AS v
+                    JOIN _needed_native_batch_keys AS k
+                      ON v.first_batch_key = k.first_batch_key
+                    WHERE v.capture_session_id = ?
+                    ORDER BY v.first_batch_key, v.ingest_sequence
+                    """,
+                    [capture_session_id],
+                ).fetchall()
+            finally:
+                conn.unregister("_needed_native_batch_keys")
+            prefetched: dict[str, list[tuple[Any, ...]]] = {}
+            for bkey, cev_id, env_h, seq, fjob in batch_event_rows:
+                prefetched.setdefault(str(bkey), []).append((cev_id, env_h, seq, fjob))
+            validation_cache["prefetched_batch_events"] = prefetched
+
+    seen_event_ids: set[str] = set()
     prepared_snapshots: list[tuple[object, ...]] = []
     prepared: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str, int]] = []
     for event in events:
-        (
-            event_id,
-            envelope_hash,
-            payload_value,
-            payload_hash,
-            source_record_id,
-            capture_received,
-            stored_session,
-        ) = event
+        event_id = event[0]
+        envelope_hash = event[1]
+        stored_session = event[4]
+        source_record_id = event[5]
+        capture_received = event[6]
+        payload_value = event[9]
+        payload_hash = event[10]
         if (
-            stored_session != capture_session_id
+            str(event_id) in seen_event_ids
+            or stored_session != capture_session_id
             or not isinstance(payload_value, (bytes, bytearray))
             or not isinstance(payload_hash, str)
             or _sha(bytes(payload_value)) != payload_hash
         ):
             raise ValueError("NATIVE_OPTION_SILVER_BRONZE_EVENT_INVALID")
+        seen_event_ids.add(str(event_id))
         payload = bytes(payload_value)
         _validate_revision_payload(payload)
         try:
@@ -306,6 +334,7 @@ def normalize_native_option_chain_session(
                 capture_event_id=str(event_id),
                 envelope_hash=str(envelope_hash),
                 validation_cache=validation_cache,
+                event_row=event,
             )
         else:
             recording_fingerprint, verified_payload = read_native_artifact_recording_owner(
@@ -425,16 +454,21 @@ def normalize_native_option_chain_session(
     with ledger.execution(job_id):
         conn.execute("BEGIN TRANSACTION")
         try:
-            for snapshot_row in prepared_snapshots:
-                existing_snapshot = conn.execute(
+            existing_snapshots = {
+                str(r[0]): (r[1], r[2], r[3], r[4], r[5], r[6], bytes(r[7]))
+                for r in conn.execute(
                     """
-                    SELECT source_observation_id, revision_id, envelope_hash,
+                    SELECT capture_event_id, source_observation_id, revision_id, envelope_hash,
                            payload_hash, recording_fingerprint, source_label, source_payload
                     FROM silver.native_option_chain_snapshots
-                    WHERE capture_event_id=?
+                    WHERE capture_session_id=?
                     """,
-                    [snapshot_row[0]],
-                ).fetchone()
+                    [capture_session_id],
+                ).fetchall()
+            }
+            new_snapshot_rows: list[tuple[object, ...]] = []
+            for snapshot_row in prepared_snapshots:
+                existing_snapshot = existing_snapshots.get(str(snapshot_row[0]))
                 expected_snapshot = (
                     snapshot_row[1],
                     snapshot_row[2],
@@ -445,35 +479,59 @@ def normalize_native_option_chain_session(
                     snapshot_row[15],
                 )
                 if existing_snapshot is not None:
-                    if (
-                        existing_snapshot[:6] != expected_snapshot[:6]
-                        or bytes(existing_snapshot[6]) != expected_snapshot[6]
-                    ):
+                    if existing_snapshot != expected_snapshot:
                         raise ValueError("NATIVE_OPTION_SILVER_SNAPSHOT_IMMUTABLE_CONFLICT")
                     exact_snapshot_retries += 1
                     continue
-                conn.execute(
-                    """
-                    INSERT INTO silver.native_option_chain_snapshots (
-                        capture_event_id, source_observation_id, revision_id,
-                        envelope_hash, payload_hash,
-                        recording_fingerprint, capture_session_id, source_record_id,
-                        snapshot_id, source_label, snapshot_ts, underlying, expiry,
-                        spot, is_market_open, source_payload, normalized_at,
-                        recorded_at, job_id, publication_asserted,
-                        decision_eligibility_asserted
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                    """,
-                    [
-                        *snapshot_row,
-                        normalized_at,
-                        normalized_at,
-                        job_id,
-                        False,
-                        False,
-                    ],
+                new_snapshot_rows.append((*snapshot_row, normalized_at, normalized_at, job_id, False, False))
+            if new_snapshot_rows:
+                import pyarrow as pa
+
+                snapshot_columns = [
+                    "capture_event_id",
+                    "source_observation_id",
+                    "revision_id",
+                    "envelope_hash",
+                    "payload_hash",
+                    "recording_fingerprint",
+                    "capture_session_id",
+                    "source_record_id",
+                    "snapshot_id",
+                    "source_label",
+                    "snapshot_ts",
+                    "underlying",
+                    "expiry",
+                    "spot",
+                    "is_market_open",
+                    "source_payload",
+                    "normalized_at",
+                    "recorded_at",
+                    "job_id",
+                    "publication_asserted",
+                    "decision_eligibility_asserted",
+                ]
+                arrow_snapshots = pa.Table.from_pydict(
+                    {col: [r[idx] for r in new_snapshot_rows] for idx, col in enumerate(snapshot_columns)}
                 )
-                inserted_snapshots += 1
+                conn.register("_staged_native_option_chain_snapshots", arrow_snapshots)
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO silver.native_option_chain_snapshots (
+                            capture_event_id, source_observation_id, revision_id,
+                            envelope_hash, payload_hash,
+                            recording_fingerprint, capture_session_id, source_record_id,
+                            snapshot_id, source_label, snapshot_ts, underlying, expiry,
+                            spot, is_market_open, source_payload, normalized_at,
+                            recorded_at, job_id, publication_asserted,
+                            decision_eligibility_asserted
+                        )
+                        SELECT * FROM _staged_native_option_chain_snapshots
+                        """
+                    )
+                finally:
+                    conn.unregister("_staged_native_option_chain_snapshots")
+                inserted_snapshots = len(new_snapshot_rows)
             existing_quotes = {
                 str(r[0]): (r[1], r[2], r[3], r[4])
                 for r in conn.execute(
