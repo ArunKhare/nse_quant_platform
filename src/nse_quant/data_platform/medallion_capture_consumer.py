@@ -1131,7 +1131,21 @@ class MedallionCaptureConsumer:
                                 receipt.inserted_variants,
                                 receipt.exact_retries,
                             )
-
+                            remaining = len(segments) - (cached_segment_count + ingested_segment_count)
+                            if remaining > 0 and (
+                                (max_ingested_segments is not None and ingested_segment_count >= max_ingested_segments)
+                                or (
+                                    ingest_time_budget_seconds is not None
+                                    and quantum_started is not None
+                                    and (time.perf_counter() - quantum_started) >= ingest_time_budget_seconds
+                                )
+                            ):
+                                _commit_batch_txn()
+                                raise _SessionIngestPaused(
+                                    session_id=session_id,
+                                    ingested=ingested_segment_count,
+                                    remaining=remaining,
+                                )
                         session_item: dict[str, object] = {
                             "child_job_id": child,
                             "segment": segment.path.name,
