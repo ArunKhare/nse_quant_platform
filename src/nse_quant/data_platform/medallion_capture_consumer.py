@@ -226,7 +226,7 @@ class MedallionCaptureConsumer:
         segment_prepare_workers: int = 2,
         ingest_segment_quantum: int = 2500,
         ingest_time_budget_seconds: float = 180.0,
-        bulk_segment_threshold: int = 1000,
+        bulk_segment_threshold: int = 250,
         duckdb_memory_limit: str = "4GB",
         historical_source_memory_limit: str = "2GB",
     ) -> None:
