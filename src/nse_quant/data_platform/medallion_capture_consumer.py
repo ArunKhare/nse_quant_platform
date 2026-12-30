@@ -224,7 +224,7 @@ class MedallionCaptureConsumer:
         decision_context_evidence_policy: dict[str, object] | None = None,
         decision_context_underlyings: tuple[str, ...] = (),
         segment_prepare_workers: int = 2,
-        ingest_segment_quantum: int = 500,
+        ingest_segment_quantum: int = 2500,
         ingest_time_budget_seconds: float = 180.0,
         bulk_segment_threshold: int = 1000,
         duckdb_memory_limit: str = "4GB",
@@ -953,6 +953,7 @@ class MedallionCaptureConsumer:
         max_ingested_segments: int | None = None,
         ingest_time_budget_seconds: float | None = None,
     ) -> dict[str, object]:
+        batch_txn_limit = 10 if len(segments) > self.bulk_segment_threshold else 1
         ingest_started = time.perf_counter()
         logger.info(
             "Capture session stage started stage=session_plan session_dir=%s",
@@ -1024,93 +1025,127 @@ class MedallionCaptureConsumer:
             for item in segments:
                 first_sequences.append(sequence)
                 sequence += item.records
+            in_batch_txn = False
+            batch_txn_segments = 0
+            pending_artifact_hashes: list[str] = []
+
+            def _commit_batch_txn() -> None:
+                nonlocal in_batch_txn, batch_txn_segments
+                if not in_batch_txn:
+                    return
+                conn.execute("COMMIT")
+                for digest in pending_artifact_hashes:
+                    self._artifact_digest_cache[digest] = digest
+                pending_artifact_hashes.clear()
+                in_batch_txn = False
+                batch_txn_segments = 0
+
             with ThreadPoolExecutor(
                 max_workers=self.segment_prepare_workers,
                 thread_name_prefix="medallion-segment-prepare",
             ) as executor:
-                while next_segment < len(segments) or pending:
-                    while next_segment < len(segments) and len(pending) < self.segment_prepare_workers:
-                        segment = segments[next_segment]
-                        receipt_lookup_started = time.perf_counter()
-                        committed = self._committed_segment_receipt(
-                            conn,
-                            session_id=session_id,
-                            segment=segment,
-                            preloaded_session_rows=preloaded_session_rows,
-                        )
-                        receipt_lookup_seconds += time.perf_counter() - receipt_lookup_started
-                        if committed is not None:
-                            cached_segment_count += 1
-                            pending.append((segment, None, committed))
-                        else:
-                            preparation = executor.submit(
-                                self._prepare_segment_events,
-                                segment,
+                try:
+                    while next_segment < len(segments) or pending:
+                        while next_segment < len(segments) and len(pending) < self.segment_prepare_workers:
+                            segment = segments[next_segment]
+                            receipt_lookup_started = time.perf_counter()
+                            committed = self._committed_segment_receipt(
+                                conn,
                                 session_id=session_id,
-                                first_sequence=first_sequences[next_segment],
-                                expected_source=session_source,
-                                expected_origin=session_origin,
+                                segment=segment,
+                                preloaded_session_rows=preloaded_session_rows,
                             )
-                            pending.append((segment, preparation, None))
-                        next_segment += 1
-                    segment, pending_future, committed = pending.popleft()
-                    segment_plan = {
-                        "session_id": session_id,
-                        "segment": segment.path.name,
-                        "sha256": segment.sha256,
-                    }
-                    segment_bytes = orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
-                    manifest_started = time.perf_counter()
-                    manifests.put(segment_bytes)
-                    manifest_write_seconds += time.perf_counter() - manifest_started
-                    if committed is not None:
-                        child, receipt = committed
-                        logger.debug(
-                            "Reused committed segment receipt session=%s segment=%s records=%d",
-                            session_id,
-                            segment.path.name,
-                            segment.records,
-                        )
-                    else:
-                        if quantum_started is None:
-                            quantum_started = time.perf_counter()
-                        if pending_future is None:
-                            raise RuntimeError("Capture segment preparation future is missing")
-                        raw, events = pending_future.result()
-                        child = ledger.plan_job(
-                            command_name="medallion.ingest_kite_segment@1",
-                            actor_id=self.actor,
-                            scope_ref="sha256:" + sha256_hex(segment_bytes),
-                            code_revision=self.code_revision,
-                            parent_job_id=parent,
-                            config_hash=_INGEST_CONFIG_HASH,
-                        )
-                        with ledger.execution(child):
-                            batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
-                            receipt = store.append_batch(
-                                events,
-                                batch_key=batch_key,
-                                input_artifact=raw,
-                                job_id=child,
+                            receipt_lookup_seconds += time.perf_counter() - receipt_lookup_started
+                            if committed is not None:
+                                cached_segment_count += 1
+                                pending.append((segment, None, committed))
+                            else:
+                                preparation = executor.submit(
+                                    self._prepare_segment_events,
+                                    segment,
+                                    session_id=session_id,
+                                    first_sequence=first_sequences[next_segment],
+                                    expected_source=session_source,
+                                    expected_origin=session_origin,
+                                )
+                                pending.append((segment, preparation, None))
+                            next_segment += 1
+                        segment, pending_future, committed = pending.popleft()
+                        segment_plan = {
+                            "session_id": session_id,
+                            "segment": segment.path.name,
+                            "sha256": segment.sha256,
+                        }
+                        segment_bytes = orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
+                        manifest_started = time.perf_counter()
+                        manifests.put(segment_bytes)
+                        manifest_write_seconds += time.perf_counter() - manifest_started
+                        if committed is not None:
+                            _commit_batch_txn()
+                            child, receipt = committed
+                            logger.debug(
+                                "Reused committed segment receipt session=%s segment=%s records=%d",
+                                session_id,
+                                segment.path.name,
+                                segment.records,
                             )
-                        self._artifact_digest_cache[segment.sha256] = segment.sha256
-                        ingested_segment_count += 1
-                        if ingested_segment_count % 500 == 0:
-                            conn.execute("CHECKPOINT")
-                        logger.debug(
-                            "Appended Bronze segment session=%s segment=%s inserted=%d retries=%d",
-                            session_id,
-                            segment.path.name,
-                            receipt.inserted_variants,
-                            receipt.exact_retries,
-                        )
+                        else:
+                            if quantum_started is None:
+                                quantum_started = time.perf_counter()
+                            if pending_future is None:
+                                raise RuntimeError("Capture segment preparation future is missing")
+                            raw, events = pending_future.result()
+                            if not in_batch_txn:
+                                conn.execute("BEGIN TRANSACTION")
+                                in_batch_txn = True
+                                batch_txn_segments = 0
+                            child = ledger.plan_job(
+                                command_name="medallion.ingest_kite_segment@1",
+                                actor_id=self.actor,
+                                scope_ref="sha256:" + sha256_hex(segment_bytes),
+                                code_revision=self.code_revision,
+                                parent_job_id=parent,
+                                config_hash=_INGEST_CONFIG_HASH,
+                                manage_transaction=False,
+                            )
+                            with ledger.execution(child):
+                                batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+                                receipt = store.append_batch(
+                                    events,
+                                    batch_key=batch_key,
+                                    input_artifact=raw,
+                                    job_id=child,
+                                    manage_transaction=False,
+                                )
+                            pending_artifact_hashes.append(segment.sha256)
+                            ingested_segment_count += 1
+                            batch_txn_segments += 1
+                            if batch_txn_segments >= batch_txn_limit or ingested_segment_count % 2500 == 0:
+                                _commit_batch_txn()
+                            if ingested_segment_count % 2500 == 0:
+                                conn.execute("CHECKPOINT")
+                            logger.debug(
+                                "Appended Bronze segment session=%s segment=%s inserted=%d retries=%d",
+                                session_id,
+                                segment.path.name,
+                                receipt.inserted_variants,
+                                receipt.exact_retries,
+                            )
 
-                    session_item: dict[str, object] = {
-                        "child_job_id": child,
-                        "segment": segment.path.name,
-                        "receipt": asdict(receipt),
-                    }
-                    receipts.append(session_item)
+                        session_item: dict[str, object] = {
+                            "child_job_id": child,
+                            "segment": segment.path.name,
+                            "receipt": asdict(receipt),
+                        }
+                        receipts.append(session_item)
+                    _commit_batch_txn()
+                except BaseException:
+                    if in_batch_txn:
+                        conn.execute("ROLLBACK")
+                        store.invalidate_dedup_cache()
+                        pending_artifact_hashes.clear()
+                        in_batch_txn = False
+                    raise
             logger.info(
                 "Capture session stage completed stage=segment_receipt_reconciliation session=%s "
                 "segments=%d cached=%d ingested=%d receipt_lookup_ms=%.2f manifest_write_ms=%.2f "

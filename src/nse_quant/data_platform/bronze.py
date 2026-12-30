@@ -233,10 +233,7 @@ class _SessionEventFilter:
             return event_id in self._exact
         assert self._bloom is not None
         bloom = self._bloom
-        for bit in self._probes(event_id):
-            if not (bloom[bit >> 3] & (1 << (bit & 7))):
-                return False
-        return all(bloom[bit >> 3] & 1 << (bit & 7) for bit in self._probes(event_id))
+        return all(bloom[bit >> 3] & (1 << (bit & 7)) for bit in self._probes(event_id))
 
 
 class BronzeEventStore:
@@ -409,6 +406,7 @@ class BronzeEventStore:
         max_events: int = 10_000,
         max_payload_bytes: int | None = None,
         max_batch_payload_bytes: int | None = None,
+        manage_transaction: bool = True,
     ) -> BronzeReceipt:
         started = time.perf_counter()
         if max_payload_bytes is None:
@@ -449,7 +447,8 @@ class BronzeEventStore:
             batches_table = _quote_bronze_object(catalog, "ingest_batches")
             artifacts_table = _quote_bronze_object(catalog, "input_artifacts")
             sequence_literal = _quote_bronze_object(catalog, "ingest_sequence").replace("'", "''")
-            self.conn.execute("BEGIN TRANSACTION")
+            if manage_transaction:
+                self.conn.execute("BEGIN TRANSACTION")
             try:
                 previous = self.conn.execute(
                     f"SELECT batch_fingerprint, last_sequence FROM {batches_table} WHERE batch_key = ?",
@@ -458,7 +457,8 @@ class BronzeEventStore:
                 if previous is not None:
                     if previous[0] != fingerprint:
                         raise ValueError("Batch identity reused with different content")
-                    self.conn.execute("COMMIT")
+                    if manage_transaction:
+                        self.conn.execute("COMMIT")
                     logger.debug(
                         "Bronze batch exact retry batch_key=%s events=%d last_sequence=%s duration_ms=%.2f",
                         batch_key,
@@ -501,7 +501,7 @@ class BronzeEventStore:
                             f"""SELECT capture_event_id, envelope_hash
                             FROM {variants_table}
                             WHERE capture_session_id = ?
-                              AND capture_event_id IN (SELECT unnest(?))""",
+                            AND capture_event_id IN (SELECT unnest(?))""",
                             [session_id, candidate_ids],
                         ).fetchall()
                     else:
@@ -523,7 +523,7 @@ class BronzeEventStore:
                             f"""SELECT capture_event_id, envelope_hash
                             FROM {variants_table}
                             WHERE capture_session_id IN (SELECT unnest(?))
-                              AND capture_event_id IN (SELECT unnest(?))""",
+                            AND capture_event_id IN (SELECT unnest(?))""",
                             [candidate_sessions, list(dict.fromkeys(candidate_ids))],
                         ).fetchall()
                     else:
@@ -535,7 +535,6 @@ class BronzeEventStore:
                 inserted = retries = conflicts = 0
                 recorded_at = datetime.now(UTC)
                 cols: dict[str, list[Any]] = {field.name: [] for field in _EVENT_VARIANTS_SCHEMA}
-
                 for event in events:
                     variants = variants_by_event.setdefault(event.capture_event_id, set())
                     if event.envelope_hash in variants:
@@ -592,7 +591,6 @@ class BronzeEventStore:
                 else:
                     sequence = self.conn.execute(f"SELECT max(last_sequence) FROM {batches_table}").fetchone()
                 insert_ms = (time.perf_counter() - t_ins) * 1000
-
                 last = sequence[0] if sequence is not None else None
                 t_commit = time.perf_counter()
                 self.conn.execute(
@@ -610,7 +608,8 @@ class BronzeEventStore:
                         datetime.now(UTC),
                     ],
                 )
-                self.conn.execute("COMMIT")
+                if manage_transaction:
+                    self.conn.execute("COMMIT")
                 if inserted:
                     if self._dedup_expected_row_count is not None:
                         self._dedup_expected_row_count += inserted
@@ -639,7 +638,6 @@ class BronzeEventStore:
                         commit_ms,
                         duration_ms,
                     )
-
                 if conflicts:
                     logger.warning(
                         "Bronze batch committed with conflicts batch_key=%s events=%d inserted=%d "
@@ -665,7 +663,8 @@ class BronzeEventStore:
                     )
                 return BronzeReceipt(batch_key, fingerprint, inserted, retries, conflicts, last)
             except BaseException:
-                self.conn.execute("ROLLBACK")
+                if manage_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
 
     def conflicting_event_ids(self, event_ids: list[str] | tuple[str, ...] | None = None) -> tuple[str, ...]:
@@ -685,3 +684,9 @@ class BronzeEventStore:
                 "GROUP BY capture_event_id HAVING count(*) > 1 ORDER BY capture_event_id"
             ).fetchall()
         return tuple(row[0] for row in rows)
+
+    def invalidate_dedup_cache(self) -> None:
+        with self._lock:
+            self._dedup_exact_cache.clear()
+            self._dedup_bloom_cache.clear()
+            self._dedup_expected_row_count = None

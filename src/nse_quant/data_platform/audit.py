@@ -66,9 +66,7 @@ class AuditLedger:
                     )
                     """
                 )
-                versions = self.conn.execute(
-                    "SELECT version FROM medallion_audit.schema_versions"
-                ).fetchall()
+                versions = self.conn.execute("SELECT version FROM medallion_audit.schema_versions").fetchall()
                 if versions and versions != [(1,)]:
                     raise ValueError("Unsupported audit schema version")
                 self.conn.execute(
@@ -156,6 +154,7 @@ class AuditLedger:
         code_revision: str,
         config_hash: str,
         parent_job_id: str | None = None,
+        manage_transaction: bool = True,
     ) -> str:
         """Store identifiers only: no argv, payloads, exception messages, or secrets."""
         if any(
@@ -171,7 +170,8 @@ class AuditLedger:
             raise ValueError("All execution identifiers must be nonempty")
         job_id = str(uuid4())
         with self._lock:
-            self.conn.execute("BEGIN TRANSACTION")
+            if manage_transaction:
+                self.conn.execute("BEGIN TRANSACTION")
             try:
                 if parent_job_id is not None:
                     parent = self.conn.execute(
@@ -183,24 +183,17 @@ class AuditLedger:
                 now = datetime.now(UTC)
                 self.conn.execute(
                     "INSERT INTO medallion_audit.jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        job_id,
-                        parent_job_id,
-                        command_name,
-                        actor_id,
-                        scope_ref,
-                        code_revision,
-                        config_hash,
-                        now,
-                    ],
+                    [job_id, parent_job_id, command_name, actor_id, scope_ref, code_revision, config_hash, now],
                 )
                 self.conn.execute(
                     "INSERT INTO medallion_audit.job_events VALUES (?, 1, ?, ?, NULL)",
                     [job_id, JobState.PLANNED.value, now],
                 )
-                self.conn.execute("COMMIT")
+                if manage_transaction:
+                    self.conn.execute("COMMIT")
             except BaseException:
-                self.conn.execute("ROLLBACK")
+                if manage_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
         return job_id
 
