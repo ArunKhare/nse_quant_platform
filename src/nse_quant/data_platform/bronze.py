@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
@@ -42,6 +43,10 @@ _EVENT_VARIANTS_SCHEMA = pa.schema(
         ("first_job_id", pa.string()),
     ]
 )
+
+_BLOOM_BITS = 1 << 29  # 536,870,912 bits (64 MiB); ~5.6e-6 FPR at 10M events with 5 probes
+_BLOOM_MASK = _BLOOM_BITS - 1
+_BLOOM_BYTES = _BLOOM_BITS >> 3
 
 
 def configured_bronze_max_payload_bytes() -> int:
@@ -177,10 +182,122 @@ class BronzeReceipt:
     already_committed: bool = False
 
 
+class _SessionEventFilter:
+    """Exact set for small sessions; promotes to a 64 MiB 5-probe Bloom filter for large sessions."""
+
+    __slots__ = ("_exact_limit", "_exact", "_bloom")
+
+    def __init__(self, *, exact_limit: int) -> None:
+        self._exact_limit = exact_limit
+        self._exact: set[str] | None = set()
+        self._bloom: bytearray | None = None
+
+    @property
+    def is_bloom(self) -> bool:
+        return self._bloom is not None
+
+    @staticmethod
+    def _probes(event_id: str) -> tuple[int, int, int, int, int]:
+        return (
+            int(event_id[0:8], 16) & _BLOOM_MASK,
+            int(event_id[8:16], 16) & _BLOOM_MASK,
+            int(event_id[16:24], 16) & _BLOOM_MASK,
+            int(event_id[24:32], 16) & _BLOOM_MASK,
+            int(event_id[32:40], 16) & _BLOOM_MASK,
+        )
+
+    def _add_bloom(self, bloom: bytearray, event_id: str) -> None:
+        for bit in self._probes(event_id):
+            bloom[bit >> 3] |= 1 << (bit & 7)
+
+    def _promote(self) -> bytearray:
+        bloom = bytearray(_BLOOM_BYTES)
+        assert self._exact is not None
+        for eid in self._exact:
+            self._add_bloom(bloom, eid)
+        self._exact = None
+        self._bloom = bloom
+        return bloom
+
+    def add(self, event_id: str) -> None:
+        if self._bloom is not None:
+            self._add_bloom(self._bloom, event_id)
+            return
+        assert self._exact is not None
+        self._exact.add(event_id)
+        if len(self._exact) > self._exact_limit:
+            self._promote()
+
+    def might_contain(self, event_id: str) -> bool:
+        if self._exact is not None:
+            return event_id in self._exact
+        assert self._bloom is not None
+        bloom = self._bloom
+        for bit in self._probes(event_id):
+            if not (bloom[bit >> 3] & (1 << (bit & 7))):
+                return False
+        return all(bloom[bit >> 3] & 1 << (bit & 7) for bit in self._probes(event_id))
+
+
 class BronzeEventStore:
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self.conn = conn
         self._lock = Lock()
+        self._dedup_exact_set_limit = 50_000
+        self._dedup_max_exact_sessions = 64
+        self._dedup_max_bloom_sessions = 2
+        self._dedup_catalog: str | None = None
+        self._dedup_expected_row_count: int | None = None
+        self._dedup_exact_cache: OrderedDict[str, _SessionEventFilter] = OrderedDict()
+        self._dedup_bloom_cache: OrderedDict[str, _SessionEventFilter] = OrderedDict()
+
+    def _sync_dedup_cache(self, catalog: str, variants_table: str) -> None:
+        rows = self.conn.execute(f"SELECT count(*) FROM {variants_table}").fetchall()
+        current_count = int(rows[0][0]) if rows else 0
+        if (
+            self._dedup_catalog != catalog
+            or self._dedup_expected_row_count is None
+            or current_count != self._dedup_expected_row_count
+        ):
+            self._dedup_exact_cache.clear()
+            self._dedup_bloom_cache.clear()
+            self._dedup_catalog = catalog
+            self._dedup_expected_row_count = current_count
+
+    def _store_session_filter(self, session_id: str, filt: _SessionEventFilter) -> None:
+        if filt.is_bloom:
+            self._dedup_exact_cache.pop(session_id, None)
+            self._dedup_bloom_cache[session_id] = filt
+            self._dedup_bloom_cache.move_to_end(session_id)
+            while len(self._dedup_bloom_cache) > self._dedup_max_bloom_sessions:
+                self._dedup_bloom_cache.popitem(last=False)
+        else:
+            self._dedup_exact_cache[session_id] = filt
+            self._dedup_exact_cache.move_to_end(session_id)
+            while len(self._dedup_exact_cache) > self._dedup_max_exact_sessions:
+                self._dedup_exact_cache.popitem(last=False)
+
+    def _get_or_load_session_filter(self, variants_table: str, session_id: str) -> _SessionEventFilter:
+        if session_id in self._dedup_bloom_cache:
+            self._dedup_bloom_cache.move_to_end(session_id)
+            return self._dedup_bloom_cache[session_id]
+        if session_id in self._dedup_exact_cache:
+            self._dedup_exact_cache.move_to_end(session_id)
+            return self._dedup_exact_cache[session_id]
+        filt = _SessionEventFilter(exact_limit=self._dedup_exact_set_limit)
+        cur = self.conn.execute(
+            f"SELECT DISTINCT capture_event_id FROM {variants_table} WHERE capture_session_id = ?",
+            [session_id],
+        )
+        while True:
+            chunk = cur.fetchmany(50_000)
+            if not chunk:
+                break
+            for (eid,) in chunk:
+                if eid is not None:
+                    filt.add(str(eid))
+        self._store_session_filter(session_id, filt)
+        return filt
 
     def object_name(self, name: str) -> str:
         return qualified_bronze_name(self.conn, name)
@@ -358,6 +475,7 @@ class BronzeEventStore:
                         previous[1],
                         already_committed=True,
                     )
+                t_art = time.perf_counter()
                 artifact = self.conn.execute(
                     f"SELECT artifact_bytes FROM {artifacts_table} WHERE artifact_hash = ?",
                     [input_file_hash],
@@ -369,28 +487,51 @@ class BronzeEventStore:
                     )
                 elif memoryview(artifact[0]) != input_artifact:
                     raise ValueError("Stored input artifact does not match its hash")
-                event_ids = list(dict.fromkeys(event.capture_event_id for event in events))
+                artifact_ms = (time.perf_counter() - t_art) * 1000
+                t_dedup = time.perf_counter()
+                self._sync_dedup_cache(catalog, variants_table)
                 session_ids = list(dict.fromkeys(event.capture_session_id for event in events))
                 if len(session_ids) == 1:
-                    existing_rows = self.conn.execute(
-                        f"""SELECT capture_event_id, envelope_hash
-                        FROM {variants_table}
-                        WHERE capture_session_id = ?
-                          AND capture_event_id IN (SELECT unnest(?))""",
-                        [session_ids[0], event_ids],
-                    ).fetchall()
+                    session_id = session_ids[0]
+                    event_ids = list(dict.fromkeys(event.capture_event_id for event in events))
+                    session_filter = self._get_or_load_session_filter(variants_table, session_id)
+                    candidate_ids = [eid for eid in event_ids if session_filter.might_contain(eid)]
+                    if candidate_ids:
+                        existing_rows = self.conn.execute(
+                            f"""SELECT capture_event_id, envelope_hash
+                            FROM {variants_table}
+                            WHERE capture_session_id = ?
+                              AND capture_event_id IN (SELECT unnest(?))""",
+                            [session_id, candidate_ids],
+                        ).fetchall()
+                    else:
+                        existing_rows = []
                 else:
-                    existing_rows = self.conn.execute(
-                        f"""SELECT capture_event_id, envelope_hash
-                        FROM {variants_table}
-                        WHERE capture_session_id IN (SELECT unnest(?))
-                          AND capture_event_id IN (SELECT unnest(?))""",
-                        [session_ids, event_ids],
-                    ).fetchall()
+                    by_session: dict[str, list[str]] = {}
+                    for event in events:
+                        by_session.setdefault(event.capture_session_id, []).append(event.capture_event_id)
+                    candidate_sessions: list[str] = []
+                    candidate_ids = []
+                    for sid, eids in by_session.items():
+                        session_filter = self._get_or_load_session_filter(variants_table, sid)
+                        hits = [eid for eid in dict.fromkeys(eids) if session_filter.might_contain(eid)]
+                        if hits:
+                            candidate_sessions.append(sid)
+                            candidate_ids.extend(hits)
+                    if candidate_ids:
+                        existing_rows = self.conn.execute(
+                            f"""SELECT capture_event_id, envelope_hash
+                            FROM {variants_table}
+                            WHERE capture_session_id IN (SELECT unnest(?))
+                              AND capture_event_id IN (SELECT unnest(?))""",
+                            [candidate_sessions, list(dict.fromkeys(candidate_ids))],
+                        ).fetchall()
+                    else:
+                        existing_rows = []
                 variants_by_event: dict[str, set[str]] = {}
                 for capture_event_id, envelope_hash in existing_rows:
                     variants_by_event.setdefault(capture_event_id, set()).add(envelope_hash)
-
+                dedup_ms = (time.perf_counter() - t_dedup) * 1000
                 inserted = retries = conflicts = 0
                 recorded_at = datetime.now(UTC)
                 cols: dict[str, list[Any]] = {field.name: [] for field in _EVENT_VARIANTS_SCHEMA}
@@ -424,7 +565,7 @@ class BronzeEventStore:
                     cols["first_job_id"].append(job_id)
                     inserted += 1
                     variants.add(event.envelope_hash)
-
+                t_ins = time.perf_counter()
                 if inserted:
                     variants_arrow = pa.table(cols, schema=_EVENT_VARIANTS_SCHEMA)
                     self.conn.register("_tmp_bronze_event_variants", variants_arrow)
@@ -450,8 +591,10 @@ class BronzeEventStore:
                     sequence = self.conn.execute(f"SELECT currval('{sequence_literal}')").fetchone()
                 else:
                     sequence = self.conn.execute(f"SELECT max(last_sequence) FROM {batches_table}").fetchone()
+                insert_ms = (time.perf_counter() - t_ins) * 1000
 
                 last = sequence[0] if sequence is not None else None
+                t_commit = time.perf_counter()
                 self.conn.execute(
                     f"INSERT INTO {batches_table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [
@@ -468,7 +611,35 @@ class BronzeEventStore:
                     ],
                 )
                 self.conn.execute("COMMIT")
+                if inserted:
+                    if self._dedup_expected_row_count is not None:
+                        self._dedup_expected_row_count += inserted
+                    inserted_by_session: dict[str, list[str]] = {}
+                    for sid, eid in zip(cols["capture_session_id"], cols["capture_event_id"], strict=True):
+                        inserted_by_session.setdefault(sid, []).append(eid)
+                    for sid, eids in inserted_by_session.items():
+                        filt = self._dedup_bloom_cache.get(sid) or self._dedup_exact_cache.get(sid)
+                        if filt is not None:
+                            was_bloom = filt.is_bloom
+                            for eid in eids:
+                                filt.add(eid)
+                            if not was_bloom and filt.is_bloom:
+                                self._store_session_filter(sid, filt)
+                commit_ms = (time.perf_counter() - t_commit) * 1000
                 duration_ms = (time.perf_counter() - started) * 1000
+                if duration_ms >= 500.0:
+                    logger.info(
+                        "Bronze slow append batch_key=%s inserted=%d "
+                        "artifact_ms=%.1f dedup_ms=%.1f insert_ms=%.1f commit_ms=%.1f total_ms=%.1f",
+                        batch_key,
+                        inserted,
+                        artifact_ms,
+                        dedup_ms,
+                        insert_ms,
+                        commit_ms,
+                        duration_ms,
+                    )
+
                 if conflicts:
                     logger.warning(
                         "Bronze batch committed with conflicts batch_key=%s events=%d inserted=%d "

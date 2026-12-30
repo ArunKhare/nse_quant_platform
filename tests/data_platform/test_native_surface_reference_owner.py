@@ -149,12 +149,10 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
     assert result["as_of"] == FREEZE_AT.isoformat()
     assert result["decision_eligibility_asserted"] is False
     assert result["artifacts"]["calendar"] == (b"calendar", "1" * 64)
-    assert forward_acquisition_calls[0]["acquisition_id"] == (
-        "KITE:NIFTY:2026-11-30:cycle-20261130T092000Z"
-    )
+    assert forward_acquisition_calls[0]["acquisition_id"] == ("KITE:NIFTY:2026-11-30:cycle-20261130T092000Z")
     assert resolved_calls[0]["as_of"] == FREEZE_AT
     assert resolved_calls[0]["session_start"] == FREEZE_AT - timedelta(minutes=1)
-    assert resolved_calls[0]["calendar_normalizer"].version == "nse-expiry-calendar@1"
+    assert resolved_calls[0]["calendar_normalizer"].version == "nse-expiry-calendar@2"
     assert freeze_calls == [({"decision_eligibility_asserted": False}, (b"rate", "3" * 64))]
 
 

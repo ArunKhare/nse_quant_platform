@@ -704,13 +704,27 @@ class MedallionCaptureConsumer:
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
         uncached_hashes = [h for h in input_hashes if h not in cache]
         if uncached_hashes:
-            for artifact_hash in uncached_hashes:
-                row = conn.execute(
-                    f"SELECT sha256(artifact_bytes) FROM {artifacts} WHERE artifact_hash = ?",
-                    [artifact_hash],
-                ).fetchone()
-                if row is not None and row[0] is not None:
-                    cache[artifact_hash] = str(row[0])
+            bounds = conn.execute(
+                f"""
+                SELECT min(rowid), max(rowid)
+                FROM {artifacts}
+                WHERE artifact_hash IN (SELECT unnest(?))
+                """,
+                [uncached_hashes],
+            ).fetchone()
+            if bounds is not None and bounds[0] is not None and bounds[1] is not None:
+                min_rowid, max_rowid = int(bounds[0]), int(bounds[1])
+                for artifact_hash, digest in conn.execute(
+                    f"""
+                    SELECT artifact_hash, sha256(artifact_bytes)
+                    FROM {artifacts}
+                    WHERE rowid BETWEEN ? AND ?
+                      AND list_contains(?, artifact_hash)
+                    """,
+                    [min_rowid, max_rowid, uncached_hashes],
+                ).fetchall():
+                    if artifact_hash is not None and digest is not None:
+                        cache[str(artifact_hash)] = str(digest)
         artifact_sha256_by_hash: dict[str, str] = {h: cache[h] for h in input_hashes if h in cache}
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
@@ -1090,26 +1104,7 @@ class MedallionCaptureConsumer:
                             receipt.inserted_variants,
                             receipt.exact_retries,
                         )
-                        if (max_ingested_segments is not None and ingested_segment_count >= max_ingested_segments) or (
-                            ingest_time_budget_seconds is not None
-                            and time.perf_counter() - quantum_started >= ingest_time_budget_seconds
-                        ):
-                            conn.execute("CHECKPOINT")
-                            raise _SessionIngestPaused(
-                                session_id=session_id,
-                                ingested=ingested_segment_count,
-                                remaining=len(segments) - cached_segment_count - ingested_segment_count,
-                            )
-                        if (max_ingested_segments is not None and ingested_segment_count >= max_ingested_segments) or (
-                            ingest_time_budget_seconds is not None
-                            and time.perf_counter() - quantum_started >= ingest_time_budget_seconds
-                        ):
-                            conn.execute("CHECKPOINT")
-                            raise _SessionIngestPaused(
-                                session_id=session_id,
-                                ingested=ingested_segment_count,
-                                remaining=len(segments) - cached_segment_count - ingested_segment_count,
-                            )
+
                     session_item: dict[str, object] = {
                         "child_job_id": child,
                         "segment": segment.path.name,

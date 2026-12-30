@@ -297,7 +297,7 @@ class NSEExpiryCalendarNormalizer:
     """Decode and validate the exact raw NSE F&O-MII contract-master file."""
 
     normalizer_id = "nse_expiry_calendar"
-    version = "nse-expiry-calendar@1"
+    version = "nse-expiry-calendar@2"
     max_file_bytes = 100_000_000
 
     @staticmethod
@@ -371,6 +371,8 @@ class NSEExpiryCalendarNormalizer:
                     raise ValueError("NSE_CONTRACT_MASTER_ENCODING_INVALID") from exc
                 expiries = set()
                 for item in rows:
+                    if item.get("DelFlg", "").upper() == "Y":
+                        continue
                     symbol = self._field(item, ("SYMBOL", "Underlying", "TckrSymb", "UNDERLYING"))
                     if symbol != subject:
                         continue

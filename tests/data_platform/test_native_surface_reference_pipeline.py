@@ -81,7 +81,7 @@ def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset,
     assert request["subject"] == subject
     assert request["acquisition_id"] == f"{provider.provider_id}:session-2026-11-30"
     normalizer = normalize_calls[0]["normalizer"]
-    assert getattr(normalizer, "version", None) in {"nse-expiry-calendar@1", "native-matched-forward@1"}
+    assert getattr(normalizer, "version", None) in {"nse-expiry-calendar@2", "native-matched-forward@2"}
     assert result["assessment_pin"] == {"revision_id": "b" * 64, "context_sha256": "c" * 64}
     assert result["decision_eligibility_asserted"] is False
 
@@ -111,6 +111,7 @@ def test_nse_calendar_provider_uses_governed_bronze_silver_pipeline(tmp_path, mo
 def test_kite_matched_forward_provider_uses_governed_bronze_silver_pipeline(tmp_path, monkeypatch):
     bronze, silver = _stores(tmp_path)
     try:
+
         class FakeKite:
             def instruments(self, exchange):
                 assert exchange == "NFO"
