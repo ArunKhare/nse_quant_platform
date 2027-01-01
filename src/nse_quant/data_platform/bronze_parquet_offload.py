@@ -227,7 +227,19 @@ def offload_closed_session(
         / f"session_id={session_id}"
     )
     manifest_path = partition_dir / "_offload_manifest.json"
-    if manifest_path.exists() and not delete_from_duckdb:
+    # A retry with a different date/source must never re-export a partial live remainder.
+    for existing in (parquet_root / "event_variants").rglob("_offload_manifest.json"):
+        if existing == manifest_path:
+            continue
+        if existing.parent.name == f"session_id={session_id}":
+            if manifest_path.exists() or delete_from_duckdb:
+                raise RuntimeError(f"Conflicting offload partition for {session_id}")
+            return OffloadResult(
+                session_id=session_id, status="SKIPPED", reason="ALREADY_OFFLOADED", manifest_path=existing
+            )
+    if manifest_path.exists() and delete_from_duckdb:
+        raise RuntimeError("Refusing to overwrite an existing offload; resume via the verified prune CLI")
+    if manifest_path.exists():
         return OffloadResult(
             session_id=session_id,
             status="SKIPPED",
@@ -263,6 +275,15 @@ def offload_closed_session(
             row_count=row_count,
         )
 
+    from nse_quant.data_platform.bronze_parquet_reader import ensure_event_variants_union_view
+
+    # Freeze an old wildcard view before publishing a new partition.
+    current = conn.execute(
+        "SELECT sql FROM duckdb_views() WHERE schema_name='bronze' AND view_name='event_variants_unified'"
+    ).fetchone()
+    if not current or "*.parquet" in current[0]:
+        ensure_event_variants_union_view(conn, parquet_root=parquet_root)
+
     parquet_root.mkdir(parents=True, exist_ok=True)
     stage_parent = Path(tempfile.mkdtemp(prefix=f".offload_{session_id}_", dir=str(parquet_root.parent)))
     stage_part = stage_parent / "part"
@@ -290,7 +311,7 @@ def offload_closed_session(
                 COUNT(*)::BIGINT AS row_count,
                 MIN(ingest_sequence) AS min_seq,
                 MAX(ingest_sequence) AS max_seq
-            FROM read_parquet({q_glob}, union_by_name=true)
+            FROM read_parquet({q_glob}, hive_partitioning=false, union_by_name=true)
             """
         ).fetchone()
         pq_rows = int(pq_stats[0] or 0) if pq_stats else 0
@@ -331,6 +352,11 @@ def offload_closed_session(
 
         pruned = False
         if delete_from_duckdb:
+            from nse_quant.data_platform.bronze_parity import check_session_parity
+
+            if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
+                raise RuntimeError("Blocked unsafe compaction")
+            ensure_event_variants_union_view(conn, parquet_root=parquet_root, cutover_session=session_id)
             prune_stats = delete_session_rows_by_sequence_chunks(
                 conn,
                 session_id=session_id,
@@ -422,6 +448,19 @@ def _verify_archive_against_manifest(
     return True, "VERIFIED"
 
 
+def verify_archive_manifest(
+    archive_dir: Path,
+    *,
+    expected_names: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Check the archive with the writer's verifier, without creating or repairing it."""
+    if archive_dir.is_symlink():
+        return False, "INVALID_ARCHIVE_DIR"
+    return _verify_archive_against_manifest(
+        archive_dir / "segments.tar.gz", archive_dir / "archive_manifest.json", expected_names
+    )
+
+
 def _verify_offload_manifest(
     parquet_root: Path,
     session_id: str,
@@ -447,7 +486,11 @@ def _verify_offload_manifest(
     if len(matching) > 1:
         return False, "AMBIGUOUS_OFFLOAD_MANIFEST"
 
-    manifest_path, payload = matching[0]
+    return verify_manifest_files(*matching[0], require_pruned=require_pruned)
+
+
+def verify_manifest_files(manifest_path: Path, payload: dict[str, object], *, require_pruned: bool) -> tuple[bool, str]:
+    """Validate the exact snapshot selected by a unique session lookup."""
     if require_pruned and payload.get("duckdb_pruned") is not True:
         return False, "OFFLOAD_NOT_MARKED_PRUNED"
 
@@ -455,6 +498,7 @@ def _verify_offload_manifest(
     if not isinstance(files, list) or not files:
         return False, "MISSING_PARQUET_FILES_IN_MANIFEST"
 
+    seen: set[str] = set()
     for entry in files:
         if not isinstance(entry, dict):
             return False, "INVALID_PARQUET_ENTRY"
@@ -463,6 +507,9 @@ def _verify_offload_manifest(
         size = entry.get("bytes")
         if not isinstance(name, str) or Path(name).name != name or not isinstance(digest, str) or type(size) is not int:
             return False, "INVALID_PARQUET_ENTRY"
+        if name in seen or not name.endswith(".parquet") or any(c in name for c in "*?[]/\\:"):
+            return False, "INVALID_PARQUET_NAME"
+        seen.add(name)
         pq_path = manifest_path.parent / name
         if pq_path.is_symlink() or not pq_path.is_file():
             return False, "MISSING_PARQUET_FILE"
@@ -563,6 +610,12 @@ def archive_session_journals(
     ).fetchone()
     if remaining is None or int(remaining[0] or 0) != 0:
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="DUCKDB_NOT_FULLY_PRUNED")
+
+    if delete_originals:
+        from nse_quant.data_platform.bronze_parity import check_session_parity
+
+        if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
+            return ArchiveStats(session_id=session_id, status="SKIPPED", reason="UNSAFE_COMPACTION")
 
     if session_dir.is_symlink() or not session_dir.is_dir():
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_DIR")

@@ -1,3 +1,42 @@
+# Bronze routing and lifecycle
+
+## Offline refresh and acceptance
+
+Stop all owners and writers first. Back up the database and retain both the original
+journals and the Parquet tree. The refresh below changes only the persisted view.
+It never exports, prunes, archives, reconciles flags or deletes segments.
+
+```powershell
+$db = "data\medallion\medallion.duckdb"
+$pq = "data\medallion\bronze_parquet"
+uv run python scripts/offloads/offload_bronze_parquet.py --refresh-only --db-path $db --parquet-root $pq
+if ($LASTEXITCODE -ne 0) { throw "Refresh blocked. Investigate before retrying." }
+uv run python scripts/offloads/verify_silver_parity.py --db $db --parquet-root $pq --session-id c01e0e8d59bf4cac929504710c24364e
+if ($LASTEXITCODE -ne 0) { throw "Unsafe parity: retain all copies." }
+```
+
+Use the correct roots explicitly for detached databases. The view stores absolute paths;
+rebuild after moving the store. A prior view that can no longer bind must be investigated
+before rebuilding. Do not drop that view to bypass a failure.
+
+- Fully staged sessions stay on DuckDB. Cutover verifies that the recorded Parquet
+  files cover every live row, then switches the view before any delete chunk. An
+  interrupted prune stays on Parquet. A verified zero-live-row session is readable
+  even if its prune marker is stale; that does not authorize archive or unlink.
+- The same manifest snapshot determines both the exclusion list and explicit file
+  list. Directory labels do not replace stored sources. Unlisted files do not enter
+  the view. Hashing and multiset comparison can require substantial time, RAM and
+  DuckDB spill space. Use exclusive maintenance and immutable source files.
+- The parity CLI exits nonzero unless compaction_safe is true. It checks session-scoped
+  tick event sets, duplicate counts and the complete Bronze event/format/source multiset
+  against raw Parquet. After cutover this is not independent evidence of the originals:
+  retain pre-cutover evidence. No tick parity means no destructive tick workflow.
+  Historical candles require a separate acceptance contract.
+- Regenerate the lifecycle plan after refresh. Never use old parity reports or a
+  READY label alone to authorize deletion. The session CLI rechecks safety.
+
+## Existing operations
+
 1.  Replay:
 uv run python scripts\offloads\replay_pruned_silver_session.py `
   --session-id "ba7c61297ad049babaffeb75d6c3b01a" `
@@ -95,12 +134,12 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 foreach ($s in $sessions) {
-    $rawJson = uv run python $parityScript --db $stagedDb --session-id $s.id
+    $rawJson = uv run python $parityScript --db $stagedDb --parquet-root (Join-Path $dbDir "bronze_parquet") --session-id $s.id
     if ($LASTEXITCODE -ne 0) {
         throw "Post-swap parity check failed for session $($s.id)"
     }
-    $report = $rawJson | ConvertFrom-Json
-    if (-not $report.parity_ok -or [int]$report.silver_market_observations.rows -ne $s.expected) {
+    $report = ($rawJson -join "`n") | ConvertFrom-Json
+    if (-not $report.compaction_safe -or [int]$report.silver_market_observations.rows -ne $s.expected) {
         throw "Staged DB row/parity mismatch for $($s.id): got $($report.silver_market_observations.rows), expected $($s.expected)"
     }
 }
@@ -142,7 +181,7 @@ Write-Host "Compaction swap complete. Backup: $backupDir | Staging export retain
       --db data\medallion\medallion.duckdb `
       --session-id "8f4a8cde2c0e417b93d80352045c7452"
 
-    # Continue only when parity_ok is true and Silver has exactly 10,004,778 rows.
+    # Continue only when compaction_safe is true and Silver has exactly 10,004,778 rows.
     # This is the expected result for session 8f4a8cde2c0e417b93d80352045c7452.
 
     # 5c. Verify archive SHA-256 and exact segment/seal member set (read-only)

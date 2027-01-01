@@ -42,6 +42,15 @@ def _make_duckdb_with_bronze(tmp_path: Path) -> duckdb.DuckDBPyConnection:
             ("sess_other", "ev_5", 5, '{"px":104}'),
         ],
     )
+    conn.execute("""
+        ALTER TABLE bronze.event_variants ADD COLUMN capture_event_id VARCHAR;
+        UPDATE bronze.event_variants SET capture_event_id=event_id;
+        ALTER TABLE bronze.event_variants ADD COLUMN source VARCHAR DEFAULT 'kite_websocket';
+        ALTER TABLE bronze.event_variants ADD COLUMN payload_format VARCHAR DEFAULT 'kite_decoded_tick_json@1';
+        CREATE SCHEMA silver;
+        CREATE TABLE silver.market_observations AS
+        SELECT capture_session_id, capture_event_id FROM bronze.event_variants
+    """)
     return conn
 
 
@@ -124,11 +133,11 @@ def test_staged_offload_verifies_and_union_view_deduplicates(tmp_path: Path) -> 
     base_count = base_count_row[0]
     assert base_count == 5
 
-    # Unified view excludes sess_closed from live table and reads it from Parquet once.
+    # Fully staged sessions remain on DuckDB until explicit cutover.
     offloaded_ids = list_offloaded_session_ids(parquet_root)
     assert offloaded_ids == ["sess_closed"]
 
-    ensure_event_variants_union_view(conn, parquet_root=parquet_root)
+    assert ensure_event_variants_union_view(conn, parquet_root=parquet_root) == []
     rows = conn.execute("SELECT event_id FROM bronze.event_variants_unified ORDER BY ingest_sequence").fetchall()
     assert [r[0] for r in rows] == ["ev_1", "ev_2", "ev_3", "ev_4", "ev_5"]
 
@@ -236,7 +245,8 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
         }
 
     conn.execute(
-        "INSERT INTO bronze.event_variants VALUES (?, ?, ?, ?)",
+        "INSERT INTO bronze.event_variants (capture_session_id, event_id, ingest_sequence, payload) "
+        "VALUES (?, ?, ?, ?)",
         [session_id, "late-row", 10, '{"px":105}'],
     )
     blocked = archive_session_journals(
@@ -252,6 +262,7 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
     assert (session_dir / "segment-000001.jsonl").exists()
 
     conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
+    ensure_event_variants_union_view(conn, parquet_root=parquet_root)
     (session_dir / "segment-000001.jsonl").unlink()
     deleted = archive_session_journals(
         session_id=session_id,

@@ -5,9 +5,11 @@ from pathlib import Path
 
 import duckdb
 
+from nse_quant.data_platform.bronze_parity import check_session_parity
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     delete_session_rows_by_sequence_chunks,
+    is_session_sealed,
     offload_closed_session,
     update_offload_prune_status,
     verify_offload_manifest,
@@ -19,9 +21,10 @@ from nse_quant.data_platform.json_codec import dumps_pretty
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Offload sealed Bronze capture sessions to Hive-partitioned Parquet.")
     parser.add_argument("--db-path", type=Path, required=True, help="Path to medallion.duckdb")
-    parser.add_argument("--journals-dir", type=Path, required=True, help="Capture journals root")
+    parser.add_argument("--journals-dir", type=Path, help="Capture journals root")
     parser.add_argument("--parquet-root", type=Path, required=True, help="Bronze Parquet root")
-    parser.add_argument("--session-id", required=True, help="Target session_id to offload")
+    parser.add_argument("--session-id", help="Target session_id to offload")
+    parser.add_argument("--refresh-only", action="store_true", help="Only rebuild the verified unified view")
     parser.add_argument("--source", default="kite", help="Partition source label")
     parser.add_argument("--session-date", default="unknown", help="Partition session_date (YYYY-MM-DD)")
     parser.add_argument("--active-session-id", default=None, help="Guard against active owner session")
@@ -55,14 +58,31 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Unlink source segment-*.jsonl* files after archive verification passes",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.refresh_only:
+        if any((args.session_id, args.prune, args.dry_run, args.archive_journals, args.delete_archived_segments)):
+            parser.error("--refresh-only cannot be combined with session operations")
+    elif not args.session_id or not args.journals_dir:
+        parser.error("--session-id and --journals-dir are required for session operations")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if not args.db_path.is_file():
+        raise FileNotFoundError(args.db_path)
+    if args.refresh_only:
+        with duckdb.connect(str(args.db_path)) as conn:
+            routed = ensure_event_variants_union_view(conn, parquet_root=args.parquet_root)
+        print(dumps_pretty({"status": "VIEW_REFRESHED", "parquet_sessions": routed}))
+        return 0
     if args.delete_archived_segments and not args.archive_journals:
         raise ValueError("--delete-archived-segments requires --archive-journals")
     session_dir = args.journals_dir / args.session_id
+    if args.prune or args.delete_archived_segments:
+        sealed, reason = is_session_sealed(session_dir, active_session_id=args.active_session_id)
+        if not sealed or session_dir.is_symlink() or (session_dir / "session_final.json").is_symlink():
+            raise RuntimeError(f"Refusing unsafe session: {reason}")
 
     conn = duckdb.connect(str(args.db_path))
     try:
@@ -94,6 +114,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             if not manifest_verified:
                 raise RuntimeError(f"Refusing to prune session {args.session_id}: {manifest_reason}")
+            parity = check_session_parity(conn, args.session_id, args.parquet_root)
+            if parity["compaction_safe"] is not True:
+                raise RuntimeError("Blocked unsafe compaction; inspect parity before pruning")
+            routed = ensure_event_variants_union_view(
+                conn, parquet_root=args.parquet_root, cutover_session=args.session_id
+            )
+            payload["union_view_offloaded_session_count"] = len(routed)
             prune_stats = delete_session_rows_by_sequence_chunks(
                 conn,
                 session_id=args.session_id,
@@ -116,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             payload["prune"] = prune_payload
 
-        if args.create_union_view and not args.dry_run:
+        if args.create_union_view and not args.dry_run and not args.prune:
             offloaded_ids = ensure_event_variants_union_view(conn, parquet_root=args.parquet_root)
             payload["union_view_offloaded_session_count"] = len(offloaded_ids)
 
