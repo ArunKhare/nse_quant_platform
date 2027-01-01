@@ -12,6 +12,7 @@ import hashlib
 import logging
 import math
 import os
+import re
 import time
 from bisect import bisect_left
 from datetime import UTC, date, datetime
@@ -31,6 +32,7 @@ VERSION = "medallion-market-silver@3"
 COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
 _DEFAULT_MAX_ROWS = 10_000_000
+_DEFAULT_WRITE_THREADS = 2
 MAX_PAYLOAD = 1_048_576
 _INT64_MAX = (1 << 63) - 1
 _SILVER_WRITE_BATCH_ROWS = 100_000
@@ -62,6 +64,11 @@ _SILVER_WRITE_SCHEMA = pa.schema(
 )
 FETCH_CHUNK_SIZE = 50_000
 logger = logging.getLogger(__name__)
+_PLAIN_ASCII_JSON_RE = re.compile(r"\A[\x20-\x21\x23-\x5b\x5d-\x7e]*\Z")
+
+
+def _is_plain_ascii_json(value: str) -> bool:
+    return bool(_PLAIN_ASCII_JSON_RE.match(value))
 
 
 def _resolve_default_max_rows() -> int:
@@ -78,16 +85,26 @@ def _resolve_default_max_rows() -> int:
 MAX_ROWS = _resolve_default_max_rows()
 
 
+def _resolve_write_threads() -> int:
+    raw = os.getenv("MEDALLION_MARKET_SILVER_WRITE_THREADS", "").strip()
+    if not raw:
+        return _DEFAULT_WRITE_THREADS
+    try:
+        parsed = int(raw)
+        return parsed if parsed > 0 else _DEFAULT_WRITE_THREADS
+    except ValueError:
+        return _DEFAULT_WRITE_THREADS
+
+
+SILVER_WRITE_THREADS = _resolve_write_threads()
+
+
 def _sha(raw: bytes) -> str:
     return sha256_hex(raw)
 
 
 def _canonical(value: object) -> bytes:
     return json_codec.canonical_hash_bytes(value)
-
-
-def _is_plain_ascii_json(value: str) -> bool:
-    return value.isascii() and all(ord(char) >= 0x20 and char not in {'"', "\\"} for char in value)
 
 
 def _segment_for_record(
@@ -138,13 +155,14 @@ def _price(value: object) -> float | None:
 def _validate_canonical_ref(
     canonical_ref: str,
     token_str: str,
-    cache: dict[str, str],
-) -> None:
-    cached_token = cache.get(canonical_ref)
-    if cached_token is not None:
+    cache: dict[str, tuple[str, bytes | None]],
+) -> bytes | None:
+    cached = cache.get(canonical_ref)
+    if cached is not None:
+        cached_token, ref_ascii = cached
         if cached_token != token_str:
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
-        return
+        return ref_ascii
 
     parts = canonical_ref.split(":")
     valid_symbol = (
@@ -170,7 +188,10 @@ def _validate_canonical_ref(
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
         if not math.isfinite(strike) or strike <= 0:
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
-    cache[canonical_ref] = token_str
+
+    ref_ascii = canonical_ref.encode("ascii") if _is_plain_ascii_json(canonical_ref) else None
+    cache[canonical_ref] = (token_str, ref_ascii)
+    return ref_ascii
 
 
 def initialize_market_silver(conn: Any) -> None:
@@ -382,7 +403,6 @@ def normalize_kite_session(
     # batches: list[pa.RecordBatch] = []
     lineage_count = 0
     lineage_hasher = hashlib.sha256(b"[")
-    validated_canonical_refs: dict[str, str] = {}
     event_id_prefix = (
         b'["' + _EVENT_ID_SOURCE_BYTES + b'","' + capture_session_id.encode("ascii") + b'","'
         if _is_plain_ascii_json(capture_session_id)
@@ -398,6 +418,29 @@ def normalize_kite_session(
     }
     profile_sampled_rows = 0
     next_validation_progress = validation_started + 10.0
+    validated_canonical_refs: dict[str, tuple[str, bytes | None]] = {}
+    last_ts_str: str | None = None
+    last_ts_dt: datetime | None = None
+    (
+        col_event_id,
+        col_envelope_hash,
+        col_payload_hash,
+        col_session_id,
+        col_record_id,
+        col_token,
+        col_instrument_ref,
+        col_exchange_ts,
+        col_received_at,
+        col_last_price,
+        col_open_price,
+        col_high_price,
+        col_low_price,
+        col_close_price,
+        col_volume,
+        col_oi,
+        col_source_payload,
+        col_source_revision,
+    ) = (col.append for col in columns)
     try:
         for processed_count, (
             event_id,
@@ -503,15 +546,29 @@ def normalize_kite_session(
                 raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
             token_str = str(token)
             canonical_ref = None if instrument_ref == token_str else instrument_ref
+            canonical_ref_b: bytes | None = None
             if canonical_ref is not None:
-                _validate_canonical_ref(canonical_ref, token_str, validated_canonical_refs)
+                canonical_ref_b = _validate_canonical_ref(canonical_ref, token_str, validated_canonical_refs)
             elif instrument_ref != token_str:
                 raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_MISSING")
 
             receipt = _aware(received)
             if receipt is None:
                 raise ValueError("MEDALLION_MARKET_SILVER_RECEIPT_CLOCK_INVALID")
-            event_clock = _aware(tick.get("exchange_timestamp")) or _aware(exchange)
+            raw_exchange_ts = tick.get("exchange_timestamp")
+            if type(raw_exchange_ts) is str:
+                if raw_exchange_ts == last_ts_str:
+                    event_clock = last_ts_dt
+                else:
+                    event_clock = _aware(raw_exchange_ts)
+                    if event_clock is not None:
+                        last_ts_str = raw_exchange_ts
+                        last_ts_dt = event_clock
+            else:
+                event_clock = _aware(raw_exchange_ts)
+            if event_clock is None:
+                event_clock = _aware(exchange)
+
             last = _price(tick.get("last_price"))
             ohlc = tick.get("ohlc")
             if ohlc is not None and not isinstance(ohlc, dict):
@@ -531,13 +588,7 @@ def normalize_kite_session(
             if oi is not None and (type(oi) is not int or not 0 <= oi <= _INT64_MAX):
                 raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
 
-            if not (isinstance(event_id, str) and _is_plain_ascii_json(event_id)):
-                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
-            if not (isinstance(envelope_hash, str) and _is_plain_ascii_json(envelope_hash)):
-                raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
-            if not (isinstance(payload_hash, str) and _is_plain_ascii_json(payload_hash)):
-                raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
-
+            # event_id, envelope_hash, and payload_hash already matched _sha(...) hex digests above
             event_id_b = event_id.encode("ascii")
             envelope_hash_b = envelope_hash.encode("ascii")
             payload_hash_b = payload_hash.encode("ascii")
@@ -546,7 +597,7 @@ def normalize_kite_session(
                 revision = _sha(
                     _V2_REVISION_PREFIX + event_id_b + b'","' + envelope_hash_b + b'","' + payload_hash_b + b'"]'
                 )
-            elif _is_plain_ascii_json(canonical_ref):
+            elif canonical_ref_b is not None:
                 revision = _sha(
                     _V3_REVISION_PREFIX
                     + event_id_b
@@ -555,7 +606,7 @@ def normalize_kite_session(
                     + b'","'
                     + payload_hash_b
                     + b'","'
-                    + canonical_ref.encode("ascii")
+                    + canonical_ref_b
                     + b'"]'
                 )
             else:
@@ -574,28 +625,24 @@ def normalize_kite_session(
             )
             lineage_count += 1
 
-            row_values = (
-                event_id,
-                envelope_hash,
-                payload_hash,
-                capture_session_id,
-                record_id,
-                token,
-                canonical_ref,
-                event_clock,
-                receipt,
-                last,
-                open_price,
-                high_price,
-                low_price,
-                close_price,
-                volume,
-                oi,
-                payload,
-                revision,
-            )
-            for col, item in zip(columns, row_values, strict=True):
-                col.append(item)
+            col_event_id(event_id)
+            col_envelope_hash(envelope_hash)
+            col_payload_hash(payload_hash)
+            col_session_id(capture_session_id)
+            col_record_id(record_id)
+            col_token(token)
+            col_instrument_ref(canonical_ref)
+            col_exchange_ts(event_clock)
+            col_received_at(receipt)
+            col_last_price(last)
+            col_open_price(open_price)
+            col_high_price(high_price)
+            col_low_price(low_price)
+            col_close_price(close_price)
+            col_volume(volume)
+            col_oi(oi)
+            col_source_payload(payload)
+            col_source_revision(revision)
             if len(columns[0]) >= _SILVER_WRITE_BATCH_ROWS:
                 _stage_arrow_batch(_flush_columnar_batch(columns))
 
@@ -680,107 +727,118 @@ def normalize_kite_session(
                     capture_session_id,
                     lineage_count,
                 )
-                conn.execute("BEGIN TRANSACTION")
+                conn.execute("SET preserve_insertion_order = false")
+                conn.execute(f"SET threads = {SILVER_WRITE_THREADS}")
                 try:
-                    intra_row = conn.execute(
-                        f"""
-                        SELECT count(*), count(DISTINCT capture_event_id)
-                        FROM (
-                            SELECT DISTINCT
-                                capture_event_id,
-                                envelope_hash,
-                                payload_hash,
-                                source_revision,
-                                instrument_ref
-                            FROM "{temp_table}"
-                        )
-                        """
-                    ).fetchone()
-                    if intra_row is None:
-                        raise RuntimeError("MEDALLION_MARKET_SILVER_CONFLICT_CHECK_FAILED")
-                    distinct_tuples, distinct_events = map(int, intra_row)
-                    if distinct_tuples != distinct_events:
-                        logger.error(
-                            "Silver intra-batch immutable conflict session=%s distinct_tuples=%d distinct_events=%d",
+                    conn.execute("BEGIN TRANSACTION")
+                    try:
+                        intra_row = conn.execute(
+                            f"""
+                            SELECT count(*), count(DISTINCT capture_event_id)
+                            FROM (
+                                SELECT DISTINCT
+                                    capture_event_id,
+                                    envelope_hash,
+                                    payload_hash,
+                                    source_revision,
+                                    instrument_ref
+                                FROM "{temp_table}"
+                            )
+                            """
+                        ).fetchone()
+                        if intra_row is None:
+                            raise RuntimeError("MEDALLION_MARKET_SILVER_CONFLICT_CHECK_FAILED")
+                        distinct_tuples, distinct_events = map(int, intra_row)
+                        if distinct_tuples != distinct_events:
+                            logger.error(
+                                "Silver intra-batch immutable conflict session=%s"
+                                " distinct_tuples=%d distinct_events=%d",
+                                capture_session_id,
+                                distinct_tuples,
+                                distinct_events,
+                            )
+                            raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
+
+                        conflict_row = conn.execute(
+                            f"""
+                            SELECT
+                                count(*) FILTER (
+                                    WHERE target.capture_event_id IS NOT NULL
+                                      AND (
+                                          target.envelope_hash IS DISTINCT FROM stage.envelope_hash
+                                          OR target.payload_hash IS DISTINCT FROM stage.payload_hash
+                                          OR target.source_revision IS DISTINCT FROM stage.source_revision
+                                          OR target.instrument_ref IS DISTINCT FROM stage.instrument_ref
+                                      )
+                                ),
+                                count(DISTINCT target.capture_event_id)
+                            FROM "{temp_table}" AS stage
+                            LEFT JOIN "silver"."market_observations" AS target
+                                ON target.capture_event_id = stage.capture_event_id
+                            """
+                        ).fetchone()
+                        if conflict_row is None:
+                            raise RuntimeError("MEDALLION_MARKET_SILVER_CONFLICT_CHECK_FAILED")
+                        conflict_count, existing_count = map(int, conflict_row)
+                        if conflict_count:
+                            logger.error(
+                                "Silver immutable conflict against existing target session=%s conflicts=%d",
+                                capture_session_id,
+                                conflict_count,
+                            )
+                            raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
+
+                        inserted_count = distinct_events - existing_count
+                        inserted_at = datetime.now(UTC)
+                        logger.info(
+                            "Silver normalization stage started stage=silver_bulk_insert session=%s rows=%d "
+                            "inserted=%d existing=%d",
                             capture_session_id,
-                            distinct_tuples,
                             distinct_events,
+                            inserted_count,
+                            existing_count,
                         )
-                        raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
-
-                    conflict_row = conn.execute(
-                        f"""
-                        SELECT
-                            count(*) FILTER (
-                                WHERE target.capture_event_id IS NOT NULL
-                                  AND (
-                                      target.envelope_hash IS DISTINCT FROM stage.envelope_hash
-                                      OR target.payload_hash IS DISTINCT FROM stage.payload_hash
-                                      OR target.source_revision IS DISTINCT FROM stage.source_revision
-                                      OR target.instrument_ref IS DISTINCT FROM stage.instrument_ref
-                                  )
-                            ),
-                            count(DISTINCT target.capture_event_id)
-                        FROM "{temp_table}" AS stage
-                        LEFT JOIN "silver"."market_observations" AS target
-                            ON target.capture_event_id = stage.capture_event_id
-                        """
-                    ).fetchone()
-                    if conflict_row is None:
-                        raise RuntimeError("MEDALLION_MARKET_SILVER_CONFLICT_CHECK_FAILED")
-                    conflict_count, existing_count = map(int, conflict_row)
-                    if conflict_count:
-                        logger.error(
-                            "Silver immutable conflict against existing target session=%s conflicts=%d",
-                            capture_session_id,
-                            conflict_count,
+                        conn.execute(
+                            f"""
+                            INSERT INTO "silver"."market_observations" (
+                                capture_event_id, envelope_hash, payload_hash, capture_session_id,
+                                source_record_id, instrument_token, instrument_ref, exchange_ts, received_at,
+                                last_price, open_price, high_price, low_price, close_price, volume, oi,
+                                source_payload, source_revision, normalized_at, source_observation_id,
+                                revision_id, recorded_at, job_id, publication_asserted,
+                                decision_eligibility_asserted
+                            )
+                            SELECT
+                                stage.capture_event_id, stage.envelope_hash, stage.payload_hash,
+                                stage.capture_session_id, stage.source_record_id, stage.instrument_token,
+                                stage.instrument_ref, stage.exchange_ts, stage.received_at,
+                                stage.last_price, stage.open_price, stage.high_price, stage.low_price,
+                                stage.close_price, stage.volume, stage.oi, stage.source_payload,
+                                stage.source_revision, ?, stage.capture_event_id,
+                                stage.source_revision, ?, ?, FALSE, FALSE
+                            FROM (
+                                SELECT *
+                                FROM "{temp_table}"
+                                QUALIFY row_number() OVER (
+                                    PARTITION BY capture_event_id
+                                    ORDER BY source_record_id
+                                ) = 1
+                            ) AS stage
+                            WHERE NOT EXISTS (
+                                SELECT 1 FROM "silver"."market_observations" AS target
+                                WHERE target.capture_event_id = stage.capture_event_id
+                            )
+                            """,
+                            [inserted_at, inserted_at, job],
                         )
-                        raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
-
-                    inserted_count = distinct_events - existing_count
-                    inserted_at = datetime.now(UTC)
-                    logger.info(
-                        "Silver normalization stage started stage=silver_bulk_insert session=%s rows=%d "
-                        "inserted=%d existing=%d",
-                        capture_session_id,
-                        distinct_events,
-                        inserted_count,
-                        existing_count,
-                    )
-                    conn.execute(
-                        f"""
-                        INSERT INTO "silver"."market_observations" (
-                            capture_event_id, envelope_hash, payload_hash, capture_session_id,
-                            source_record_id, instrument_token, instrument_ref, exchange_ts, received_at,
-                            last_price, open_price, high_price, low_price, close_price, volume, oi,
-                            source_payload, source_revision, normalized_at, source_observation_id,
-                            revision_id, recorded_at, job_id, publication_asserted,
-                            decision_eligibility_asserted
-                        )
-                        SELECT
-                            stage.capture_event_id, stage.envelope_hash, stage.payload_hash,
-                            stage.capture_session_id, stage.source_record_id, stage.instrument_token,
-                            stage.instrument_ref, stage.exchange_ts, stage.received_at,
-                            stage.last_price, stage.open_price, stage.high_price, stage.low_price,
-                            stage.close_price, stage.volume, stage.oi, stage.source_payload,
-                            stage.source_revision, ?, stage.capture_event_id,
-                            stage.source_revision, ?, ?, FALSE, FALSE
-                        FROM (
-                            SELECT *
-                            FROM "{temp_table}"
-                            QUALIFY row_number() OVER (PARTITION BY capture_event_id) = 1
-                        ) AS stage
-                        WHERE NOT EXISTS (
-                            SELECT 1 FROM "silver"."market_observations" AS target
-                            WHERE target.capture_event_id = stage.capture_event_id
-                        )
-                        """,
-                        [inserted_at, inserted_at, job],
-                    )
-                    conn.execute("COMMIT")
-                except BaseException:
-                    conn.execute("ROLLBACK")
-                    raise
+                        conn.execute("COMMIT")
+                    except BaseException:
+                        conn.execute("ROLLBACK")
+                        raise
+                finally:
+                    with contextlib.suppress(Exception):
+                        conn.execute("SET preserve_insertion_order = true")
+                        conn.execute("RESET threads")
                 logger.info(
                     "Silver normalization stage completed stage=silver_bulk_insert session=%s rows=%d "
                     "inserted=%d existing=%d",
