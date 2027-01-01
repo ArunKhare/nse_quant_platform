@@ -1,4 +1,5 @@
 """Run the diagnostic-only institutional regime walk-forward report from CSV."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,6 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform import json_codec
 from nse_quant.research.institutional_regime_calibration import (
     CalibrationObservation,
     build_institutional_regime_calibration_report,
@@ -17,9 +19,7 @@ from nse_quant.research.institutional_regime_calibration import (
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Build a diagnostic-only NIFTY regime threshold calibration report."
-    )
+    parser = argparse.ArgumentParser(description="Build a diagnostic-only NIFTY regime threshold calibration report.")
     parser.add_argument("--input", required=True, type=Path, help="Prepared daily calibration CSV.")
     parser.add_argument("--output", required=True, type=Path, help="Markdown report output path.")
     parser.add_argument("--source-manifest", type=Path, help="Optional JSON describing upstream data sources.")
@@ -36,9 +36,21 @@ def _parser() -> argparse.ArgumentParser:
 
 def _load_rows(path: Path) -> list[CalibrationObservation]:
     required = {
-        "session", "ivp", "iv30_minus_iv90", "rr25", "adx14", "plus_di14",
-        "minus_di14", "er20", "chop14", "atr14", "atr_percentile",
-        "bandwidth_percentile", "range_position", "change20", "sma20_slope",
+        "session",
+        "ivp",
+        "iv30_minus_iv90",
+        "rr25",
+        "adx14",
+        "plus_di14",
+        "minus_di14",
+        "er20",
+        "chop14",
+        "atr14",
+        "atr_percentile",
+        "bandwidth_percentile",
+        "range_position",
+        "change20",
+        "sma20_slope",
         "realized_variance",
     }
     rows: list[CalibrationObservation] = []
@@ -114,15 +126,13 @@ def main() -> int:
             raise FileNotFoundError(args.benchmark_closes)
         benchmark_closes = _load_benchmark_closes(args.benchmark_closes)
         manifest["benchmark_closes_file"] = args.benchmark_closes.name
-        manifest["benchmark_closes_sha256"] = hashlib.sha256(
-            args.benchmark_closes.read_bytes()
-        ).hexdigest()
+        manifest["benchmark_closes_sha256"] = hashlib.sha256(args.benchmark_closes.read_bytes()).hexdigest()
         manifest["benchmark_closes_rows"] = len(benchmark_closes)
 
     report = build_institutional_regime_calibration_report(
         rows,
         source_manifest={
-            key: json.dumps(value, sort_keys=True) if isinstance(value, (dict, list)) else str(value)
+            key: json_codec.dumps_pretty(value, indent=None) if isinstance(value, (dict, list)) else str(value)
             for key, value in manifest.items()
         },
         training_sessions=args.training_sessions,
@@ -133,7 +143,7 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(render_calibration_report_markdown(report), encoding="utf-8")
     json_path = args.output.with_suffix(".json")
-    json_path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    json_path.write_text(json_codec.dumps_pretty(report), encoding="utf-8")
     print(f"status={report['status']}")
     print(f"markdown_report={args.output}")
     print(f"json_report={json_path}")

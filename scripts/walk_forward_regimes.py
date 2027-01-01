@@ -8,6 +8,7 @@ from datetime import date
 from typing import Any
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.research.regime_policy import select_regime_policy
 from nse_quant.research.regime_risk_policy import (
@@ -233,11 +234,7 @@ def main() -> int:
             }
 
             store.save_regime_policy(
-                policy_id=(
-                    f"{args.symbol}:"
-                    f"{result.fold.test_start.isoformat()}:"
-                    f"{result.fold.test_end.isoformat()}"
-                ),
+                policy_id=(f"{args.symbol}:{result.fold.test_start.isoformat()}:{result.fold.test_end.isoformat()}"),
                 symbol=args.symbol,
                 train_start=result.fold.train_start,
                 train_end=result.fold.train_end,
@@ -250,7 +247,7 @@ def main() -> int:
         summary = summarize_fold_results(results)
 
         print("\nWalk-forward summary")
-        print(json.dumps(summary, indent=2, default=str))
+        print(json_codec.dumps_pretty(summary, sort_keys=False, default=str))
     finally:
         store.close()
 

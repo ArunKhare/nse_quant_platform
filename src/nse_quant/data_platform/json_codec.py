@@ -236,15 +236,17 @@ def dumps_pretty(
     obj: Any,
     *,
     sort_keys: bool = True,
-    indent: int = 2,
+    indent: int | None = 2,
     default: Any = None,
+    allow_nan: bool = True,
 ) -> str:
-    """Pretty-print JSON for CLI output with deterministic key ordering."""
+    """Render stdlib-compatible reports; indent=None keeps single-line spacing."""
     return json.dumps(
         obj,
         indent=indent,
         sort_keys=sort_keys,
         default=default,
+        allow_nan=allow_nan,
     )
 
 

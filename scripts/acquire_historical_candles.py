@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.historical_acquisition import acquire_historical_candles
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
@@ -46,7 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         end=_parse_exchange_datetime(args.to_exclusive),
         checkpoint_path=args.checkpoint,
     )
-    print(json.dumps(result, sort_keys=True, default=str))
+    print(json_codec.dumps_pretty(result, indent=None, default=str))
     return 0
 
 

@@ -14,6 +14,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.research_gold_iv_surface import (
     build_research_gold_iv_surface_frame,
 )
@@ -66,11 +67,13 @@ def _attach_lineage(
     revisions_by_ts = (
         frame.assign(ts=pd.to_datetime(frame["ts"], utc=True))
         .groupby("ts", sort=True)["silver_revision_id"]
-        .agg(lambda values: json.dumps(sorted(set(str(value) for value in values))))
+        .agg(
+            lambda values: json_codec.dumps_pretty(
+                sorted(set(str(value) for value in values)), sort_keys=False, indent=None
+            )
+        )
     )
-    result["silver_revision_ids"] = result["ts"].map(
-        lambda value: revisions_by_ts.get(pd.Timestamp(value), "[]")
-    )
+    result["silver_revision_ids"] = result["ts"].map(lambda value: revisions_by_ts.get(pd.Timestamp(value), "[]"))
     return result
 
 
@@ -80,19 +83,13 @@ def _attach_daily_lineage(daily_report: pd.DataFrame, snapshot_report: pd.DataFr
     lineage["trade_date"] = pd.to_datetime(lineage["trade_date"]).dt.date
     records = []
     for trade_date, rows in lineage.groupby("trade_date", sort=True):
-        revisions = sorted(
-            {
-                revision
-                for encoded in rows["silver_revision_ids"]
-                for revision in json.loads(encoded)
-            }
-        )
+        revisions = sorted({revision for encoded in rows["silver_revision_ids"] for revision in json.loads(encoded)})
         records.append(
             {
                 "trade_date": trade_date,
                 "source_artifact_id": rows["source_artifact_id"].iloc[0],
                 "source_artifact_sha256": rows["source_artifact_sha256"].iloc[0],
-                "silver_revision_ids": json.dumps(revisions),
+                "silver_revision_ids": json_codec.dumps_pretty(revisions, sort_keys=False, indent=None),
             }
         )
     if not records:

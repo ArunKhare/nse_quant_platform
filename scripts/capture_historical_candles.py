@@ -7,7 +7,6 @@ or DuckDBStore tables; the Medallion capture consumer owns Bronze-to-Silver inge
 from __future__ import annotations
 
 import argparse
-import json
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, time, timedelta
@@ -16,6 +15,7 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
@@ -182,7 +182,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         start=_exchange_datetime(args.from_dt),
         end=_exchange_datetime(args.to_dt, end_of_day=True),
     )
-    print(json.dumps(results, sort_keys=True, default=str))
+    print(json_codec.dumps_pretty(results, indent=None, default=str))
     return 0
 
 

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 from datetime import datetime
 from pathlib import Path
 
 from nse_quant.analytics.decision_analytics import DecisionAnalyticsRepository
+from nse_quant.data_platform import json_codec
 from nse_quant.persistence.store_factory import open_decisions_store
 
 
@@ -58,7 +58,7 @@ def main() -> int:
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(
-            json.dumps(report, indent=2, default=str),
+            json_codec.dumps_pretty(report, sort_keys=False, default=str),
             encoding="utf-8",
         )
 

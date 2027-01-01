@@ -1,4 +1,5 @@
 """Emit a read-only Medallion research-readiness preflight JSON report."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,6 +10,7 @@ from pathlib import Path
 import duckdb
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.research.medallion_research_readiness import build_research_preflight_report
 
 
@@ -22,22 +24,25 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--instrument-token", type=int)
     parser.add_argument("--settings", type=Path)
     parser.add_argument(
-        "--decisions-db", type=Path,
+        "--decisions-db",
+        type=Path,
         help="Existing decisions.duckdb, opened read-only",
     )
     parser.add_argument(
-        "--backtest-artifact-dir", type=Path,
+        "--backtest-artifact-dir",
+        type=Path,
         help="Existing BacktestEngine.save run directory",
     )
     parser.add_argument(
-        "--experiment-definition-json", type=Path,
+        "--experiment-definition-json",
+        type=Path,
         help=(
-            "Optional immutable experiment artifact JSON object with experiment_id, "
-            "strategy_version_id and definition"
+            "Optional immutable experiment artifact JSON object with experiment_id, strategy_version_id and definition"
         ),
     )
     parser.add_argument(
-        "--cost-schedule-csv", type=Path,
+        "--cost-schedule-csv",
+        type=Path,
         help="Optional effective-dated, source-attributed rates for read-only audit against saved leg fills",
     )
     parser.add_argument("--output", type=Path)
@@ -108,7 +113,7 @@ def main() -> int:
         if decisions_conn is not None:
             decisions_conn.close()
 
-    rendered = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
+    rendered = json_codec.dumps_pretty(report, allow_nan=False)
     if args.output is None:
         print(rendered)
     else:
@@ -119,7 +124,13 @@ def main() -> int:
         temporary = output.with_suffix(output.suffix + ".tmp")
         temporary.write_text(rendered + "\n", encoding="utf-8")
         temporary.replace(output)
-        print(json.dumps({"report_path": str(output), "research_execution_permitted": False}))
+        print(
+            json_codec.dumps_pretty(
+                {"report_path": str(output), "research_execution_permitted": False},
+                sort_keys=False,
+                indent=None,
+            )
+        )
     return 0
 
 

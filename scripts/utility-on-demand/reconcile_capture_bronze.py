@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
 
 
@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
             "reason": str(exc)[:512],
             "decision_eligibility_asserted": False,
         }
-    print(json.dumps(result, indent=2, sort_keys=True))
+    print(json_codec.dumps_pretty(result))
     return 0 if result.get("status") == "PASS" else 2
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.market_data.replay_provider import (
     ReplayExhaustedError,
@@ -133,7 +134,7 @@ def main() -> int:
         print(f"cycles={cycle_count}")
         print(f"closed_trades={closed_trades}")
         print(f"open_positions={open_trades}")
-        print("status_counts=" + json.dumps(status_counts, indent=2))
+        print("status_counts=" + json_codec.dumps_pretty(status_counts, sort_keys=False))
     finally:
         store.close()
 

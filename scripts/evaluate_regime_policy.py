@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.research.regime_policy_evaluation import evaluate_regime_policy, export_evaluation
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=("Evaluate the configured regime policy for a strategy")
-    )
+    parser = argparse.ArgumentParser(description=("Evaluate the configured regime policy for a strategy"))
 
     parser.add_argument("--symbol", default="NIFTY")
     parser.add_argument(
@@ -56,7 +54,7 @@ def main() -> int:
             min_trades_per_regime=args.min_trades_per_regime,
         )
 
-        print(json.dumps(evaluation.__dict__, indent=2, default=str))
+        print(json_codec.dumps_pretty(evaluation.__dict__, sort_keys=False, default=str))
 
         if args.export:
             export_evaluation(

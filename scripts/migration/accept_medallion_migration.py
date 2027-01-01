@@ -5,6 +5,7 @@ JSON reports, confirms source immutability, reconciles Silver/Gold and native
 IV30 replay/lineage evidence, then performs an isolated backup/restore rehearsal.
 It never mutates a source or the active Medallion database.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -17,7 +18,7 @@ from typing import Any
 
 import duckdb
 
-from nse_quant.data_platform import native_surface_recording
+from nse_quant.data_platform import json_codec, native_surface_recording
 from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED
 
 
@@ -85,10 +86,7 @@ def _assert_inventory_reconciliation_consistent(
     if not required.issubset(declared_required):
         raise ValueError("MD2_DEFAULT_SOURCE_FAMILY_SCOPE_REQUIRED")
 
-    entries = {
-        str(item["family"]): item
-        for item in inventory["databases_and_roots"]
-    }
+    entries = {str(item["family"]): item for item in inventory["databases_and_roots"]}
 
     def inspected_file(family: str) -> dict[str, Any]:
         item = entries.get(family)
@@ -159,8 +157,7 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
     option_analytics = report.get("option_stream_silver_gold")
     native = report.get("native_iv30")
     if not all(
-        isinstance(item, dict) and item.get("status") == "PASS"
-        for item in (option_bronze, option_analytics, native)
+        isinstance(item, dict) and item.get("status") == "PASS" for item in (option_bronze, option_analytics, native)
     ):
         raise ValueError("MD2_REQUIRED_RECONCILIATION_FAMILY_MISSING_OR_FAILED")
 
@@ -217,29 +214,21 @@ def _validate_database(path: Path, expected_tables: list[dict[str, Any]]) -> int
             "FROM information_schema.tables "
             "WHERE table_catalog=current_database() ORDER BY table_schema, table_name"
         ).fetchall()
-        expected_identity = [
-            (str(row["schema"]), str(row["table"]), str(row["type"]))
-            for row in expected_tables
-        ]
+        expected_identity = [(str(row["schema"]), str(row["table"]), str(row["type"])) for row in expected_tables]
         if actual != expected_identity:
             raise ValueError(f"RESTORED_DATABASE_SCHEMA_MISMATCH:{path}")
         for row in expected_tables:
             schema = '"' + str(row["schema"]).replace('"', '""') + '"'
             table = '"' + str(row["table"]).replace('"', '""') + '"'
-            count_row = conn.execute(
-                f"SELECT count(*) FROM {schema}.{table}"
-            ).fetchone()
+            count_row = conn.execute(f"SELECT count(*) FROM {schema}.{table}").fetchone()
             if count_row is None or count_row[0] != row["row_count"]:
-                raise ValueError(
-                    f"RESTORED_DATABASE_ROW_COUNT_MISMATCH:{row['schema']}.{row['table']}"
-                )
+                raise ValueError(f"RESTORED_DATABASE_ROW_COUNT_MISMATCH:{row['schema']}.{row['table']}")
         surface_table = conn.execute(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema='silver' AND table_name='s2_surface_variants'"
         ).fetchone()
         bronze_table = conn.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema='bronze' AND table_name='event_variants'"
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze' AND table_name='event_variants'"
         ).fetchone()
         if surface_table is None or bronze_table is None:
             raise ValueError("RESTORED_NATIVE_SURFACE_CATALOG_UNAVAILABLE")
@@ -347,12 +336,8 @@ def accept(
     restore_root: Path,
     output_path: Path,
 ) -> dict[str, Any]:
-    inventory = _load_report(
-        inventory_path, schema_version="medallion-source-inventory@1"
-    )
-    reconciliation = _load_report(
-        reconciliation_path, schema_version="medallion-source-family-reconciliation@1"
-    )
+    inventory = _load_report(inventory_path, schema_version="medallion-source-inventory@1")
+    reconciliation = _load_report(reconciliation_path, schema_version="medallion-source-family-reconciliation@1")
     if inventory.get("source_scope_complete") is not True:
         raise ValueError("MD2_SOURCE_INVENTORY_INCOMPLETE")
     if not set(DEFAULT_REQUIRED).issubset(set(inventory.get("required_families", []))):
@@ -416,19 +401,11 @@ def accept(
     ]
     if len(family_dirs) != len(set(family_dirs)):
         raise ValueError("MD2_RECOVERY_FAMILY_DIRECTORY_COLLISION")
-    recovery = [
-        _copy_verified(entry, roots[0], roots[1])
-        for entry in entries
-        if entry.get("status") == "INSPECTED"
-    ]
+    recovery = [_copy_verified(entry, roots[0], roots[1]) for entry in entries if entry.get("status") == "INSPECTED"]
     if not recovery:
         raise ValueError("MD2_RECOVERY_NO_SOURCES_VERIFIED")
-    expected_native_replays = reconciliation["native_iv30"].get(
-        "source_surface_record_count"
-    )
-    actual_native_replays = sum(
-        int(item["native_surface_replay_count"]) for item in recovery
-    )
+    expected_native_replays = reconciliation["native_iv30"].get("source_surface_record_count")
+    actual_native_replays = sum(int(item["native_surface_replay_count"]) for item in recovery)
     if (
         not isinstance(expected_native_replays, int)
         or expected_native_replays < 0
@@ -444,10 +421,7 @@ def accept(
         "gates": {
             "MD2-03": {
                 "status": "PASS",
-                "detail": (
-                    "Complete, hashed, quiescent source inventory; source hashes "
-                    "rechecked during recovery."
-                ),
+                "detail": ("Complete, hashed, quiescent source inventory; source hashes rechecked during recovery."),
             },
             "MD2-04": {
                 "status": "PASS",
@@ -478,7 +452,7 @@ def accept(
     report["report_sha256"] = _json_digest(report)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
-    temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    temporary.write_text(json_codec.dumps_pretty(report) + "\n", encoding="utf-8")
     temporary.replace(output)
     return report
 
@@ -501,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (OSError, ValueError, duckdb.Error) as exc:
         parser.exit(2, f"MD2_ACCEPTANCE_FAILED:{exc}\n")
-    print(json.dumps(report, sort_keys=True))
+    print(json_codec.dumps_pretty(report, indent=None))
     return 0
 
 

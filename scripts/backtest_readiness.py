@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.research.backtest_readiness import evaluate_backtest_readiness, write_report
 
 
@@ -48,7 +48,7 @@ def main() -> int:
     output_path = Path(args.output)
     write_report(report, output_path)
 
-    print(json.dumps(report.__dict__, indent=2))
+    print(json_codec.dumps_pretty(report.__dict__, sort_keys=False))
     print(f"Report written: {output_path}")
 
     return 0 if report.ready else 2

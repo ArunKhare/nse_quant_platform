@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import duckdb
 
 from nse_quant.core.settings import get_settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.medallion_mtf_policy_review import build_mtf_policy_review
 
 
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
             as_of=args.as_of or datetime.now(UTC),
         )
 
-    rendered = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
+    rendered = json_codec.dumps_pretty(report, allow_nan=False)
     if output is None:
         print(rendered)
     else:
@@ -70,7 +70,13 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("MTF policy review temporary output must not be a symlink")
         temporary.write_text(rendered + "\n", encoding="utf-8")
         temporary.replace(output)
-        print(json.dumps({"report_path": str(output), "report_sha256": report["report_sha256"]}))
+        print(
+            json_codec.dumps_pretty(
+                {"report_path": str(output), "report_sha256": report["report_sha256"]},
+                sort_keys=False,
+                indent=None,
+            )
+        )
     return 0
 
 

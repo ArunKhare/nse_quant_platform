@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from nse_quant.data_platform import json_codec
 from nse_quant.research.oos_outcome_cohorts import (
     FILL_COLUMNS,
     LINEAGE_COLUMNS,
@@ -102,7 +103,7 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         for row in rows:
             writer.writerow(
                 {
-                    key: json.dumps(value, sort_keys=True) if isinstance(value, (dict, list)) else value
+                    key: json_codec.dumps_pretty(value, indent=None) if isinstance(value, (dict, list)) else value
                     for key, value in row.items()
                 }
             )
@@ -299,7 +300,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.manifest.with_suffix(args.manifest.suffix + ".tmp")
-    temporary.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.write_text(json_codec.dumps_pretty(manifest) + "\n", encoding="utf-8")
     temporary.replace(args.manifest)
     return manifest
 

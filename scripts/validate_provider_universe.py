@@ -3,13 +3,14 @@
 This is a read-only pre-session check. It does not start subscriptions, capture data,
 write Bronze, or grant decision/trading eligibility.
 """
+
 from __future__ import annotations
 
 import argparse
-import json
 from typing import Any
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 
@@ -83,7 +84,7 @@ def main() -> int:
             "decision_eligible": False,
             "trading_authority": False,
         }
-    print(json.dumps(result, sort_keys=True))
+    print(json_codec.dumps_pretty(result, indent=None))
     return 0 if result.get("status") == "PASS" else 1
 
 

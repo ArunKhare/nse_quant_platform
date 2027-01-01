@@ -16,9 +16,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
-import orjson
-
 from nse_quant.core.settings import Settings, load_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
 from nse_quant.data_platform.medallion_owner_run_report import (
     build_run_summary,
@@ -34,16 +33,15 @@ _PLAIN_LOG_RE = re.compile(
 
 
 def _dumps(payload: dict[str, Any], *, pretty: bool = False) -> str:
-    option = orjson.OPT_SORT_KEYS | (orjson.OPT_INDENT_2 if pretty else 0)
-    return orjson.dumps(payload, option=option).decode("utf-8")
+    return json_codec.dumps_str(payload, sort_keys=True, indent_2=pretty)
 
 
 def _line_to_jsonl(line: str, *, stream_name: str, pid: int) -> str:
     """Normalize a console line into a single-line JSONL record for file logs."""
     stripped = line.strip()
     if stripped.startswith("{") and stripped.endswith("}"):
-        with suppress(orjson.JSONDecodeError):
-            parsed = orjson.loads(stripped)
+        with suppress(json_codec.JSONDecodeError):
+            parsed = json_codec.loads(stripped)
             if isinstance(parsed, dict):
                 parsed.setdefault("timestamp", _utc_now())
                 parsed.setdefault("pid", pid)

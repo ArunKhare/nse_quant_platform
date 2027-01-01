@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
-
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.ops.market_data_writer_ownership import inspect_market_data_writer_ownership
 
 
@@ -15,7 +14,7 @@ def main() -> int:
         data_root=data_root,
         medallion_root=settings.medallion.root_path,
     )
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json_codec.dumps_pretty(report))
     return 0 if report["status"] == "PASS" else 2
 
 

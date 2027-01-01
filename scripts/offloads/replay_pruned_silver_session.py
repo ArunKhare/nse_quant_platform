@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import inspect
-import json
 import os
 import subprocess
 import sys
@@ -12,6 +11,7 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.medallion_market_silver import (
     MAX_ROWS,
     normalize_kite_session,
@@ -252,7 +252,7 @@ def main() -> int:
     finally:
         conn.close()
 
-    print(json.dumps(reports, indent=2, default=str))
+    print(json_codec.dumps_pretty(reports, sort_keys=False, default=str))
     return 0
 
 

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import json
 
 from nse_quant.core.settings import load_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.ops.redis_health import inspect_redis_process_health
 
 
@@ -27,15 +27,33 @@ def main() -> int:
     redis_settings = settings.redis
     url = (settings.redis_url or "").strip()
     if not redis_settings.enabled:
-        print(json.dumps({"health": "DISABLED", "reason": "redis.enabled_is_false"}))
+        print(
+            json_codec.dumps_pretty(
+                {"health": "DISABLED", "reason": "redis.enabled_is_false"},
+                sort_keys=False,
+                indent=None,
+            )
+        )
         return 0
     if not url:
-        print(json.dumps({"health": "DISABLED", "reason": "REDIS_URL_not_configured"}))
+        print(
+            json_codec.dumps_pretty(
+                {"health": "DISABLED", "reason": "REDIS_URL_not_configured"},
+                sort_keys=False,
+                indent=None,
+            )
+        )
         return 0
     try:
         import redis
     except ImportError:
-        print(json.dumps({"health": "REDIS_UNAVAILABLE", "error": "redis_extra_not_installed"}))
+        print(
+            json_codec.dumps_pretty(
+                {"health": "REDIS_UNAVAILABLE", "error": "redis_extra_not_installed"},
+                sort_keys=False,
+                indent=None,
+            )
+        )
         return 2
     client = redis.Redis.from_url(
         url,
@@ -58,7 +76,13 @@ def main() -> int:
         print(report.to_json())
         return 0 if report.health == "HEALTHY" else 2
     except Exception as exc:
-        print(json.dumps({"health": "REDIS_UNAVAILABLE", "error": type(exc).__name__}))
+        print(
+            json_codec.dumps_pretty(
+                {"health": "REDIS_UNAVAILABLE", "error": type(exc).__name__},
+                sort_keys=False,
+                indent=None,
+            )
+        )
         return 2
     finally:
         client.close()

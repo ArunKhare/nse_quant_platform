@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from nse_quant.core.regime_registry import REGIME_REGISTRY_VERSION, is_canonical_regime_label
+from nse_quant.data_platform import json_codec
 from nse_quant.persistence.store_factory import open_market_data_store
 
 DEFAULT_OUTPUT = Path("data/active_regime_policy.json")
@@ -23,8 +23,7 @@ def parse_args() -> argparse.Namespace:
         dest="as_of",
         default=None,
         help=(
-            "Optional ISO datetime; defaults to current UTC time. "
-            "Used to select the applicable walk-forward policy."
+            "Optional ISO datetime; defaults to current UTC time. Used to select the applicable walk-forward policy."
         ),
     )
     parser.add_argument(
@@ -75,11 +74,7 @@ def build_active_policy(
     vocabulary = policy.get("regime_vocabulary")
     test_end = policy.get("test_end")
 
-    allowed_values = (
-        list(allowed)
-        if isinstance(allowed, (list, tuple, set, frozenset))
-        else []
-    )
+    allowed_values = list(allowed) if isinstance(allowed, (list, tuple, set, frozenset)) else []
     allowed_labels = [label for label in allowed_values if isinstance(label, str)]
     labels_valid = (
         bool(allowed_labels)
@@ -143,6 +138,7 @@ def build_active_policy(
         ),
     }
 
+
 def write_json_atomically(
     payload: dict[str, Any],
     output_path: Path,
@@ -151,7 +147,7 @@ def write_json_atomically(
     temporary_path = output_path.with_suffix(".json.tmp")
 
     temporary_path.write_text(
-        json.dumps(payload, indent=2, default=str),
+        json_codec.dumps_pretty(payload, sort_keys=False, default=str),
         encoding="utf-8",
     )
 

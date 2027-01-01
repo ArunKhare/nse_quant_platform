@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
+from nse_quant.data_platform import json_codec
 from nse_quant.research.paper_loop_vrp_readiness import (
     build_paper_loop_vrp_readiness_report,
     load_paper_loop_payload,
@@ -28,7 +28,7 @@ def main() -> int:
     output = (
         render_paper_loop_vrp_readiness_markdown(report)
         if args.format == "markdown"
-        else json.dumps(report, indent=2, default=str) + "\n"
+        else json_codec.dumps_pretty(report, sort_keys=False, default=str) + "\n"
     )
     destination = Path(args.output)
     destination.parent.mkdir(parents=True, exist_ok=True)

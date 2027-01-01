@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import uuid
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
@@ -186,7 +186,7 @@ def main() -> int:
         end_date=end,
         lookback_days=args.lookback_days,
     )
-    print(json.dumps(result, sort_keys=True, default=str))
+    print(json_codec.dumps_pretty(result, indent=None, default=str))
     return 0
 
 

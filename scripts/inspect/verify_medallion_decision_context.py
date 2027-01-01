@@ -14,7 +14,7 @@ from typing import Any
 
 import duckdb
 
-from nse_quant.data_platform import medallion_decision_context, medallion_decision_context_relay
+from nse_quant.data_platform import json_codec, medallion_decision_context, medallion_decision_context_relay
 
 
 def _canonical(value: object) -> str:
@@ -145,8 +145,7 @@ def verify(
         relay_record.get("payload_sha256") != head["payload_sha256"]
         or relay_record.get("publication_seq") != head["publication_seq"]
         or relay_record.get("decision_eligibility_asserted") is not False
-        or _clock(outbox[5], "OUTBOX_DELIVERED_AT")
-        != _clock(relay_record.get("received_at"), "RELAY_RECEIVED_AT")
+        or _clock(outbox[5], "OUTBOX_DELIVERED_AT") != _clock(relay_record.get("received_at"), "RELAY_RECEIVED_AT")
     ):
         raise ValueError("ACCEPTANCE_RELAY_OUTBOX_RECEIPT_MISMATCH")
 
@@ -165,8 +164,7 @@ def verify(
         "knowledge_cutoff": _clock(head["knowledge_cutoff"], "KNOWLEDGE_CUTOFF").isoformat(),
         "member_families": list(medallion_decision_context.MEMBER_KEYS),
         "member_build_ids": {
-            family: head["members"][family]["build_id"]
-            for family in medallion_decision_context.MEMBER_KEYS
+            family: head["members"][family]["build_id"] for family in medallion_decision_context.MEMBER_KEYS
         },
         "payload_sha256": head["payload_sha256"],
         "outbox_status": outbox[4],
@@ -190,9 +188,15 @@ def main(argv: list[str] | None = None) -> int:
             symbol=args.symbol,
         )
     except Exception as exc:  # noqa: BLE001
-        print(json.dumps({"status": "BLOCKED", "reason": f"{type(exc).__name__}:{str(exc)[:240]}"}))
+        print(
+            json_codec.dumps_pretty(
+                {"status": "BLOCKED", "reason": f"{type(exc).__name__}:{str(exc)[:240]}"},
+                sort_keys=False,
+                indent=None,
+            )
+        )
         return 2
-    print(json.dumps(result, indent=2))
+    print(json_codec.dumps_pretty(result, sort_keys=False))
     return 0
 
 

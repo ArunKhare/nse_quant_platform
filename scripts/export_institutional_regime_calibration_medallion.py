@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import json
 import math
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
@@ -23,6 +22,7 @@ import duckdb
 
 from nse_quant.core.settings import get_settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.medallion_regime_assembler import RegimeSourceUnavailable
 from nse_quant.research.institutional_regime_price_action_v5 import DailyBar
 from scripts.export_institutional_regime_calibration import (
@@ -58,8 +58,7 @@ CSV_COLUMNS = [
 
 
 def _sha(value: object) -> str:
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    return hashlib.sha256(raw).hexdigest()
+    return json_codec.sha256_canonical(value, ensure_ascii=True)
 
 
 def _file_sha(path: Path) -> str:
@@ -443,7 +442,7 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        json_codec.dumps_pretty(manifest) + "\n",
         encoding="utf-8",
     )
     return (0 if ready else 2), manifest

@@ -12,6 +12,7 @@ from typing import Any
 import duckdb
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.native_iv30_store import NativeIV30StorePaths
 from nse_quant.persistence.store_paths import OperationalStore, operational_store_path
 
@@ -551,9 +552,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Output must be outside every inventoried database and artifact root")
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
-    temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    temporary.write_text(json_codec.dumps_pretty(report) + "\n", encoding="utf-8")
     temporary.replace(output)
-    print(json.dumps(report, sort_keys=True))
+    print(json_codec.dumps_pretty(report, indent=None))
     return 0 if report["source_scope_complete"] else 2
 
 

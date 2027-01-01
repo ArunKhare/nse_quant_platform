@@ -5,11 +5,11 @@ cmd example : python scripts\generate_backtest_report.py --run-id 2026-10-25 --r
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 import quantstats as qs
 
+from nse_quant.data_platform import json_codec
 from nse_quant.research.backtest_reporting import (
     calculate_summary,
     equity_to_returns,
@@ -107,7 +107,7 @@ def main() -> None:
         raise
 
     summary_path.write_text(
-        json.dumps(summary_payload, indent=2, default=str),
+        json_codec.dumps_pretty(summary_payload, sort_keys=False, default=str),
         encoding="utf-8",
     )
 

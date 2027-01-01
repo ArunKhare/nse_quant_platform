@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from nse_quant.data_platform import json_codec
 from nse_quant.research.backtest_outcomes import (
     classify_backtest_trade,
     summarize_backtest_outcomes,
@@ -149,7 +149,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         "live_execution_authorized": False,
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
-    args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.manifest.write_text(json_codec.dumps_pretty(manifest) + "\n", encoding="utf-8")
     return manifest
 
 

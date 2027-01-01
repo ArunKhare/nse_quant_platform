@@ -7,11 +7,11 @@ boolean values. This CLI does not place orders or authorize trading.
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 import pandas as pd
 
+from nse_quant.data_platform import json_codec
 from nse_quant.research.backtest.vectorbt_adapter import VectorbtAdapterSettings
 from nse_quant.research.backtest.vectorbt_backtest import (
     VectorbtBacktestRequest,
@@ -83,7 +83,7 @@ def main() -> None:
 
     output = Path(args.output_json)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+    output.write_text(json_codec.dumps_pretty(manifest, sort_keys=False, default=str), encoding="utf-8")
     print(f"Vectorbt backtest complete: {output}")
 
 

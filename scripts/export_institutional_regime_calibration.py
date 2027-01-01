@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import json
 import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nse_quant.data_platform import json_codec
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.research.institutional_regime_price_action_v5 import (
     DailyBar,
@@ -699,7 +699,7 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.write_text(json_codec.dumps_pretty(payload) + "\n", encoding="utf-8")
     temporary.replace(path)
 
 
