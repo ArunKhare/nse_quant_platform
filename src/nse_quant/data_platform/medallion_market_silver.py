@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import logging
 import math
+import os
 import time
 from bisect import bisect_left
 from datetime import UTC, date, datetime
@@ -29,7 +30,7 @@ from nse_quant.data_platform.json_codec import (
 VERSION = "medallion-market-silver@3"
 COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
-MAX_ROWS = 10_000_000
+_DEFAULT_MAX_ROWS = 10_000_000
 MAX_PAYLOAD = 1_048_576
 _INT64_MAX = (1 << 63) - 1
 _SILVER_WRITE_BATCH_ROWS = 100_000
@@ -61,6 +62,20 @@ _SILVER_WRITE_SCHEMA = pa.schema(
 )
 FETCH_CHUNK_SIZE = 50_000
 logger = logging.getLogger(__name__)
+
+
+def _resolve_default_max_rows() -> int:
+    raw = os.getenv("MEDALLION_MARKET_SILVER_MAX_ROWS", "").strip()
+    if not raw:
+        return _DEFAULT_MAX_ROWS
+    try:
+        parsed = int(raw)
+        return parsed if parsed > 0 else _DEFAULT_MAX_ROWS
+    except ValueError:
+        return _DEFAULT_MAX_ROWS
+
+
+MAX_ROWS = _resolve_default_max_rows()
 
 
 def _sha(raw: bytes) -> str:
@@ -208,6 +223,9 @@ def normalize_kite_session(
     actor_id: str,
     code_revision: str,
     segment_record_ends: tuple[tuple[int, str], ...] = (),
+    replay_unified_fallback: bool = False,
+    replay_allow_kite_source: bool = False,
+    max_rows_override: int | None = None,
 ) -> dict[str, object]:
     """Normalize every supported decoded tick in one committed capture session."""
     run_started = time.perf_counter()
@@ -305,7 +323,24 @@ def normalize_kite_session(
     min_seq = meta[1] if meta else None
     max_seq = meta[2] if meta else None
 
-    if total_selected > MAX_ROWS:
+    source_table = '"bronze"."event_variants"'
+    allowed_sources: tuple[str, ...] = ("kite_websocket",)
+    if total_selected == 0 and replay_unified_fallback:
+        source_table = '"bronze"."event_variants_unified"'
+        allowed_sources = ("kite_websocket", "kite") if replay_allow_kite_source else ("kite_websocket",)
+        placeholders = ", ".join("?" for _ in allowed_sources)
+        meta = conn.execute(
+            f"SELECT COUNT(*), MIN(ingest_sequence), MAX(ingest_sequence) "
+            f"FROM {source_table} "
+            f"WHERE capture_session_id=? AND source IN ({placeholders}) AND payload_format=?",
+            [capture_session_id, *allowed_sources, PAYLOAD_FORMAT],
+        ).fetchone()
+        total_selected = int(meta[0]) if meta else 0
+        min_seq = meta[1] if meta else None
+        max_seq = meta[2] if meta else None
+
+    effective_max_rows = max_rows_override if max_rows_override is not None else MAX_ROWS
+    if total_selected > effective_max_rows:
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
 
     logger.info(
@@ -322,21 +357,16 @@ def normalize_kite_session(
         seq_end = int(max_seq)
         while chunk_start <= seq_end:
             chunk_stop = chunk_start + FETCH_CHUNK_SIZE
+            placeholders = ", ".join("?" for _ in allowed_sources)
             rows = conn.execute(
                 "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
                 "source_record_id, received_at, exchange_ts, payload_format, "
                 "envelope_json, source, origin_kind "
-                'FROM "bronze"."event_variants" '
-                "WHERE capture_session_id=? AND source=? AND payload_format=? "
+                f"FROM {source_table} "
+                f"WHERE capture_session_id=? AND source IN ({placeholders}) AND payload_format=? "
                 "AND ingest_sequence >= ? AND ingest_sequence < ? "
                 "ORDER BY ingest_sequence",
-                [
-                    capture_session_id,
-                    "kite_websocket",
-                    PAYLOAD_FORMAT,
-                    chunk_start,
-                    chunk_stop,
-                ],
+                [capture_session_id, *allowed_sources, PAYLOAD_FORMAT, chunk_start, chunk_stop],
             ).fetchall()
             yield from rows
             chunk_start = chunk_stop
@@ -399,7 +429,8 @@ def normalize_kite_session(
                 profile_seconds["payload_hash"] += time.perf_counter() - profile_started
             if payload_digest != payload_hash:
                 raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
-            if source != "kite_websocket" or origin_kind != "live_provider":
+            source_ok = source in allowed_sources if replay_unified_fallback else source == "kite_websocket"
+            if not source_ok or origin_kind != "live_provider":
                 raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
             if not isinstance(envelope_json, str):
                 raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
@@ -427,17 +458,28 @@ def normalize_kite_session(
                 raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
 
             profile_started = time.perf_counter() if profile_row else 0.0
-            if event_id_prefix is not None and isinstance(record_id, str) and _is_plain_ascii_json(record_id):
+            envelope_source = envelope.get("source")
+            identity_source = (
+                "kite_websocket"
+                if replay_unified_fallback and source == "kite" and envelope_source == "kite_websocket"
+                else source
+            )
+            if (
+                event_id_prefix is not None
+                and identity_source == "kite_websocket"
+                and isinstance(record_id, str)
+                and _is_plain_ascii_json(record_id)
+            ):
                 expected_event_id = _sha(event_id_prefix + record_id.encode("ascii") + b'"]')
             else:
-                expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
+                expected_event_id = _sha(_canonical([identity_source, capture_session_id, record_id]))
             if profile_row:
                 profile_seconds["identity_hash"] += time.perf_counter() - profile_started
 
             if (
                 envelope.get("capture_session_id") != capture_session_id
                 or envelope.get("source_record_id") != record_id
-                or envelope.get("source") != source
+                or envelope_source != identity_source
                 or envelope.get("payload_hash") != payload_hash
                 or envelope.get("payload_format") != fmt
                 or envelope.get("origin_kind") != origin_kind
