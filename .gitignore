@@ -238,3 +238,4 @@ test_ids.txt
 gold.duckdb
 reports/
 .tmp*
+backups/
