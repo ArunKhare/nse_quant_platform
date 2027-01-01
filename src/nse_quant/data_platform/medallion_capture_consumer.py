@@ -10,6 +10,8 @@ import errno
 import json
 import logging
 import os
+import re
+import tarfile
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
@@ -58,6 +60,7 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, Bronze
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.json_codec import (
+    sha256_file,
     sha256_hex,
 )
 from nse_quant.data_platform.manifests import ManifestStore
@@ -139,6 +142,7 @@ _INGEST_CONFIG_HASH = sha256_hex(b"medallion-kite-segment-ingest-v1")
 _SESSION_RETRY_BACKOFF_SECONDS = (30.0, 120.0, 600.0, 1800.0)
 _OPEN_CAPTURE_SESSION_LOG_INTERVAL_SECONDS = 30.0
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
+_ARCHIVED_SEGMENT_NAME_RE = re.compile(r"^segment-[0-9]{6}\.jsonl(?:\.seal\.json)?$")
 
 
 class _SessionIngestPaused(Exception):
@@ -341,6 +345,11 @@ class MedallionCaptureConsumer:
         self._session_failures: dict[str, tuple[int, float]] = {}
         self._open_capture_session_last_log: dict[str, float] = {}
         self._artifact_digest_cache: dict[str, str] = {}
+        self._pruned_archive_cache: dict[str, tuple[tuple[str, int, int, str, int], tuple[bool, str]]] = {}
+        self._offload_manifest_cache: dict[str, tuple[bool, str]] = {}
+        self._offload_manifest_index: dict[str, list[tuple[Path, dict[str, object]]]] | None = None
+        self._receipt_variants_table_cache: dict[str, str] = {}
+        self._archive_cache_cycle_token: object | None = None
         self._preserved_acks: dict[str, tuple[tuple[int, int], list[dict[str, object]]]] = {}
         self._instrument_registry_initialized = False
         self._instrument_registry_session_date: str | None = None
@@ -665,16 +674,287 @@ class MedallionCaptureConsumer:
         self._session_failures[session_id] = (attempts, time.monotonic() + delay)
         return attempts, delay
 
+    def _clear_archive_cycle_cache(self, cycle_token: object) -> None:
+        """Drop every per-cycle verdict when a new scan cycle begins."""
+        if self._archive_cache_cycle_token is not cycle_token:
+            self._archive_cache_cycle_token = cycle_token
+            self._pruned_archive_cache.clear()
+            self._offload_manifest_cache.clear()
+            self._offload_manifest_index = None
+            self._receipt_variants_table_cache.clear()
+
+    def _build_offload_manifest_index(self) -> dict[str, list[tuple[Path, dict[str, object]]]]:
+        """Group every readable, non-symlinked offload manifest by session id."""
+        index: dict[str, list[tuple[Path, dict[str, object]]]] = {}
+        manifest_root = self.medallion_db.parent / "bronze_parquet" / "event_variants"
+        for path in manifest_root.rglob("_offload_manifest.json"):
+            if path.is_symlink():
+                continue
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            session_id = payload.get("session_id")
+            if isinstance(session_id, str):
+                index.setdefault(session_id, []).append((path, payload))
+        return index
+
+    def _offload_manifests_for_session(
+        self,
+        session_id: str,
+        *,
+        cycle_token: object | None,
+    ) -> list[tuple[Path, dict[str, object]]]:
+        """Return a session's manifests, walking the tree at most once per cycle."""
+        if cycle_token is None:
+            return self._build_offload_manifest_index().get(session_id, [])
+        self._clear_archive_cycle_cache(cycle_token)
+        if self._offload_manifest_index is None:
+            self._offload_manifest_index = self._build_offload_manifest_index()
+        return self._offload_manifest_index.get(session_id, [])
+
+    def _get_offload_manifest_verdict(
+        self,
+        session_id: str,
+        *,
+        cycle_token: object | None = None,
+    ) -> tuple[bool, str]:
+        if cycle_token is not None:
+            self._clear_archive_cycle_cache(cycle_token)
+            cached = self._offload_manifest_cache.get(session_id)
+            if cached is not None:
+                return cached
+
+        matching = self._offload_manifests_for_session(session_id, cycle_token=cycle_token)
+        valid = len(matching) == 1
+        reason = "OFFLOAD_VERIFIED" if valid else "OFFLOAD_NOT_PRUNED_OR_INVALID"
+        if valid:
+            manifest_path, payload = matching[0]
+            parquet_files = payload.get("parquet_files")
+            if payload.get("duckdb_pruned") is True and isinstance(parquet_files, list) and parquet_files:
+                valid = True
+                for entry in parquet_files:
+                    if not isinstance(entry, dict):
+                        valid = False
+                        break
+                    name, digest, size = entry.get("name"), entry.get("sha256"), entry.get("bytes")
+                    if (
+                        not isinstance(name, str)
+                        or Path(name).name != name
+                        or not isinstance(digest, str)
+                        or type(size) is not int
+                    ):
+                        valid = False
+                        break
+                    parquet_file = manifest_path.parent / name
+                    try:
+                        if (
+                            parquet_file.is_symlink()
+                            or not parquet_file.is_file()
+                            or parquet_file.stat().st_size != size
+                            or sha256_file(parquet_file) != digest
+                        ):
+                            valid = False
+                            break
+                    except OSError:
+                        valid = False
+                        break
+            else:
+                valid = False
+            if not valid:
+                reason = "OFFLOAD_NOT_PRUNED_OR_INVALID"
+
+        verdict = (valid, reason)
+        if cycle_token is not None:
+            self._offload_manifest_cache[session_id] = verdict
+        return verdict
+
+    def _is_session_pruned_and_archived(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        session_dir: Path,
+        *,
+        cycle_token: object | None = None,
+    ) -> tuple[bool, str]:
+        """Confirm the session is safely represented by verified Parquet/archive and Silver rows."""
+        session_id = session_dir.name
+        if cycle_token is not None:
+            self._clear_archive_cycle_cache(cycle_token)
+        if session_dir.is_symlink() or not (session_dir / "session_final.json").is_file():
+            return False, "SESSION_NOT_CLOSED"
+
+        medallion_root = self.medallion_db.parent
+        archive_dir = medallion_root / "archive" / "journals" / session_id
+        manifest_path = archive_dir / "archive_manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            return False, "MISSING_ARCHIVE_MANIFEST"
+        try:
+            archive_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False, "INVALID_ARCHIVE_MANIFEST"
+        if not isinstance(archive_manifest, dict) or archive_manifest.get("capture_session_id") != session_id:
+            return False, "INVALID_ARCHIVE_MANIFEST"
+
+        archive_path = archive_dir / "segments.tar.gz"
+        configured_archive_path = archive_manifest.get("archive_file")
+        if (
+            not isinstance(configured_archive_path, str)
+            or Path(configured_archive_path).resolve() != archive_path.resolve()
+            or archive_path.is_symlink()
+            or not archive_path.is_file()
+        ):
+            return False, "INVALID_ARCHIVE_PATH"
+
+        expected_sha = archive_manifest.get("archive_sha256")
+        expected_bytes = archive_manifest.get("archive_bytes")
+        expected_count = archive_manifest.get("file_count")
+        member_list = archive_manifest.get("members")
+        if (
+            not isinstance(expected_sha, str)
+            or len(expected_sha) != 64
+            or not isinstance(expected_bytes, int)
+            or not isinstance(expected_count, int)
+            or expected_count <= 0
+            or not isinstance(member_list, list)
+            or len(member_list) != expected_count
+            or any(not isinstance(name, str) or not _ARCHIVED_SEGMENT_NAME_RE.fullmatch(name) for name in member_list)
+            or len(set(member_list)) != expected_count
+        ):
+            return False, "INVALID_ARCHIVE_MANIFEST"
+
+        try:
+            archive_stat = archive_path.stat()
+        except OSError:
+            return False, "MISSING_ARCHIVE"
+        fingerprint = (
+            str(archive_path.resolve()),
+            archive_stat.st_size,
+            archive_stat.st_mtime_ns,
+            expected_sha,
+            expected_count,
+        )
+        cached_archive = self._pruned_archive_cache.get(session_id) if cycle_token is not None else None
+        if cached_archive is not None and cached_archive[0] == fingerprint:
+            return cached_archive[1]
+
+        def _memoize(verdict: tuple[bool, str]) -> tuple[bool, str]:
+            if cycle_token is not None:
+                self._pruned_archive_cache[session_id] = (fingerprint, verdict)
+            return verdict
+
+        if archive_stat.st_size != expected_bytes:
+            return _memoize((False, "ARCHIVE_SIZE_MISMATCH"))
+
+        try:
+            if sha256_file(archive_path) != expected_sha:
+                return _memoize((False, "ARCHIVE_SHA256_MISMATCH"))
+            with tarfile.open(archive_path, mode="r:gz") as archive:
+                members = archive.getmembers()
+        except (OSError, tarfile.TarError, EOFError):
+            return _memoize((False, "INVALID_ARCHIVE"))
+        member_names: list[str] = []
+        for member in members:
+            if (
+                not member.isfile()
+                or Path(member.name).name != member.name
+                or not _ARCHIVED_SEGMENT_NAME_RE.fullmatch(member.name)
+            ):
+                return _memoize((False, "INVALID_ARCHIVE_MEMBER"))
+            member_names.append(member.name)
+        if len(member_names) != expected_count or set(member_names) != set(member_list):
+            return _memoize((False, "ARCHIVE_MEMBER_SET_MISMATCH"))
+
+        offload_verdict = self._get_offload_manifest_verdict(session_id, cycle_token=cycle_token)
+        if not offload_verdict[0]:
+            return _memoize((False, offload_verdict[1]))
+
+        try:
+            remaining_bronze = conn.execute(
+                'SELECT COUNT(*) FROM "bronze"."event_variants" WHERE capture_session_id = ?',
+                [session_id],
+            ).fetchone()
+            silver_rows = conn.execute(
+                'SELECT COUNT(*) FROM "silver"."market_observations" WHERE capture_session_id = ?',
+                [session_id],
+            ).fetchone()
+        except duckdb.Error:
+            return _memoize((False, "MEDALLION_TABLES_UNAVAILABLE"))
+        if remaining_bronze is None or int(remaining_bronze[0] or 0) != 0:
+            verdict = (False, "BRONZE_ROWS_REMAIN")
+        elif silver_rows is None or int(silver_rows[0] or 0) <= 0:
+            verdict = (False, "SILVER_ROWS_MISSING")
+        else:
+            verdict = (True, "PRUNED_AND_ARCHIVED")
+        return _memoize(verdict)
+
     @staticmethod
+    def _segment_receipt_variants_table(
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        allow_unified_fallback: bool = False,
+    ) -> str:
+        if allow_unified_fallback:
+            unified_exists = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM information_schema.tables
+                WHERE table_catalog = current_database()
+                  AND table_schema = 'bronze'
+                  AND table_name = 'event_variants_unified'
+                """
+            ).fetchone()
+            if unified_exists and int(unified_exists[0] or 0) > 0:
+                return qualified_bronze_name(conn, "event_variants_unified")
+        return qualified_bronze_name(conn, "event_variants")
+
+    def _session_receipt_variants_table(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        session_id: str,
+        cycle_token: object | None = None,
+    ) -> str:
+        """Resolve the receipt source table, at most once per session and cycle.
+
+        The unified view is eligible only when no base rows remain and the
+        session is verified as pruned and archived; otherwise use the base table.
+        """
+        if cycle_token is not None:
+            self._clear_archive_cycle_cache(cycle_token)
+            cached_table = self._receipt_variants_table_cache.get(session_id)
+            if cached_table is not None:
+                return cached_table
+        table = qualified_bronze_name(conn, "event_variants")
+        base_rows = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE capture_session_id = ?",
+            [session_id],
+        ).fetchone()
+        if base_rows is not None and int(base_rows[0] or 0) == 0:
+            is_archived, _ = self._is_session_pruned_and_archived(
+                conn,
+                self.journal_root / session_id,
+                cycle_token=cycle_token,
+            )
+            table = self._segment_receipt_variants_table(
+                conn,
+                allow_unified_fallback=is_archived,
+            )
+        if cycle_token is not None:
+            self._receipt_variants_table_cache[session_id] = table
+        return table
+
     def _preload_session_segment_receipts(
+        self,
         conn: duckdb.DuckDBPyConnection,
         *,
         session_id: str,
         artifact_digest_cache: dict[str, str] | None = None,
+        cycle_token: object | None = None,
     ) -> dict[str, list[tuple[Any, ...]]]:
         """Load all committed batch, artifact hash, variant count, and audit rows for a session."""
         batches = qualified_bronze_name(conn, "ingest_batches")
-        variants = qualified_bronze_name(conn, "event_variants")
         artifacts = qualified_bronze_name(conn, "input_artifacts")
         session_prefix = f"kite:{session_id}:"
         batch_rows_raw = conn.execute(
@@ -709,6 +989,11 @@ class MedallionCaptureConsumer:
         ).fetchall()
         if not batch_rows_raw:
             return {}
+        variants = self._session_receipt_variants_table(
+            conn,
+            session_id=session_id,
+            cycle_token=cycle_token,
+        )
         cache = artifact_digest_cache if artifact_digest_cache is not None else {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
         uncached_hashes = [h for h in input_hashes if h not in cache]
@@ -827,6 +1112,7 @@ class MedallionCaptureConsumer:
         session_id: str,
         segment: VerifiedSegment,
         preloaded_session_rows: dict[str, list[tuple[Any, ...]]] | None = None,
+        cycle_token: object | None = None,
     ) -> tuple[str, BronzeReceipt] | None:
         """Return a validated durable receipt for an already committed segment.
 
@@ -845,7 +1131,11 @@ class MedallionCaptureConsumer:
         batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
         prefix = f"kite:{session_id}:{segment.path.name}:"
         batches = qualified_bronze_name(conn, "ingest_batches")
-        variants = qualified_bronze_name(conn, "event_variants")
+        variants = self._session_receipt_variants_table(
+            conn,
+            session_id=session_id,
+            cycle_token=cycle_token,
+        )
         artifacts = qualified_bronze_name(conn, "input_artifacts")
         rows = conn.execute(
             f"""
@@ -948,6 +1238,7 @@ class MedallionCaptureConsumer:
         segments: tuple[VerifiedSegment, ...],
         *,
         preloaded_session_rows: dict[str, list[tuple[Any, ...]]] | None = None,
+        cycle_token: object | None = None,
         max_ingested_segments: int | None = None,
         ingest_time_budget_seconds: float | None = None,
     ) -> dict[str, object]:
@@ -1070,6 +1361,7 @@ class MedallionCaptureConsumer:
                                 session_id=session_id,
                                 segment=segment,
                                 preloaded_session_rows=preloaded_session_rows,
+                                cycle_token=cycle_token,
                             )
                             receipt_lookup_seconds += time.perf_counter() - receipt_lookup_started
                             if committed is not None:
@@ -1423,6 +1715,30 @@ class MedallionCaptureConsumer:
             ).fetchall()
             if row[0] is not None and row[1] is not None
         }
+        cycle_token = object()
+        session_dirs: list[Path] = []
+        journal_dirs = 0
+        for entry in self.journal_root.iterdir():
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            journal_dirs += 1
+            is_pruned, prune_reason = self._is_session_pruned_and_archived(
+                conn,
+                entry,
+                cycle_token=cycle_token,
+            )
+            if is_pruned:
+                outcomes.append(
+                    {
+                        "status": "PRUNED_AND_ARCHIVED",
+                        "session_id": entry.name,
+                        "reason": prune_reason,
+                        "decision_eligibility_asserted": False,
+                    }
+                )
+                continue
+            session_dirs.append(entry)
+
         seal_counts: dict[str, int] = {}
 
         def _count_seals(entry: Path) -> int:
@@ -1446,15 +1762,11 @@ class MedallionCaptureConsumer:
                 return (2, 0, name)
             return (3, _count_seals(entry), name)
 
-        journal_dirs = 0
         already_completed_count = 0
         silver_replays_this_cycle = 0
         max_silver_replays_this_cycle = 0 if not getattr(self, "_initial_gold_cycle_done", False) else 1
         self._initial_gold_cycle_done = True
-        for session_dir in sorted(self.journal_root.iterdir(), key=_session_priority):
-            if session_dir.is_symlink() or not session_dir.is_dir():
-                continue
-            journal_dirs += 1
+        for session_dir in sorted(session_dirs, key=_session_priority):
             if session_dir.name in self._completed_session_ids:
                 already_completed_count += 1
                 continue
@@ -1614,6 +1926,7 @@ class MedallionCaptureConsumer:
                         conn,
                         session_id=session_id,
                         artifact_digest_cache=self._artifact_digest_cache,
+                        cycle_token=cycle_token,
                     )
                 except duckdb.OutOfMemoryException as exc:
                     attempts, delay = self._note_session_preload_failure(session_id)
@@ -1685,6 +1998,7 @@ class MedallionCaptureConsumer:
                                         session_id=session_id,
                                         segment=segment,
                                         preloaded_session_rows=rows,
+                                        cycle_token=cycle_token,
                                     )
                                     is not None
                                 )
@@ -1750,6 +2064,7 @@ class MedallionCaptureConsumer:
                     session_dir,
                     segments,
                     preloaded_session_rows=preloaded_session_rows,
+                    cycle_token=cycle_token,
                     max_ingested_segments=self.ingest_segment_quantum if is_bulk_session else None,
                     ingest_time_budget_seconds=self.ingest_time_budget_seconds if is_bulk_session else None,
                 )

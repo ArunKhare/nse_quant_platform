@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import json
+import tarfile
 from pathlib import Path
 
 import duckdb
 import pytest
 
-from nse_quant.data_platform.bronze_parquet_offload import offload_closed_session
+from nse_quant.data_platform.bronze_parquet_offload import (
+    archive_session_journals,
+    offload_closed_session,
+    update_offload_prune_status,
+)
 from nse_quant.data_platform.bronze_parquet_reader import (
     ensure_event_variants_union_view,
     list_offloaded_session_ids,
@@ -181,3 +186,116 @@ def test_offload_with_prune_checks_duckdb_delete_support(tmp_path: Path, delete_
     assert remaining_row is not None
     remaining = remaining_row[0]
     assert remaining == 0
+
+
+def _stage_pruned_session(
+    conn: duckdb.DuckDBPyConnection,
+    tmp_path: Path,
+    session_id: str,
+) -> tuple[Path, Path]:
+    session_dir = _make_session_dir(tmp_path / "journals", session_id, sealed=True)
+    (session_dir / "segment-000001.jsonl").write_text('{"record":1}\n', encoding="utf-8")
+    (session_dir / "segment-000001.jsonl.seal.json").write_text('{"sealed":true}\n', encoding="utf-8")
+    (session_dir / ".owner_verify_pin.json").write_text("{}", encoding="utf-8")
+    parquet_root = tmp_path / "bronze_parquet"
+    staged = offload_closed_session(
+        conn,
+        session_id=session_id,
+        session_dir=session_dir,
+        parquet_root=parquet_root,
+        dry_run=False,
+    )
+    assert staged.manifest_path is not None
+    return session_dir, parquet_root
+
+
+def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
+    assert update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
+    archive_root = tmp_path / "archive" / "journals"
+
+    archived = archive_session_journals(
+        session_id=session_id,
+        session_dir=session_dir,
+        archive_root=archive_root,
+        parquet_root=parquet_root,
+        conn=conn,
+    )
+    assert archived.status == "ARCHIVED"
+    assert archived.file_count == 2
+    assert archived.archive_path is not None
+    assert (session_dir / "segment-000001.jsonl").exists()
+    assert (session_dir / ".owner_verify_pin.json").exists()
+    with tarfile.open(archived.archive_path, mode="r:gz") as archive:
+        assert {member.name for member in archive.getmembers()} == {
+            "segment-000001.jsonl",
+            "segment-000001.jsonl.seal.json",
+        }
+
+    conn.execute(
+        "INSERT INTO bronze.event_variants VALUES (?, ?, ?, ?)",
+        [session_id, "late-row", 10, '{"px":105}'],
+    )
+    blocked = archive_session_journals(
+        session_id=session_id,
+        session_dir=session_dir,
+        archive_root=archive_root,
+        parquet_root=parquet_root,
+        conn=conn,
+        delete_originals=True,
+    )
+    assert blocked.status == "SKIPPED"
+    assert blocked.reason == "DUCKDB_NOT_FULLY_PRUNED"
+    assert (session_dir / "segment-000001.jsonl").exists()
+
+    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
+    (session_dir / "segment-000001.jsonl").unlink()
+    deleted = archive_session_journals(
+        session_id=session_id,
+        session_dir=session_dir,
+        archive_root=archive_root,
+        parquet_root=parquet_root,
+        conn=conn,
+        delete_originals=True,
+    )
+    assert deleted.file_count == 2
+    assert deleted.deleted_source_files == 1
+    assert not (session_dir / "segment-000001.jsonl").exists()
+    assert not (session_dir / "segment-000001.jsonl.seal.json").exists()
+    assert (session_dir / "session_final.json").exists()
+    assert (session_dir / ".owner_verify_pin.json").exists()
+    assert deleted.archive_path is not None
+    with tarfile.open(deleted.archive_path, mode="r:gz") as archive:
+        assert len(archive.getmembers()) == 2
+
+
+def test_archive_rejects_partial_prune_and_overlapping_paths(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ? AND ingest_sequence = 1", [session_id])
+    assert not update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
+
+    blocked = archive_session_journals(
+        session_id=session_id,
+        session_dir=session_dir,
+        archive_root=tmp_path / "archive" / "journals",
+        parquet_root=parquet_root,
+        conn=conn,
+        delete_originals=True,
+    )
+    assert blocked.status == "SKIPPED"
+    assert blocked.reason == "OFFLOAD_NOT_MARKED_PRUNED"
+    assert (session_dir / "segment-000001.jsonl").exists()
+
+    with pytest.raises(ValueError, match="overlapping"):
+        archive_session_journals(
+            session_id=session_id,
+            session_dir=session_dir,
+            archive_root=session_dir / "archive",
+            parquet_root=parquet_root,
+            conn=conn,
+        )

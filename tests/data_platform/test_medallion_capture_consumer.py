@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tarfile
 from datetime import UTC, date, datetime, timedelta
 from multiprocessing import get_context
 from pathlib import Path
@@ -172,6 +173,82 @@ def _consumer(
     )
 
 
+def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -> Path:
+    session_dir = consumer.journal_root / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    (session_dir / "session_final.json").write_text(
+        json.dumps({"capture_session_id": session_id, "status": "CLOSED"}),
+        encoding="utf-8",
+    )
+    segment = session_dir / "segment-000001.jsonl"
+    seal = session_dir / "segment-000001.jsonl.seal.json"
+    segment.write_text('{"event":1}\n', encoding="utf-8")
+    seal.write_text('{"sealed":true}\n', encoding="utf-8")
+
+    parquet_root = consumer.medallion_db.parent / "bronze_parquet"
+    parquet_partition = parquet_root / "event_variants" / f"session_id={session_id}"
+    parquet_partition.mkdir(parents=True, exist_ok=True)
+    parquet_file = parquet_partition / "part-0000.parquet"
+    parquet_file.write_bytes(b"verified parquet bytes")
+    (parquet_partition / "_offload_manifest.json").write_text(
+        json.dumps(
+            {
+                "session_id": session_id,
+                "duckdb_pruned": True,
+                "parquet_files": [
+                    {
+                        "name": parquet_file.name,
+                        "sha256": hashlib.sha256(parquet_file.read_bytes()).hexdigest(),
+                        "bytes": parquet_file.stat().st_size,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    archive_dir = consumer.medallion_db.parent / "archive" / "journals" / session_id
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = archive_dir / "segments.tar.gz"
+    with tarfile.open(archive_path, mode="w:gz", compresslevel=6) as archive:
+        archive.add(segment, arcname=segment.name, recursive=False)
+        archive.add(seal, arcname=seal.name, recursive=False)
+    archive_bytes = archive_path.read_bytes()
+    (archive_dir / "archive_manifest.json").write_text(
+        json.dumps(
+            {
+                "capture_session_id": session_id,
+                "archive_file": str(archive_path),
+                "archive_bytes": len(archive_bytes),
+                "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
+                "file_count": 2,
+                "members": [segment.name, seal.name],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return archive_path
+
+
+def _make_pruned_archive_conn(
+    *,
+    session_id: str = "session-pruned",
+    bronze_rows: int = 0,
+) -> duckdb.DuckDBPyConnection:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA bronze")
+    conn.execute("CREATE TABLE bronze.event_variants (capture_session_id VARCHAR, first_batch_key VARCHAR)")
+    if bronze_rows:
+        conn.executemany(
+            "INSERT INTO bronze.event_variants (capture_session_id) VALUES (?)",
+            [(session_id,)] * bronze_rows,
+        )
+    conn.execute("CREATE SCHEMA silver")
+    conn.execute("CREATE TABLE silver.market_observations (capture_session_id VARCHAR)")
+    conn.execute("INSERT INTO silver.market_observations VALUES (?)", [session_id])
+    return conn
+
+
 def test_segment_prepare_worker_count_is_applied_to_consumer(tmp_path: Path) -> None:
     journal_root = tmp_path / "journals"
     journal_root.mkdir(parents=True)
@@ -179,6 +256,271 @@ def test_segment_prepare_worker_count_is_applied_to_consumer(tmp_path: Path) -> 
     consumer = _consumer(tmp_path, journal_root, segment_prepare_workers=4)
 
     assert consumer.segment_prepare_workers == 4
+
+
+def test_archive_sha256_mismatch_fails_closed(tmp_path: Path) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    archive_path = _write_pruned_archive(consumer, "session-pruned")
+    archive_bytes = archive_path.read_bytes()
+    archive_path.write_bytes(archive_bytes[:-1] + bytes([archive_bytes[-1] ^ 1]))
+    conn = _make_pruned_archive_conn()
+    try:
+        is_pruned, reason = consumer._is_session_pruned_and_archived(
+            conn,
+            journal_root / "session-pruned",
+            cycle_token=object(),
+        )
+    finally:
+        conn.close()
+    assert not is_pruned
+    assert reason == "ARCHIVE_SHA256_MISMATCH"
+
+
+def test_partial_prune_is_not_treated_as_archived_session(tmp_path: Path) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, "session-pruned")
+    conn = _make_pruned_archive_conn(bronze_rows=1)
+    try:
+        is_pruned, reason = consumer._is_session_pruned_and_archived(
+            conn,
+            journal_root / "session-pruned",
+            cycle_token=object(),
+        )
+    finally:
+        conn.close()
+    assert not is_pruned
+    assert reason == "BRONZE_ROWS_REMAIN"
+
+
+def test_segment_receipt_counts_fall_back_to_unified_bronze_view(tmp_path: Path) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True, exist_ok=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, "session-pruned")
+    conn = _make_pruned_archive_conn()
+    conn.execute(
+        "CREATE VIEW bronze.event_variants_unified AS "
+        "SELECT 'session-pruned' AS capture_session_id, 'batch-1' AS first_batch_key"
+    )
+    try:
+        base_variants = consumer._segment_receipt_variants_table(conn)
+        base_count = conn.execute(f"SELECT COUNT(*) FROM {base_variants}").fetchone()
+        variants = consumer._session_receipt_variants_table(conn, session_id="session-pruned")
+        count = conn.execute(
+            f"SELECT COUNT(*) FROM {variants} WHERE capture_session_id = ? AND first_batch_key = ?",
+            ["session-pruned", "batch-1"],
+        ).fetchone()
+    finally:
+        conn.close()
+    assert base_count == (0,)
+    assert count == (1,)
+
+
+def test_offload_manifest_verdict_cache_is_bounded_to_cycle(tmp_path: Path) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, "session-pruned")
+    manifest_path = next((consumer.medallion_db.parent / "bronze_parquet").rglob("_offload_manifest.json"))
+    cycle_token = object()
+    assert consumer._get_offload_manifest_verdict("session-pruned", cycle_token=cycle_token) == (
+        True,
+        "OFFLOAD_VERIFIED",
+    )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["duckdb_pruned"] = False
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert consumer._get_offload_manifest_verdict("session-pruned", cycle_token=cycle_token) == (
+        True,
+        "OFFLOAD_VERIFIED",
+    )
+    assert consumer._get_offload_manifest_verdict("session-pruned", cycle_token=object()) == (
+        False,
+        "OFFLOAD_NOT_PRUNED_OR_INVALID",
+    )
+
+
+class _CountingConnection:
+    """Record SQL while delegating to a real DuckDB connection."""
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
+        self._conn = conn
+        self.statements: list[str] = []
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        self.statements.append(" ".join(sql.split()))
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def session_count_queries(self) -> int:
+        return sum(
+            sql.upper().startswith("SELECT COUNT(*)")
+            and "event_variants" in sql
+            and sql.endswith("WHERE capture_session_id = ?")
+            for sql in self.statements
+        )
+
+
+def _count_manifest_walks(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    walks: list[Path] = []
+    original = Path.rglob
+
+    def counting(self: Path, pattern: str, **kwargs: Any) -> Any:
+        if pattern == "_offload_manifest.json":
+            walks.append(self)
+        return original(self, pattern, **kwargs)
+
+    monkeypatch.setattr(Path, "rglob", counting)
+    return walks
+
+
+def _count_hashes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    hashed: list[str] = []
+    original = consumer_module.sha256_file
+
+    def counting(path: Path, *args: Any, **kwargs: Any) -> str:
+        hashed.append(Path(path).name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(consumer_module, "sha256_file", counting)
+    return hashed
+
+
+def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    sessions = ("session-a", "session-b")
+    for session_id in sessions:
+        _write_pruned_archive(consumer, session_id)
+    raw_conn = _make_pruned_archive_conn(session_id="session-a")
+    raw_conn.execute("INSERT INTO silver.market_observations VALUES ('session-b')")
+    raw_conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
+    conn = _CountingConnection(raw_conn)
+    walks = _count_manifest_walks(monkeypatch)
+    hashed = _count_hashes(monkeypatch)
+    cycle_token = object()
+    try:
+        for session_id in sessions:
+            assert consumer._is_session_pruned_and_archived(
+                cast(Any, conn), journal_root / session_id, cycle_token=cycle_token
+            ) == (True, "PRUNED_AND_ARCHIVED")
+        for _ in range(3):
+            for session_id in sessions:
+                table = consumer._session_receipt_variants_table(
+                    cast(Any, conn), session_id=session_id, cycle_token=cycle_token
+                )
+                assert table == qualified_bronze_name(raw_conn, "event_variants_unified")
+        assert len(walks) == 1
+        assert sorted(hashed) == ["part-0000.parquet"] * 2 + ["segments.tar.gz"] * 2
+        # One scan check and one receipt-table check per session.
+        assert conn.session_count_queries() == 4
+
+        # A new cycle re-verifies and holds only what that cycle touched.
+        consumer._session_receipt_variants_table(cast(Any, conn), session_id="session-a", cycle_token=object())
+        assert len(walks) == 2
+        assert len(hashed) == 6
+        assert set(consumer._receipt_variants_table_cache) == {"session-a"}
+        assert set(consumer._pruned_archive_cache) == {"session-a"}
+        assert set(consumer._offload_manifest_cache) == {"session-a"}
+    finally:
+        raw_conn.close()
+
+
+def test_consume_cycle_threads_one_token_through_preload_receipt_and_ingest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    _capture_session(journal_root, "clean-session", records=3, max_segment_records=1)
+    consumer = _consumer(tmp_path, journal_root)
+    seen: dict[str, list[object]] = {}
+
+    def spy(name: str) -> None:
+        original = getattr(consumer, name)
+
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            seen.setdefault(name, []).append(kwargs["cycle_token"])
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(consumer, name, wrapper)
+
+    names = ("_preload_session_segment_receipts", "_committed_segment_receipt", "_ingest_session")
+    for name in names:
+        spy(name)
+    outcomes = consumer.run_once()
+    assert any(item.get("status") == "INGESTED" for item in outcomes)
+    assert set(seen) == set(names)
+    tokens = [token for values in seen.values() for token in values]
+    assert tokens[0] is not None
+    assert all(token is tokens[0] for token in tokens)
+
+
+@pytest.mark.parametrize("failure", ["parquet_hash", "archive_hash", "partial_prune", "ambiguous_manifest"])
+def test_cached_receipt_table_never_uses_unified_view_when_verification_fails(tmp_path: Path, failure: str) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    archive_path = _write_pruned_archive(consumer, "session-pruned")
+    partition = consumer.medallion_db.parent / "bronze_parquet" / "event_variants" / "session_id=session-pruned"
+    if failure == "parquet_hash":
+        parquet = partition / "part-0000.parquet"
+        parquet.write_bytes(b"X" * parquet.stat().st_size)
+    elif failure == "archive_hash":
+        raw = archive_path.read_bytes()
+        archive_path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    elif failure == "ambiguous_manifest":
+        duplicate = partition.parent / "duplicate"
+        duplicate.mkdir()
+        (duplicate / "_offload_manifest.json").write_bytes((partition / "_offload_manifest.json").read_bytes())
+    conn = _make_pruned_archive_conn(bronze_rows=1 if failure == "partial_prune" else 0)
+    conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
+    cycle_token = object()
+    try:
+        for _ in range(2):
+            table = consumer._session_receipt_variants_table(conn, session_id="session-pruned", cycle_token=cycle_token)
+            assert table == qualified_bronze_name(conn, "event_variants")
+    finally:
+        conn.close()
+
+
+def test_consumer_skips_fully_pruned_archived_large_session_before_seal_scan(tmp_path: Path) -> None:
+    session_id = "8f4a8cde2c0e417b93d80352045c7452"
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, session_id)
+    conn = _make_pruned_archive_conn(session_id=session_id)
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        "CREATE TABLE medallion_audit.capture_session_receipts (capture_session_id VARCHAR, ingestion_job_id VARCHAR)"
+    )
+    try:
+        outcomes = consumer._consume_ready_sessions(
+            conn,
+            cast(Any, None),
+            cast(Any, None),
+            cast(Any, None),
+        )
+    finally:
+        conn.close()
+    assert outcomes == [
+        {
+            "status": "PRUNED_AND_ARCHIVED",
+            "session_id": session_id,
+            "reason": "PRUNED_AND_ARCHIVED",
+            "decision_eligibility_asserted": False,
+        }
+    ]
 
 
 def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path):

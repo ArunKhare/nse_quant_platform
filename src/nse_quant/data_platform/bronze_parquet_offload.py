@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import os
+import re
 import shutil
+import tarfile
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from nse_quant.data_platform.json_codec import dumps_pretty, loads, sha256_file, sha256_hex
+
 if TYPE_CHECKING:
     import duckdb
+
+_SEGMENT_ARCHIVE_RE = re.compile(r"^segment-[0-9]{6}\.jsonl(?:\.seal\.json)?$")
 
 
 @dataclass(frozen=True)
@@ -47,16 +51,41 @@ class PruneStats:
     last_deleted_sequence: int | None
 
 
+@dataclass(frozen=True)
+class ArchiveStats:
+    session_id: str
+    status: str  # "ARCHIVED", "VERIFIED_EXISTING", "SKIPPED"
+    reason: str
+    archive_path: Path | None = None
+    manifest_path: Path | None = None
+    file_count: int = 0
+    original_bytes: int = 0
+    archive_bytes: int = 0
+    deleted_source_files: int = 0
+
+
 def _sql_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def _atomic_write_json(target: Path, payload: dict[str, object]) -> None:
+    tmp = target.parent / f".{target.name}.{os.getpid()}.tmp"
+    data = (dumps_pretty(payload, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    try:
+        with tmp.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def _set_manifest_sha256(payload: dict[str, object]) -> None:
+    unsigned = dict(payload)
+    unsigned.pop("manifest_sha256", None)
+    payload["manifest_sha256"] = sha256_hex(dumps_pretty(unsigned, sort_keys=True, indent=2).encode("utf-8"))
 
 
 def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None) -> tuple[bool, str]:
@@ -277,7 +306,7 @@ def offload_closed_session(
         partition_dir.mkdir(parents=True, exist_ok=True)
         final_file = partition_dir / "part-0000.parquet"
         shutil.move(str(out_file), str(final_file))
-        file_digest = _sha256_file(final_file)
+        file_digest = sha256_file(final_file)
 
         manifest_payload: dict[str, object] = {
             "session_id": session_id,
@@ -297,12 +326,8 @@ def offload_closed_session(
             "offloaded_at_utc": datetime.now(UTC).isoformat(),
             "duckdb_pruned": False,
         }
-        manifest_bytes = json.dumps(manifest_payload, sort_keys=True, indent=2).encode("utf-8")
-        manifest_payload["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
-
-        tmp_manifest = partition_dir / f"._offload_manifest.{os.getpid()}.json"
-        tmp_manifest.write_bytes(json.dumps(manifest_payload, sort_keys=True, indent=2).encode("utf-8"))
-        os.replace(tmp_manifest, manifest_path)
+        _set_manifest_sha256(manifest_payload)
+        _atomic_write_json(manifest_path, manifest_payload)
 
         pruned = False
         if delete_from_duckdb:
@@ -315,14 +340,16 @@ def offload_closed_session(
                 require_manifest_verified=True,
                 manifest_verified=manifest_path.exists(),
             )
-            pruned = prune_stats.rows_deleted > 0 or row_count == 0
+            remaining = conn.execute(
+                "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id = ?",
+                [session_id],
+            ).fetchone()
+            pruned = remaining is not None and int(remaining[0] or 0) == 0
             manifest_payload["duckdb_pruned"] = pruned
             manifest_payload["pruned_rows"] = prune_stats.rows_deleted
             manifest_payload["prune_chunks"] = prune_stats.chunks_executed
-            manifest_bytes = json.dumps(manifest_payload, sort_keys=True, indent=2).encode("utf-8")
-            manifest_payload["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
-            tmp_manifest.write_bytes(json.dumps(manifest_payload, sort_keys=True, indent=2).encode("utf-8"))
-            os.replace(tmp_manifest, manifest_path)
+            _set_manifest_sha256(manifest_payload)
+            _atomic_write_json(manifest_path, manifest_payload)
 
         return OffloadResult(
             session_id=session_id,
@@ -333,3 +360,342 @@ def offload_closed_session(
         )
     finally:
         shutil.rmtree(stage_parent, ignore_errors=True)
+
+
+def _verify_archive_against_manifest(
+    archive_path: Path,
+    manifest_path: Path,
+    expected_names: set[str] | None = None,
+) -> tuple[bool, str]:
+    if (
+        archive_path.is_symlink()
+        or manifest_path.is_symlink()
+        or not archive_path.is_file()
+        or not manifest_path.is_file()
+    ):
+        return False, "MISSING_ARCHIVE_OR_MANIFEST"
+    try:
+        manifest = loads(manifest_path.read_bytes())
+    except (OSError, ValueError):
+        return False, "CORRUPT_MANIFEST"
+    if not isinstance(manifest, dict):
+        return False, "CORRUPT_MANIFEST"
+
+    expected_sha = manifest.get("archive_sha256")
+    expected_count = manifest.get("file_count")
+    expected_bytes = manifest.get("archive_bytes")
+    expected_members = manifest.get("members")
+    if (
+        not isinstance(expected_sha, str)
+        or len(expected_sha) != 64
+        or type(expected_count) is not int
+        or type(expected_bytes) is not int
+        or not isinstance(expected_members, list)
+        or any(not isinstance(name, str) for name in expected_members)
+        or len(expected_members) != expected_count
+    ):
+        return False, "INVALID_MANIFEST_FIELDS"
+
+    if archive_path.stat().st_size != expected_bytes or sha256_file(archive_path) != expected_sha:
+        return False, "ARCHIVE_SHA256_MISMATCH"
+
+    try:
+        names: list[str] = []
+        with tarfile.open(archive_path, mode="r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    return False, "NON_FILE_TAR_MEMBER"
+                if Path(member.name).name != member.name or member.name.startswith(("/", "\\")):
+                    return False, "UNSAFE_TAR_MEMBER_PATH"
+                names.append(member.name)
+    except (tarfile.TarError, OSError, EOFError, ValueError):
+        return False, "CORRUPT_TAR_STREAM"
+
+    name_set = set(names)
+    if len(names) != expected_count or len(name_set) != len(names):
+        return False, "TAR_MEMBER_COUNT_MISMATCH"
+    if name_set != set(expected_members):
+        return False, "MANIFEST_MEMBER_SET_MISMATCH"
+    if expected_names is not None and name_set != expected_names:
+        return False, "TAR_MEMBER_SET_MISMATCH"
+
+    return True, "VERIFIED"
+
+
+def _verify_offload_manifest(
+    parquet_root: Path,
+    session_id: str,
+    *,
+    require_pruned: bool = True,
+) -> tuple[bool, str]:
+    matches = sorted((parquet_root / "event_variants").rglob("_offload_manifest.json"))
+    matching = []
+    for path in matches:
+        if path.is_symlink():
+            continue
+        try:
+            payload = loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("session_id") == session_id:
+            matching.append((path, payload))
+
+    if not matching:
+        return False, "MISSING_OFFLOAD_MANIFEST"
+    if len(matching) > 1:
+        return False, "AMBIGUOUS_OFFLOAD_MANIFEST"
+
+    manifest_path, payload = matching[0]
+    if require_pruned and payload.get("duckdb_pruned") is not True:
+        return False, "OFFLOAD_NOT_MARKED_PRUNED"
+
+    files = payload.get("parquet_files")
+    if not isinstance(files, list) or not files:
+        return False, "MISSING_PARQUET_FILES_IN_MANIFEST"
+
+    for entry in files:
+        if not isinstance(entry, dict):
+            return False, "INVALID_PARQUET_ENTRY"
+        name = entry.get("name")
+        digest = entry.get("sha256")
+        size = entry.get("bytes")
+        if not isinstance(name, str) or Path(name).name != name or not isinstance(digest, str) or type(size) is not int:
+            return False, "INVALID_PARQUET_ENTRY"
+        pq_path = manifest_path.parent / name
+        if pq_path.is_symlink() or not pq_path.is_file():
+            return False, "MISSING_PARQUET_FILE"
+        if pq_path.stat().st_size != size or sha256_file(pq_path) != digest:
+            return False, "PARQUET_HASH_OR_SIZE_MISMATCH"
+
+    return True, "OFFLOAD_VERIFIED"
+
+
+def verify_offload_manifest(
+    parquet_root: Path,
+    session_id: str,
+    *,
+    require_pruned: bool = True,
+) -> tuple[bool, str]:
+    """Verify the unique session offload manifest and every referenced Parquet file."""
+    return _verify_offload_manifest(parquet_root, session_id, require_pruned=require_pruned)
+
+
+def update_offload_prune_status(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    session_id: str,
+    parquet_root: Path,
+) -> bool:
+    """Record full-prune status only when the verified offload has no live rows."""
+    manifest_paths = sorted((parquet_root / "event_variants").rglob("_offload_manifest.json"))
+    matches: list[tuple[Path, dict[str, object]]] = []
+    for path in manifest_paths:
+        try:
+            payload = loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(payload, dict) and payload.get("session_id") == session_id:
+            matches.append((path, payload))
+    if len(matches) != 1:
+        return False
+
+    manifest_path, payload = matches[0]
+    pq_ok, _ = _verify_offload_manifest(parquet_root, session_id, require_pruned=False)
+    if not pq_ok:
+        return False
+    remaining = conn.execute(
+        "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id = ?",
+        [session_id],
+    ).fetchone()
+    if remaining is None or type(remaining[0]) is not int:
+        raise RuntimeError(f"Failed to read remaining Bronze rows for session {session_id}")
+    row_count = payload.get("row_count")
+    if type(row_count) is not int or row_count < 0:
+        return False
+    remaining_count = remaining[0]
+    fully_pruned = remaining_count == 0
+    payload["duckdb_pruned"] = fully_pruned
+    payload["pruned_rows"] = row_count - remaining_count
+    payload["pruned_at_utc"] = datetime.now(UTC).isoformat() if fully_pruned else None
+    _set_manifest_sha256(payload)
+    _atomic_write_json(manifest_path, payload)
+    return fully_pruned
+
+
+def archive_session_journals(
+    *,
+    session_id: str,
+    session_dir: Path,
+    archive_root: Path,
+    parquet_root: Path,
+    conn: duckdb.DuckDBPyConnection,
+    delete_originals: bool = False,
+) -> ArchiveStats:
+    """Atomically archive verified segment/seal journals and optionally unlink originals."""
+    src_resolved = session_dir.resolve()
+    archive_root_resolved = archive_root.resolve()
+    if (
+        src_resolved == archive_root_resolved
+        or src_resolved.is_relative_to(archive_root_resolved)
+        or archive_root_resolved.is_relative_to(src_resolved)
+    ):
+        raise ValueError(f"Refusing overlapping archive_root {archive_root} and session_dir {session_dir}")
+    if session_dir.name != session_id:
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="SESSION_ID_MISMATCH")
+
+    dst_dir = (archive_root / session_id).resolve()
+    if dst_dir == src_resolved or src_resolved.is_relative_to(dst_dir) or dst_dir.is_relative_to(src_resolved):
+        raise ValueError(f"Refusing overlapping archive_root {archive_root} and session_dir {session_dir}")
+
+    final_path = session_dir / "session_final.json"
+    if final_path.is_symlink() or not final_path.is_file():
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="MISSING_SESSION_FINAL")
+
+    pq_ok, pq_reason = _verify_offload_manifest(parquet_root, session_id)
+    if not pq_ok:
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason=pq_reason)
+
+    remaining = conn.execute(
+        "SELECT COUNT(*)::BIGINT FROM bronze.event_variants WHERE capture_session_id = ?",
+        [session_id],
+    ).fetchone()
+    if remaining is None or int(remaining[0] or 0) != 0:
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="DUCKDB_NOT_FULLY_PRUNED")
+
+    if session_dir.is_symlink() or not session_dir.is_dir():
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_DIR")
+    files = sorted(
+        p for p in session_dir.iterdir() if p.is_file() and not p.is_symlink() and _SEGMENT_ARCHIVE_RE.match(p.name)
+    )
+    archive_path = dst_dir / "segments.tar.gz"
+    manifest_path = dst_dir / "archive_manifest.json"
+
+    source_names = {p.name for p in files}
+    manifest_names: set[str] | None = None
+    if manifest_path.is_file() and not manifest_path.is_symlink():
+        try:
+            old_manifest = loads(manifest_path.read_bytes())
+            if not isinstance(old_manifest, dict):
+                old_manifest = {}
+            members = old_manifest.get("members")
+            if (
+                isinstance(members, list)
+                and all(isinstance(name, str) and _SEGMENT_ARCHIVE_RE.fullmatch(name) for name in members)
+                and len(members) == len(set(members))
+            ):
+                manifest_names = set(members)
+        except (OSError, ValueError):
+            pass
+    if manifest_names is not None and source_names and not source_names.issubset(manifest_names):
+        return ArchiveStats(
+            session_id=session_id,
+            status="SKIPPED",
+            reason="SOURCE_MEMBER_SET_MISMATCH",
+            archive_path=archive_path,
+            manifest_path=manifest_path,
+        )
+    expected_names = manifest_names or source_names
+    if not expected_names:
+        return ArchiveStats(
+            session_id=session_id,
+            status="SKIPPED",
+            reason="NO_SEGMENT_FILES",
+            archive_path=archive_path if archive_path.exists() else None,
+            manifest_path=manifest_path if manifest_path.exists() else None,
+        )
+
+    existing_ok, _ = _verify_archive_against_manifest(archive_path, manifest_path, expected_names)
+
+    if not existing_ok:
+        if not files or (manifest_names is not None and source_names != manifest_names):
+            return ArchiveStats(
+                session_id=session_id,
+                status="SKIPPED",
+                reason="EXISTING_ARCHIVE_INVALID",
+                archive_path=archive_path,
+                manifest_path=manifest_path,
+            )
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        tmp_archive = dst_dir / f".segments.{os.getpid()}.tar.gz.tmp"
+        original_bytes = sum(p.stat().st_size for p in files)
+        segment_count = sum(1 for p in files if p.name.endswith(".jsonl"))
+        seal_count = sum(1 for p in files if p.name.endswith(".seal.json"))
+
+        try:
+            with tarfile.open(tmp_archive, mode="w:gz", compresslevel=6) as tf:
+                for p in files:
+                    tf.add(p, arcname=p.name, recursive=False)
+            os.replace(tmp_archive, archive_path)
+        finally:
+            if tmp_archive.exists():
+                tmp_archive.unlink(missing_ok=True)
+
+        archive_bytes = archive_path.stat().st_size
+        archive_digest = sha256_file(archive_path)
+        manifest_payload: dict[str, object] = {
+            "capture_session_id": session_id,
+            "archived_at_utc": datetime.now(UTC).isoformat(),
+            "archive_file": str(archive_path),
+            "archive_bytes": archive_bytes,
+            "archive_sha256": archive_digest,
+            "file_count": len(files),
+            "members": sorted(expected_names),
+            "segment_count": segment_count,
+            "seal_count": seal_count,
+            "original_bytes": original_bytes,
+            "compression_ratio": round(original_bytes / archive_bytes, 2) if archive_bytes else None,
+            "originals_deleted": False,
+            "deleted_file_count": 0,
+        }
+        _atomic_write_json(manifest_path, manifest_payload)
+
+        built_ok, built_reason = _verify_archive_against_manifest(archive_path, manifest_path, expected_names)
+        if not built_ok:
+            raise RuntimeError(f"Post-build archive verification failed for {session_id}: {built_reason}")
+    else:
+        existing_manifest = loads(manifest_path.read_bytes())
+        if not isinstance(existing_manifest, dict):
+            raise RuntimeError(f"Archive manifest changed during verification for {session_id}")
+        manifest_payload = existing_manifest
+        archive_bytes = archive_path.stat().st_size
+        manifest_original_bytes = manifest_payload.get("original_bytes")
+        if type(manifest_original_bytes) is not int or manifest_original_bytes < 0:
+            raise RuntimeError(f"Archive manifest has invalid original_bytes for {session_id}")
+        original_bytes = manifest_original_bytes
+
+    deleted_count = 0
+    failed_unlinks: list[str] = []
+    if delete_originals:
+        for p in files:
+            try:
+                p.unlink()
+                deleted_count += 1
+            except OSError:
+                failed_unlinks.append(p.name)
+
+        manifest_payload["originals_deleted"] = len(failed_unlinks) == 0 and deleted_count == len(files)
+        deleted_file_count = manifest_payload.get("deleted_file_count", 0)
+        if type(deleted_file_count) is not int or deleted_file_count < 0:
+            raise RuntimeError(f"Archive manifest has invalid deleted_file_count for {session_id}")
+        manifest_payload["deleted_file_count"] = deleted_file_count + deleted_count
+        manifest_payload["last_unlink_at_utc"] = datetime.now(UTC).isoformat()
+        if failed_unlinks:
+            manifest_payload["failed_unlink_sample"] = failed_unlinks[:20]
+        _atomic_write_json(manifest_path, manifest_payload)
+
+        if failed_unlinks:
+            raise OSError(f"Failed to unlink {len(failed_unlinks)} archived segments for {session_id}")
+
+    return ArchiveStats(
+        session_id=session_id,
+        status="VERIFIED_EXISTING" if existing_ok else "ARCHIVED",
+        reason="VERIFIED_AND_DELETED" if delete_originals else "VERIFIED_KEPT_ORIGINALS",
+        archive_path=archive_path,
+        manifest_path=manifest_path,
+        file_count=len(expected_names),
+        original_bytes=original_bytes,
+        archive_bytes=archive_bytes,
+        deleted_source_files=deleted_count,
+    )

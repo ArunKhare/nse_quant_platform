@@ -121,6 +121,85 @@ foreach ($s in $sessions) {
 Write-Host "Compaction swap complete. Backup: $backupDir | Staging export retained at: $exportDir"
 
 
+5.  Offload, Prune & Archive Journals (Post-Normalization Lifecycle):
+    - Quarantined journals (interrupted / non-CLOSED) stay out of archival until repaired and sealed.
+    - Keep control/audit anchors in `data\medallion\bronze\journals\<session_id>\` (`session_start.json`, `session_final.json`, `.owner_verify_pin.json`, `audit.duckdb`, `ack-*.json`).
+    - Compress only `segment-*.jsonl` and `segment-*.jsonl.seal.json` into `data\medallion\archive\journals\<session_id>\segments.tar.gz` with `archive_manifest.json`.
+    - Never use PowerShell `-WhatIf` inside Python code; rely on `--dry-run`, full-prune checks (`COUNT(*) == 0` in `bronze.event_variants`), offload/archive manifest verification, and explicit `--delete-archived-segments`.
+
+    # 5a. Offload to Parquet, prune DuckDB, refresh bronze.event_variants_unified, and archive (keep originals)
+    uv run python scripts\offloads\offload_bronze_parquet.py `
+      --db-path data\medallion\medallion.duckdb `
+      --journals-dir data\medallion\bronze\journals `
+      --parquet-root data\medallion\bronze_parquet `
+      --session-id "8f4a8cde2c0e417b93d80352045c7452" `
+      --prune `
+      --create-union-view `
+      --archive-journals
+
+    # 5b. Verify Silver parity before removing archived segments
+    uv run python scripts\offloads\verify_silver_parity.py `
+      --db data\medallion\medallion.duckdb `
+      --session-id "8f4a8cde2c0e417b93d80352045c7452"
+
+    # Continue only when parity_ok is true and Silver has exactly 10,004,778 rows.
+    # This is the expected result for session 8f4a8cde2c0e417b93d80352045c7452.
+
+    # 5c. Verify archive SHA-256 and exact segment/seal member set (read-only)
+    @'
+import hashlib, json, re, tarfile
+from pathlib import Path
+
+sid = "8f4a8cde2c0e417b93d80352045c7452"
+src = Path(r"data\medallion\bronze\journals") / sid
+base = Path(r"data\medallion\archive\journals") / sid
+manifest = json.loads((base / "archive_manifest.json").read_text(encoding="utf-8"))
+archive = Path(manifest["archive_file"])
+
+h = hashlib.sha256()
+with archive.open("rb") as fh:
+    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+        h.update(chunk)
+
+pattern = re.compile(r"^segment-[0-9]{6}\.jsonl(?:\.seal\.json)?$")
+expected_names = {p.name for p in src.iterdir() if p.is_file() and not p.is_symlink() and pattern.match(p.name)}
+with tarfile.open(archive, mode="r:gz") as tf:
+    members = [m.name for m in tf.getmembers() if m.isfile()]
+
+sha256_match = h.hexdigest() == manifest["archive_sha256"]
+manifest_members = manifest.get("members")
+member_set_match = (
+    set(members) == expected_names
+    and len(members) == manifest["file_count"]
+    and (manifest_members is None or set(members) == set(manifest_members))
+)
+print({
+    "sha256_match": sha256_match,
+    "member_count": len(members),
+    "manifest_file_count": manifest["file_count"],
+    "expected_original_files": len(expected_names),
+    "exact_set_match": member_set_match,
+})
+if not sha256_match or not member_set_match:
+    raise SystemExit("Archive SHA-256 or exact member-set verification failed")
+'@ | uv run python -
+
+    # The large session has 20,022 segment/seal files. Re-run with
+    # --delete-archived-segments only after Silver parity (10,004,778 rows) and
+    # archive SHA-256/member-set verification pass; all control files stay in journals.
+    uv run python scripts\offloads\offload_bronze_parquet.py `
+      --db-path data\medallion\medallion.duckdb `
+      --journals-dir data\medallion\bronze\journals `
+      --parquet-root data\medallion\bronze_parquet `
+      --session-id "8f4a8cde2c0e417b93d80352045c7452" `
+      --create-union-view `
+      --archive-journals `
+      --delete-archived-segments
+
+    # 5e. Optional: inspect job/receipt state for the session
+    uv run python scripts\offloads\inspect_job_receipts.py
+
+
 0.  Audit:
   @'
 import duckdb
@@ -175,3 +254,22 @@ try:
 finally:
     conn.close()
 '@ | uv run python -
+
+### Session `8f4a8cde2c0e417b93d80352045c7452` — Offload, Parity, Archive & Cleanup
+
+1. **Confirm owner is stopped and back up DuckDB**
+   ```powershell
+   $repoRoot = "C:\Projects\nse_quant_platform"
+   $dbPath = Join-Path $repoRoot "data\medallion\medallion.duckdb"
+   $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+   $backupDir = Join-Path $repoRoot "backups\medallion_$stamp"
+
+   $ownerProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+       $_.CommandLine -and $_.CommandLine -match "run_medallion_store_owner\.py"
+   }
+   if ($ownerProcs) {
+       throw "run_medallion_store_owner.py is still running (PIDs: $($ownerProcs.ProcessId -join ', '))."
+   }
+
+   New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+   Copy-Item "C:\Projects\nse_quant_platform\data\medallion\medallion.duckdb*" -Destination $backupDir -Force
