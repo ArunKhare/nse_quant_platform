@@ -679,22 +679,31 @@ class MedallionCaptureConsumer:
         session_prefix = f"kite:{session_id}:"
         batch_rows_raw = conn.execute(
             f"""
-            SELECT b.batch_key, b.batch_fingerprint, b.input_file_hash, b.input_events,
-                   b.inserted_variants, b.exact_retries, b.conflict_variants,
-                   b.last_sequence, b.job_id,
+            WITH session_batches AS (
+                SELECT b.batch_key, b.batch_fingerprint, b.input_file_hash, b.input_events,
+                       b.inserted_variants, b.exact_retries, b.conflict_variants,
+                       b.last_sequence, b.job_id,
+                       j.command_name, j.scope_ref
+                FROM {batches} AS b
+                LEFT JOIN medallion_audit.jobs AS j ON j.job_id = b.job_id
+                WHERE starts_with(b.batch_key, ?)
+            ),
+            latest_job_events AS (
+                SELECT e.job_id, e.state,
+                       ROW_NUMBER() OVER (PARTITION BY e.job_id ORDER BY e.event_index DESC) AS rn
+                FROM medallion_audit.job_events AS e
+                INNER JOIN (SELECT DISTINCT job_id FROM session_batches WHERE job_id IS NOT NULL) AS sj
+                    ON sj.job_id = e.job_id
+            )
+            SELECT sb.batch_key, sb.batch_fingerprint, sb.input_file_hash, sb.input_events,
+                   sb.inserted_variants, sb.exact_retries, sb.conflict_variants,
+                   sb.last_sequence, sb.job_id,
                    CAST(NULL AS VARCHAR) AS artifact_sha256,
-                   j.command_name, j.scope_ref,
-                   (
-                       SELECT e.state
-                       FROM medallion_audit.job_events AS e
-                       WHERE e.job_id = j.job_id
-                       ORDER BY e.event_index DESC
-                       LIMIT 1
-                   ) AS audit_state
-            FROM {batches} AS b
-            LEFT JOIN medallion_audit.jobs AS j ON j.job_id = b.job_id
-            WHERE starts_with(b.batch_key, ?)
-            ORDER BY b.batch_key
+                   sb.command_name, sb.scope_ref,
+                   lje.state AS audit_state
+            FROM session_batches AS sb
+            LEFT JOIN latest_job_events AS lje ON lje.job_id = sb.job_id AND lje.rn = 1
+            ORDER BY sb.batch_key
             """,
             [session_prefix],
         ).fetchall()
@@ -704,27 +713,16 @@ class MedallionCaptureConsumer:
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
         uncached_hashes = [h for h in input_hashes if h not in cache]
         if uncached_hashes:
-            bounds = conn.execute(
+            for artifact_hash, digest in conn.execute(
                 f"""
-                SELECT min(rowid), max(rowid)
+                SELECT artifact_hash, sha256(artifact_bytes)
                 FROM {artifacts}
                 WHERE artifact_hash IN (SELECT unnest(?))
                 """,
                 [uncached_hashes],
-            ).fetchone()
-            if bounds is not None and bounds[0] is not None and bounds[1] is not None:
-                min_rowid, max_rowid = int(bounds[0]), int(bounds[1])
-                for artifact_hash, digest in conn.execute(
-                    f"""
-                    SELECT artifact_hash, sha256(artifact_bytes)
-                    FROM {artifacts}
-                    WHERE rowid BETWEEN ? AND ?
-                      AND list_contains(?, artifact_hash)
-                    """,
-                    [min_rowid, max_rowid, uncached_hashes],
-                ).fetchall():
-                    if artifact_hash is not None and digest is not None:
-                        cache[str(artifact_hash)] = str(digest)
+            ).fetchall():
+                if artifact_hash is not None and digest is not None:
+                    cache[str(artifact_hash)] = str(digest)
         artifact_sha256_by_hash: dict[str, str] = {h: cache[h] for h in input_hashes if h in cache}
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
@@ -965,18 +963,36 @@ class MedallionCaptureConsumer:
         session_source = start.get("source", "kite_websocket")
         session_origin = start.get("origin_kind", "live_provider")
         acknowledgement_refs = self._preserve_acknowledgements(session_dir, manifests)
-        plan = {
-            "command": "medallion.ingest_kite_session@1",
-            "session_id": session_id,
-            "acknowledgements": acknowledgement_refs,
-            "segments": [{"file": item.path.name, "sha256": item.sha256, "records": item.records} for item in segments],
-            "target_db": str(self.medallion_db),
-            "actor": self.actor,
-            "code_revision": self.code_revision,
-        }
-        plan_bytes = orjson.dumps(plan, option=orjson.OPT_SORT_KEYS)
-        plan_hash = sha256_hex(plan_bytes)
-        manifests.put(plan_bytes)
+        plan_signature = (
+            session_id,
+            len(segments),
+            sum(item.records for item in segments),
+            tuple(acknowledgement_refs),
+            segments[-1].sha256 if segments else "",
+        )
+        plan_cache = getattr(self, "_session_plan_cache", None)
+        if plan_cache is None:
+            plan_cache = {}
+            self._session_plan_cache = plan_cache
+        cached_plan = plan_cache.get(session_id)
+        if cached_plan is not None and cached_plan[0] == plan_signature:
+            plan_hash = cached_plan[1]
+        else:
+            plan = {
+                "command": "medallion.ingest_kite_session@1",
+                "session_id": session_id,
+                "acknowledgements": acknowledgement_refs,
+                "segments": [
+                    {"file": item.path.name, "sha256": item.sha256, "records": item.records} for item in segments
+                ],
+                "target_db": str(self.medallion_db),
+                "actor": self.actor,
+                "code_revision": self.code_revision,
+            }
+            plan_bytes = orjson.dumps(plan, option=orjson.OPT_SORT_KEYS)
+            plan_hash = sha256_hex(plan_bytes)
+            manifests.put(plan_bytes)
+            plan_cache[session_id] = (plan_signature, plan_hash)
         parent = ledger.plan_job(
             command_name="medallion.ingest_kite_session@1",
             actor_id=self.actor,
@@ -1407,6 +1423,18 @@ class MedallionCaptureConsumer:
             ).fetchall()
             if row[0] is not None and row[1] is not None
         }
+        seal_counts: dict[str, int] = {}
+
+        def _count_seals(entry: Path) -> int:
+            cached = seal_counts.get(entry.name)
+            if cached is not None:
+                return cached
+            try:
+                count = sum(1 for p in entry.iterdir() if p.name.endswith(".seal.json"))
+            except OSError:
+                count = 1_000_000
+            seal_counts[entry.name] = count
+            return count
 
         def _session_priority(entry: Path) -> tuple[int, int, str]:
             name = entry.name
@@ -1416,11 +1444,7 @@ class MedallionCaptureConsumer:
                 return (1, 0, name)
             if name in existing_receipts:
                 return (2, 0, name)
-            try:
-                seal_count = sum(1 for p in entry.iterdir() if p.name.endswith(".seal.json"))
-            except OSError:
-                seal_count = 1_000_000
-            return (3, seal_count, name)
+            return (3, _count_seals(entry), name)
 
         journal_dirs = 0
         already_completed_count = 0
@@ -1529,6 +1553,20 @@ class MedallionCaptureConsumer:
                         self._completed_session_ids.add(session_id)
                     continue
 
+                if (
+                    max_silver_replays_this_cycle == 0
+                    and not session_dir.name.startswith("historical-")
+                    and _count_seals(session_dir) > self.bulk_segment_threshold
+                ):
+                    outcomes.append(
+                        {
+                            "status": "LARGE_SESSION_DEFERRED_FOR_INITIAL_GOLD",
+                            "session": session_dir.name,
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
+
                 audit_started = time.perf_counter()
                 logger.info(
                     "Capture session stage started stage=capture_audit_check session=%s",
@@ -1547,21 +1585,6 @@ class MedallionCaptureConsumer:
                     audit_succeeded,
                     (time.perf_counter() - audit_started) * 1000,
                 )
-                if (
-                    max_silver_replays_this_cycle == 0
-                    and not session_dir.name.startswith("historical-")
-                    and sum(1 for p in session_dir.iterdir() if p.name.endswith(".seal.json"))
-                    > self.bulk_segment_threshold
-                ):
-                    outcomes.append(
-                        {
-                            "status": "LARGE_SESSION_DEFERRED_FOR_INITIAL_GOLD",
-                            "session": session_dir.name,
-                            "decision_eligibility_asserted": False,
-                        }
-                    )
-                    continue
-
                 if not audit_succeeded:
                     logger.warning(
                         "Capture audit not succeeded for session=%s audit_job_id=%s",
@@ -1707,6 +1730,8 @@ class MedallionCaptureConsumer:
                     error_type=type(exc).__name__,
                     reason=str(exc)[:240],
                 )
+                if isinstance(exc, CaptureFailure):
+                    self._completed_session_ids.add(session_id)
                 outcomes.append(
                     {
                         "status": "REJECTED",
