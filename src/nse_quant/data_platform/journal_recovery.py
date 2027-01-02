@@ -329,7 +329,7 @@ def _inspect_medallion(
 ) -> dict[str, Any]:
     if db_path is None:
         return {"status": "NOT_CONFIGURED", "decision_eligibility_asserted": False}
-    if db_path.is_symlink() or not db_path.is_file():
+    if _has_symlink_component(db_path) or not db_path.is_file():
         return {"status": "DATABASE_MISSING_OR_UNSAFE", "decision_eligibility_asserted": False}
     try:
         with duckdb.connect(str(db_path), read_only=True) as conn:
@@ -595,7 +595,7 @@ def inspect_journal_root(
     stale_after_minutes: int = 30,
 ) -> dict[str, Any]:
     root = journals_dir.expanduser()
-    if root.is_symlink() or not root.is_dir():
+    if _has_symlink_component(root) or not root.is_dir():
         raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
     session_reports: list[dict[str, Any]] = []
     skipped_entries: list[dict[str, str]] = []
