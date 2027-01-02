@@ -483,6 +483,7 @@ def offload_closed_session(
             manifest_payload["duckdb_pruned"] = pruned
             manifest_payload["pruned_rows"] = prune_stats.rows_deleted
             manifest_payload["prune_chunks"] = prune_stats.chunks_executed
+            manifest_payload["pruned_at_utc"] = datetime.now(UTC).isoformat() if pruned else None
             _set_manifest_sha256(manifest_payload)
             _atomic_write_json(manifest_path, manifest_payload)
 
