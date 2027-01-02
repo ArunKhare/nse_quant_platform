@@ -408,7 +408,9 @@ def test_stale_orphan_parent_attempt_requires_exact_history_and_is_cancelled(tmp
     db_path = tmp_path / "medallion.duckdb"
     job_id = _make_orphan_job(db_path)
 
-    plan = inspect_medallion_orphan_attempts(\n        db_path, manifest_root=db_path.parent / "manifests" / "capture_ingestion", stale_after_minutes=30\n    )
+    plan = inspect_medallion_orphan_attempts(
+        db_path, manifest_root=db_path.parent / "manifests" / "capture_ingestion", stale_after_minutes=30
+    )
     [candidate] = [row for row in plan["candidates"] if row["job_id"] == job_id]
     assert candidate["action"] == "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"
 
