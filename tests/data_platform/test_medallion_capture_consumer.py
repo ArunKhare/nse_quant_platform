@@ -496,7 +496,9 @@ def _populate_archive_segment_receipts(
                 "segment": segment_name,
                 "sha256": segment_sha,
             }
-            segment_scope = "sha256:" + sha256_hex(orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS))
+            segment_scope = "sha256:" + sha256_hex(
+                orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
+            )
             conn.execute(
                 """
                 INSERT INTO bronze.input_artifacts
@@ -619,6 +621,8 @@ def test_archive_fast_path_requires_native_silver_session_receipt(tmp_path: Path
         """
         CREATE VIEW bronze.event_variants_unified AS
         SELECT * FROM bronze.event_variants
+        UNION ALL
+        SELECT * FROM bronze.archive_parquet_rows
         UNION ALL
         SELECT 'session-pruned', NULL, 'native-option-chain-snapshot@1'
         """
@@ -776,7 +780,7 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
         segment_count=int(session_b_pins["segment_count"]),
         record_count=int(session_b_pins["record_count"]),
     )
-    raw_conn.execute("CREATE OR REPLACE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
+    _populate_archive_segment_receipts(raw_conn, consumer, "session-b")
     conn = _CountingConnection(raw_conn)
     walks = _count_manifest_walks(monkeypatch)
     hashed = _count_hashes(monkeypatch)
@@ -793,7 +797,16 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
                 )
                 assert table == qualified_bronze_name(raw_conn, "event_variants_unified")
         assert len(walks) == 1
-        assert sorted(hashed) == ["part-0000.parquet"] * 2 + ["segments.tar.gz"] * 2
+        assert sorted(hashed) == sorted(
+            [
+                "audit.duckdb",
+                "session_start.json",
+                "session_final.json",
+                "ack-000001.json",
+                "part-0000.parquet",
+                "segments.tar.gz",
+            ] * 2
+        )
         # One scan check and one receipt-table check per session.
         assert conn.session_count_queries() == 4
 
