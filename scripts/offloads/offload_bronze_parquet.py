@@ -13,6 +13,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     is_session_sealed,
     offload_closed_session,
     read_offload_parity_report,
+    store_offload_parity_report,
     update_offload_prune_status,
     verify_offload_manifest,
 )
@@ -117,8 +118,6 @@ def main(argv: list[str] | None = None) -> int:
             if not manifest_verified:
                 raise RuntimeError(f"Refusing to prune session {args.session_id}: {manifest_reason}")
             parity = read_offload_parity_report(args.parquet_root, args.session_id)
-            new_parity_receipt = parity is None
-            parity_verified_at_utc: str | None = None
             if parity is None:
                 remaining_before = conn.execute(
                     "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id = ?",
@@ -131,6 +130,14 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 parity = check_session_parity(conn, args.session_id, args.parquet_root)
                 parity_verified_at_utc = datetime.now(UTC).isoformat()
+                if parity["compaction_safe"] is not True:
+                    raise RuntimeError("Blocked unsafe compaction; inspect parity before pruning")
+                store_offload_parity_report(
+                    args.parquet_root,
+                    args.session_id,
+                    parity,
+                    verified_at_utc=parity_verified_at_utc,
+                )
             if parity["compaction_safe"] is not True:
                 raise RuntimeError("Blocked unsafe compaction; inspect parity before pruning")
             routed = ensure_event_variants_union_view(
@@ -156,8 +163,6 @@ def main(argv: list[str] | None = None) -> int:
                 conn,
                 session_id=args.session_id,
                 parquet_root=args.parquet_root,
-                parity_report=parity if new_parity_receipt else None,
-                parity_verified_at_utc=parity_verified_at_utc,
             )
             payload["prune"] = prune_payload
 
