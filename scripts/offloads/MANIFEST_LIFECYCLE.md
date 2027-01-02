@@ -213,5 +213,10 @@ retrieval and replay/recovery acceptance remain a separate cutover.
 A missing current parity receipt, stale Bronze plan, `READY_TO_PRUNE` row,
 partial journal unlink, missing archive member, or mismatched archive digest
 blocks the relevant session and its referenced manifests. The archived
-`8f4a8cde2c0e417b93d80352045c7452` session must have its prune marker
-reconciled and a final `DONE` plan produced before it can pass this gate.
+`8f4a8cde2c0e417b93d80352045c7452` session has no current pre-prune parity
+receipt in the supplied archive metadata. Reconciling its prune marker alone
+cannot make it eligible: a parity check run after all Bronze rows were deleted
+is not independent proof of the original pre-prune state. Keep it blocked unless
+a one-time, independent reconciliation of the archived source segments against
+the retained Parquet and Silver lineages is performed and recorded under an
+explicit legacy-recovery contract.
