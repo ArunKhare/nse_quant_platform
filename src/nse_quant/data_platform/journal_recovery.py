@@ -151,6 +151,20 @@ def _safe_session_directory(path: Path) -> bool:
     return path.is_dir() and not _has_symlink_component(path) and _SESSION_ID_RE.fullmatch(path.name) is not None
 
 
+def _safe_session_child(journals_root: Path, session_id: str) -> Path:
+    if _SESSION_ID_RE.fullmatch(session_id) is None:
+        raise JournalRecoveryError("INVALID_SESSION_ID")
+    root = journals_root.expanduser()
+    if _has_symlink_component(root) or not root.is_dir():
+        raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
+    target = root / session_id
+    if _has_symlink_component(target) or not target.is_dir():
+        raise JournalRecoveryError(f"SESSION_DIRECTORY_MISSING_OR_UNSAFE:{session_id}")
+    if target.resolve().parent != root.resolve():
+        raise JournalRecoveryError("SESSION_DIRECTORY_ESCAPES_JOURNAL_ROOT")
+    return target
+
+
 def _file_inventory_fingerprint(
     session_dir: Path,
     *,
@@ -1678,7 +1692,7 @@ def main(argv: list[str] | None = None) -> int:
                     path for path in args.journals_dir.iterdir()
                     if path.is_dir() and not path.is_symlink()
                 )
-                if args.all else [args.journals_dir / session_id for session_id in args.session]
+                if args.all else [_safe_session_child(args.journals_dir, session_id) for session_id in args.session]
             )
             rows: list[dict[str, Any]] = []
             for session_dir in selected:
@@ -1747,7 +1761,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "rehydrate":
             archive_root = args.archive_root or (args.medallion_db.parent / "archive" / "journals")
             result = rehydrate_archived_segments(
-                args.journals_dir / args.session,
+                _safe_session_child(args.journals_dir, args.session),
                 archive_root=archive_root,
                 manifest_root=args.manifest_root,
                 apply=args.apply,
@@ -1768,10 +1782,13 @@ def main(argv: list[str] | None = None) -> int:
             } else 2
 
         if args.command == "recover":
+            for session_id in args.session:
+                if _SESSION_ID_RE.fullmatch(session_id) is None:
+                    raise JournalRecoveryError("INVALID_SESSION_ID")
             if not args.apply:
                 rows = [
                     assess_session(
-                        args.journals_dir / session_id,
+                        _safe_session_child(args.journals_dir, session_id),
                         medallion_db=args.medallion_db,
                         manifest_root=args.manifest_root,
                         stale_after_minutes=args.stale_after_minutes,
@@ -1784,7 +1801,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise JournalRecoveryError("--apply requires --owner-stopped")
                 rows = [
                     repair_failed_session(
-                        args.journals_dir / session_id,
+                        _safe_session_child(args.journals_dir, session_id),
                         manifest_root=args.manifest_root,
                         owner_stopped=args.owner_stopped,
                         terminalize_stale_audit=args.terminalize_stale_audit,
