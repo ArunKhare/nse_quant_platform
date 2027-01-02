@@ -753,7 +753,7 @@ def rehydrate_archived_segments(
     archive_path = archive_dir / "segments.tar.gz"
     if _has_symlink_component(archive_dir) or not archive_dir.is_dir():
         raise JournalRecoveryError("JOURNAL_ARCHIVE_DIRECTORY_MISSING_OR_UNSAFE")
-    archive_manifest, manifest_error = _read_object(archive_manifest_path)
+    archive_manifest, manifest_error = _read_object(archive_manifest_path, max_bytes=4_194_304)
     if manifest_error or archive_manifest is None:
         raise JournalRecoveryError(f"JOURNAL_ARCHIVE_MANIFEST_UNAVAILABLE:{manifest_error}")
     if archive_manifest.get("capture_session_id") != session_id:
@@ -1241,7 +1241,7 @@ def inspect_medallion_orphan_attempts(
     manifest_root: Path | None = None,
     stale_after_minutes: int = 30,
 ) -> dict[str, Any]:
-    if db_path.is_symlink() or not db_path.is_file():
+    if _has_symlink_component(db_path) or not db_path.is_file():
         raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{db_path}")
     _validate_stale_after_minutes(stale_after_minutes)
     cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
@@ -1556,7 +1556,7 @@ def plan_empty_directory_cleanup(
     references: set[str] = set()
     if medallion_db is None:
         raise JournalRecoveryError("MEDALLION_DATABASE_REQUIRED_FOR_JOURNAL_CLEANUP")
-    if medallion_db.is_symlink() or not medallion_db.is_file():
+    if _has_symlink_component(medallion_db) or not medallion_db.is_file():
         raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{medallion_db}")
     with duckdb.connect(str(medallion_db), read_only=True) as conn:
         present = {
