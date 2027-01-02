@@ -174,6 +174,25 @@ uv run python scripts/utility-on-demand/journal-recovery.py cleanup --session <E
 
 No file is ever deleted by this cleanup operation.
 
+### Bronze Parquet prune is a separate acceptance gate
+
+Do not use a direct database-delete shortcut. The supported command is the
+repository offload utility with --prune:
+
+~~~powershell
+uv run python scripts/offloads/offload_bronze_parquet.py --db-path data/medallion/medallion.duckdb --journals-dir data/medallion/bronze/journals --parquet-root data/medallion/bronze_parquet --session-id <SESSION_ID> --prune
+~~~
+
+Before deleting Bronze rows, it checks the full CLOSED capture journal, the
+per-session capture audit, sealed segment hashes, the complete ACK sequence and
+content-addressed ACK copies, the content-addressed Medallion session plan,
+exactly one durable capture_session_receipts row, a successful parent ingest
+audit, native option-chain Silver receipt when native snapshots exist, verified
+Parquet files, and Bronze/Parquet-to-Silver parity. A missing or conflicting
+piece blocks pruning. The older Python API shortcut
+offload_closed_session(delete_from_duckdb=True) is disabled; it cannot bypass
+the verified command.
+
 The separate Bronze journal-archive command has an additional destructive gate:
 --delete-archived-segments is allowed only after the archive has been round-trip
 verified against the preserved session start/final metadata, per-session audit
@@ -231,8 +250,8 @@ For new procedures, call journal-recovery.py directly so the command and report 
 Run the focused recovery tests and static checks from the repository root:
 
 ~~~powershell
-uv run pytest -q tests/data_platform/test_journal_recovery.py tests/data_platform/test_capture_bronze_reconciliation.py
-uv run ruff check src/nse_quant/data_platform/journal_recovery.py scripts/utility-on-demand tests/data_platform/test_journal_recovery.py
+uv run pytest -q tests/data_platform/test_journal_recovery.py tests/data_platform/test_capture_bronze_reconciliation.py tests/data_platform/test_bronze_parquet_offload.py tests/data_platform/test_medallion_capture_consumer.py
+uv run ruff check src/nse_quant/data_platform/journal_recovery.py src/nse_quant/data_platform/bronze_parquet_offload.py src/nse_quant/data_platform/medallion_capture_consumer.py scripts/utility-on-demand scripts/offloads/offload_bronze_parquet.py tests/data_platform/test_journal_recovery.py tests/data_platform/test_bronze_parquet_offload.py tests/data_platform/test_medallion_capture_consumer.py
 uv run mypy src/nse_quant/data_platform/journal_recovery.py
 ~~~
 
