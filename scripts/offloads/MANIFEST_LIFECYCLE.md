@@ -185,16 +185,22 @@ The hand-off is built from these existing source contracts:
    once and emits the final versioned session status.
 2. The prune operation performs the current strict parity check and stores its
    content-hashed receipt in the Parquet `_offload_manifest.json` **before the
-   first destructive delete chunk**. An interrupted prune retains that receipt,
-   so a retry can reuse it without recalculating parity.
+   first destructive delete chunk**. The completed prune time is recorded
+   separately; the receipt clock must be no later than prune completion. An
+   interrupted prune retains that receipt, so a retry can reuse it without
+   recalculating parity.
 3. `archive_session_journals` reuses that receipt when unlinking journal
    segments, then copies the parity receipt and digest into
    `archive_manifest.json`.
 4. The final Bronze plan verifies the archive hash, byte size, TAR member
-   inventory and completion state before marking the session `DONE`.
-5. Capture manifest lifecycle validates the plan and small archive receipt,
-   then checks the canonical capture manifest SHA-256 identities, session
-   receipt, job audit graph, acknowledgement references and manifest-to-manifest
+   inventory and completion state before marking the session `DONE`. It also
+   pins the exact `archive_manifest.json` SHA-256 and the TAR SHA-256 in the
+   plan row, so capture-manifest lifecycle can detect receipt changes without
+   rehashing the multi-gigabyte TAR.
+5. Capture manifest lifecycle validates the plan, archive receipt path/hash,
+   archive TAR digest pin and the parity → prune → unlink clock order, then
+   checks the canonical capture manifest SHA-256 identities, session receipt,
+   job audit graph, acknowledgement references and manifest-to-manifest
    dependencies. It skips `bronze.ingest_batches`,
    `bronze.input_artifacts` and `bronze.event_variants` scans, and does not
    re-run per-session Silver parity or rehash the journal TAR.
