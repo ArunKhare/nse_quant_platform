@@ -190,6 +190,9 @@ def _load_bronze_lifecycle_evidence(plan_path: Path, journal_archive_root: Path)
         deleted_count = archive_manifest.get("deleted_file_count")
         archive_bytes = archive_manifest.get("archive_bytes")
         archive_digest = archive_manifest.get("archive_sha256")
+        expected_receipt_sha = row.get("journal_archive_manifest_sha256")
+        expected_tar_sha = row.get("journal_archive_tar_sha256")
+        expected_receipt_path = row.get("journal_archive_manifest_path")
         if (
             archive_manifest.get("capture_session_id") != sid
             or archive_manifest.get("originals_deleted") is not True
@@ -199,6 +202,10 @@ def _load_bronze_lifecycle_evidence(plan_path: Path, journal_archive_root: Path)
             or type(deleted_count) is not int or deleted_count != file_count
             or type(archive_bytes) is not int or archive_bytes <= 0
             or not isinstance(archive_digest, str) or _SHA256.fullmatch(archive_digest) is None
+            or not isinstance(expected_receipt_sha, str)
+            or hashlib.sha256(archive_raw).hexdigest() != expected_receipt_sha
+            or expected_tar_sha != archive_digest
+            or expected_receipt_path != str(archive_manifest_path)
         ):
             continue
         parity_evidence, parity_digest = _verified_archive_parity(archive_manifest, sid)
