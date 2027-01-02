@@ -263,7 +263,6 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
 
     conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
     ensure_event_variants_union_view(conn, parquet_root=parquet_root)
-    (session_dir / "segment-000001.jsonl").unlink()
     deleted = archive_session_journals(
         session_id=session_id,
         session_dir=session_dir,
@@ -273,11 +272,18 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
         delete_originals=True,
     )
     assert deleted.file_count == 2
-    assert deleted.deleted_source_files == 1
+    assert deleted.deleted_source_files == 2
     assert not (session_dir / "segment-000001.jsonl").exists()
     assert not (session_dir / "segment-000001.jsonl.seal.json").exists()
     assert (session_dir / "session_final.json").exists()
     assert (session_dir / ".owner_verify_pin.json").exists()
+    archive_receipt = json.loads((archive_root / session_id / "archive_manifest.json").read_text(encoding="utf-8"))
+    assert archive_receipt["originals_deleted"] is True
+    assert archive_receipt["deleted_file_count"] == archive_receipt["file_count"] == 2
+    assert archive_receipt["parity_evidence"]["report"]["compaction_safe"] is True
+    assert len(archive_receipt["parity_evidence_sha256"]) == 64
+    offload_receipt = json.loads(next(parquet_root.rglob("_offload_manifest.json")).read_text(encoding="utf-8"))
+    assert offload_receipt["parity_evidence_sha256"] == archive_receipt["parity_evidence_sha256"]
     assert deleted.archive_path is not None
     with tarfile.open(deleted.archive_path, mode="r:gz") as archive:
         assert len(archive.getmembers()) == 2
