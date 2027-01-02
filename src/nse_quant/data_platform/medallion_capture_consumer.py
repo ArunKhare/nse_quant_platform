@@ -930,6 +930,17 @@ class MedallionCaptureConsumer:
             or not (pruned_at <= verified_at <= unlinked_at)
         ):
             return False, "ARCHIVE_PARITY_CLOCK_ORDER_INVALID"
+        member_list = archive_manifest.get("members")
+        member_count = archive_manifest.get("file_count")
+        if (
+            not isinstance(member_list, list)
+            or not member_list
+            or len(member_list) != len(set(member_list))
+            or any(not isinstance(name, str) or not _ARCHIVED_SEGMENT_NAME_RE.fullmatch(name) for name in member_list)
+            or type(member_count) is not int
+            or member_count != len(member_list)
+        ):
+            return False, "INVALID_ARCHIVE_MANIFEST"
         if (
             archive_manifest.get("originals_deleted") is not True
             or type(archive_manifest.get("file_count")) is not int
@@ -1015,7 +1026,7 @@ class MedallionCaptureConsumer:
         offload_matches = self._offload_manifests_for_session(session_id, cycle_token=cycle_token)
         if len(offload_matches) != 1:
             return _memoize((False, "OFFLOAD_MANIFEST_MISSING_OR_AMBIGUOUS"))
-        offload_path, offload_payload = offload_matches[0]
+        _offload_path, offload_payload = offload_matches[0]
         expected_offload_sha = offload_payload.get("manifest_sha256")
         unsigned_offload = dict(offload_payload)
         unsigned_offload.pop("manifest_sha256", None)
