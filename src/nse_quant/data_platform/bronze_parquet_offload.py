@@ -124,6 +124,8 @@ def _build_parity_evidence(session_id: str, report: dict[str, object]) -> tuple[
 
 def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None) -> tuple[bool, str]:
     session_id = session_dir.name
+    if session_dir.is_symlink() or not session_dir.is_dir():
+        return False, "INVALID_SESSION_DIRECTORY"
     if active_session_id and session_id == active_session_id:
         return False, "ACTIVE_OWNER_SESSION"
     final_path = session_dir / "session_final.json"
@@ -915,6 +917,8 @@ def archive_session_journals(
         or archive_root_resolved.is_relative_to(src_resolved)
     ):
         raise ValueError(f"Refusing overlapping archive_root {archive_root} and session_dir {session_dir}")
+    if session_dir.is_symlink() or not session_dir.is_dir():
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_DIR")
     if session_dir.name != session_id:
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="SESSION_ID_MISMATCH")
 
