@@ -312,3 +312,13 @@ finally:
 
    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
    Copy-Item "C:\Projects\nse_quant_platform\data\medallion\medallion.duckdb*" -Destination $backupDir -Force
+
+
+## Manifest lifecycle
+
+General Medallion manifest retention is deliberately separate from Bronze segment
+offload and journal archival. Use
+[MANIFEST_LIFECYCLE.md](MANIFEST_LIFECYCLE.md) and
+plan_manifest_lifecycle.py for read-only inventory and evidence-gated archive
+candidates. The planner preserves canonical lineage, acknowledgement/checkpoint,
+source, audit, receipt and replay manifests. It does not archive or delete files.
