@@ -2522,27 +2522,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                         continue
-                    if silver_replays_this_cycle >= max_silver_replays_this_cycle:
-                        outcomes.append(
-                            {
-                                "status": "SILVER_REPLAY_DEFERRED",
-                                "session_id": session_id,
-                                "decision_eligibility_asserted": False,
-                            }
-                        )
-                        continue
-                    silver_replays_this_cycle += 1
-                    replay_started = time.perf_counter()
                     try:
-                        core_silver = self._normalize_core_capture_silver(
+                        core_replay_required = self._core_silver_replay_required(
                             conn,
                             session_dir=session_dir,
                             session_id=session_id,
-                            parent_job_id=ingestion_job_id,
                             cycle_token=cycle_token,
                         )
-                        if core_silver.get("status") == "FAILED":
-                            raise CaptureFailure("CORE_SILVER_REPLAY_FAILED")
                         native_already_normalized = (
                             medallion_native_option_chain_silver.native_option_chain_session_normalized(
                                 conn,
@@ -2550,6 +2536,49 @@ class MedallionCaptureConsumer:
                                 parent_job_id=ingestion_job_id,
                             )
                         )
+                    except Exception as exc:
+                        outcomes.append(
+                            {
+                                "status": "SILVER_REPLAY_PREFLIGHT_BLOCKED",
+                                "session_id": session_id,
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
+                        continue
+
+                    if not core_replay_required and native_already_normalized:
+                        self._completed_session_ids.add(session_id)
+                        already_completed_count += 1
+                        continue
+                    if silver_replays_this_cycle >= max_silver_replays_this_cycle:
+                        outcomes.append(
+                            {
+                                "status": "SILVER_REPLAY_DEFERRED",
+                                "session_id": session_id,
+                                "core_silver_replay_required": core_replay_required,
+                                "native_silver_replay_required": not native_already_normalized,
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
+                        continue
+                    silver_replays_this_cycle += 1
+                    replay_started = time.perf_counter()
+                    try:
+                        core_silver = (
+                            self._normalize_core_capture_silver(
+                                conn,
+                                session_dir=session_dir,
+                                session_id=session_id,
+                                parent_job_id=ingestion_job_id,
+                                cycle_token=cycle_token,
+                            )
+                            if core_replay_required
+                            else {"status": "ALREADY_RECONCILED"}
+                        )
+                        if core_silver.get("status") == "FAILED":
+                            raise CaptureFailure("CORE_SILVER_REPLAY_FAILED")
                         native_silver = (
                             {"status": "ALREADY_NORMALIZED"}
                             if native_already_normalized
