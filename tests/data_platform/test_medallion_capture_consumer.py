@@ -460,7 +460,7 @@ def test_archive_sha256_mismatch_fails_closed(tmp_path: Path) -> None:
     archive_path = _write_pruned_archive(consumer, "session-pruned")
     archive_bytes = archive_path.read_bytes()
     archive_path.write_bytes(archive_bytes[:-1] + bytes([archive_bytes[-1] ^ 1]))
-    conn = _make_pruned_archive_conn()
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-pruned")
     try:
         is_pruned, reason = consumer._is_session_pruned_and_archived(
             conn,
@@ -478,7 +478,7 @@ def test_archive_fast_path_requires_durable_session_receipt(tmp_path: Path) -> N
     journal_root.mkdir(parents=True)
     consumer = _consumer(tmp_path, journal_root)
     _write_pruned_archive(consumer, "session-pruned")
-    conn = _make_pruned_archive_conn()
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-pruned")
     conn.execute("DELETE FROM medallion_audit.capture_session_receipts WHERE capture_session_id='session-pruned'")
     try:
         is_pruned, reason = consumer._is_session_pruned_and_archived(
@@ -497,7 +497,16 @@ def test_archive_fast_path_requires_native_silver_session_receipt(tmp_path: Path
     journal_root.mkdir(parents=True)
     consumer = _consumer(tmp_path, journal_root)
     _write_pruned_archive(consumer, "session-pruned")
-    conn = _make_pruned_archive_conn()
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-pruned")
+    conn.execute("DROP VIEW bronze.event_variants_unified")
+    conn.execute(
+        """
+        CREATE VIEW bronze.event_variants_unified AS
+        SELECT * FROM bronze.event_variants
+        UNION ALL
+        SELECT 'session-pruned', NULL, 'native-option-chain-snapshot@1'
+        """
+    )
     conn.execute("DELETE FROM silver.native_option_chain_session_receipts WHERE capture_session_id='session-pruned'")
     try:
         is_pruned, reason = consumer._is_session_pruned_and_archived(
@@ -516,7 +525,7 @@ def test_partial_prune_is_not_treated_as_archived_session(tmp_path: Path) -> Non
     journal_root.mkdir(parents=True)
     consumer = _consumer(tmp_path, journal_root)
     _write_pruned_archive(consumer, "session-pruned")
-    conn = _make_pruned_archive_conn(bronze_rows=1)
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-pruned", bronze_rows=1)
     try:
         is_pruned, reason = consumer._is_session_pruned_and_archived(
             conn,
@@ -534,10 +543,15 @@ def test_segment_receipt_counts_fall_back_to_unified_bronze_view(tmp_path: Path)
     journal_root.mkdir(parents=True, exist_ok=True)
     consumer = _consumer(tmp_path, journal_root)
     _write_pruned_archive(consumer, "session-pruned")
-    conn = _make_pruned_archive_conn()
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-pruned")
     conn.execute(
-        "CREATE VIEW bronze.event_variants_unified AS "
-        "SELECT 'session-pruned' AS capture_session_id, 'batch-1' AS first_batch_key"
+        """
+        CREATE OR REPLACE VIEW bronze.event_variants_unified AS
+        SELECT capture_session_id, first_batch_key, payload_format
+        FROM bronze.event_variants
+        UNION ALL
+        SELECT 'session-pruned', 'batch-1', 'kite_decoded_tick_json@1'
+        """
     )
     try:
         base_variants = consumer._segment_receipt_variants_table(conn)
@@ -635,9 +649,17 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
     sessions = ("session-a", "session-b")
     for session_id in sessions:
         _write_pruned_archive(consumer, session_id)
-    raw_conn = _make_pruned_archive_conn(session_id="session-a")
+    raw_conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-a")
     raw_conn.execute("INSERT INTO silver.market_observations VALUES ('session-b')")
-    _add_pruned_session_receipt(raw_conn, "session-b")
+    session_b_pins = _archive_receipt_pins(consumer, "session-b")
+    _add_pruned_session_receipt(
+        raw_conn,
+        "session-b",
+        manifest_sha256=str(session_b_pins["manifest_sha256"]),
+        ingestion_job_id=str(session_b_pins["ingestion_job_id"]),
+        segment_count=int(session_b_pins["segment_count"]),
+        record_count=int(session_b_pins["record_count"]),
+    )
     raw_conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
     conn = _CountingConnection(raw_conn)
     walks = _count_manifest_walks(monkeypatch)
@@ -716,8 +738,12 @@ def test_cached_receipt_table_never_uses_unified_view_when_verification_fails(tm
         duplicate = partition.parent / "duplicate"
         duplicate.mkdir()
         (duplicate / "_offload_manifest.json").write_bytes((partition / "_offload_manifest.json").read_bytes())
-    conn = _make_pruned_archive_conn(bronze_rows=1 if failure == "partial_prune" else 0)
-    conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
+    conn = _make_pruned_archive_conn_for_consumer(
+        consumer,
+        session_id="session-pruned",
+        bronze_rows=1 if failure == "partial_prune" else 0,
+    )
+    conn.execute("CREATE OR REPLACE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
     cycle_token = object()
     try:
         for _ in range(2):
@@ -733,7 +759,7 @@ def test_consumer_skips_fully_pruned_archived_large_session_before_seal_scan(tmp
     journal_root.mkdir(parents=True)
     consumer = _consumer(tmp_path, journal_root)
     _write_pruned_archive(consumer, session_id)
-    conn = _make_pruned_archive_conn(session_id=session_id)
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id=session_id)
     try:
         outcomes = consumer._consume_ready_sessions(
             conn,
