@@ -27,7 +27,7 @@ from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
 from nse_quant.data_platform.bronze_parquet_offload import verify_archive_manifest
 from nse_quant.data_platform.capture_health import CaptureHealth, inspect_capture
-from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads, sha256_hex
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_pretty, loads, sha256_hex
 from nse_quant.data_platform.native_kite_capture import CaptureFailure, VerifiedSegment, verify_sealed_session
 
 _CAPTURE_COMMANDS = {
@@ -731,6 +731,15 @@ def rehydrate_archived_segments(
         raise JournalRecoveryError(f"JOURNAL_ARCHIVE_MANIFEST_UNAVAILABLE:{manifest_error}")
     if archive_manifest.get("capture_session_id") != session_id:
         raise JournalRecoveryError("JOURNAL_ARCHIVE_SESSION_ID_MISMATCH")
+    archive_manifest_sha = archive_manifest.get("manifest_sha256")
+    if archive_manifest_sha is not None:
+        unsigned_archive_manifest = dict(archive_manifest)
+        unsigned_archive_manifest.pop("manifest_sha256", None)
+        actual_archive_manifest_sha = sha256_hex(
+            dumps_pretty(unsigned_archive_manifest, sort_keys=True, indent=2).encode("utf-8")
+        )
+        if not isinstance(archive_manifest_sha, str) or actual_archive_manifest_sha != archive_manifest_sha:
+            raise JournalRecoveryError("JOURNAL_ARCHIVE_MANIFEST_HASH_MISMATCH")
     if (
         archive_path.is_symlink()
         or not archive_path.is_file()
