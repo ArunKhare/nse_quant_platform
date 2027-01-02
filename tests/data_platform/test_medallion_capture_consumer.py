@@ -591,6 +591,36 @@ def test_archive_sha256_mismatch_fails_closed(tmp_path: Path) -> None:
     assert reason == "ARCHIVE_SHA256_MISMATCH"
 
 
+def test_missing_session_receipt_still_uses_fully_verified_archive_for_segment_replay(
+    tmp_path: Path,
+) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, "session-pruned")
+    conn = _make_pruned_archive_conn_for_consumer(consumer, session_id="session-pruned")
+    conn.execute(
+        "DELETE FROM medallion_audit.capture_session_receipts WHERE capture_session_id='session-pruned'"
+    )
+    try:
+        should_skip, skip_reason = consumer._is_session_pruned_and_archived(
+            conn,
+            journal_root / "session-pruned",
+            cycle_token=object(),
+        )
+        assert not should_skip
+        assert skip_reason == "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE"
+
+        source_table = consumer._session_receipt_variants_table(
+            conn,
+            session_id="session-pruned",
+            cycle_token=object(),
+        )
+        assert source_table == qualified_bronze_name(conn, "event_variants_unified")
+    finally:
+        conn.close()
+
+
 def test_archive_fast_path_requires_durable_session_receipt(tmp_path: Path) -> None:
     journal_root = tmp_path / "medallion" / "bronze" / "journals"
     journal_root.mkdir(parents=True)
