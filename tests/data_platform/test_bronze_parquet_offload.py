@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import json
 import tarfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import orjson
 import pytest
 
+from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.json_codec import sha256_hex
+from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
@@ -212,9 +218,110 @@ def _stage_pruned_session(
     tmp_path: Path,
     session_id: str,
 ) -> tuple[Path, Path]:
-    session_dir = _make_session_dir(tmp_path / "journals", session_id, sealed=True)
-    (session_dir / "segment-000001.jsonl").write_text('{"record":1}\n', encoding="utf-8")
-    (session_dir / "segment-000001.jsonl.seal.json").write_text('{"sealed":true}\n', encoding="utf-8")
+    session_dir = tmp_path / "journals" / session_id
+    journal = RawFrameJournal(session_dir, session_id)
+
+    audit_path = session_dir / "audit.duckdb"
+    with duckdb.connect(str(audit_path)) as audit_conn:
+        capture_ledger = AuditLedger(audit_conn)
+        capture_ledger.initialize()
+        capture_job = capture_ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id="kite_stream",
+            scope_ref=f"capture-session:{session_id}",
+            code_revision="offload-test-revision",
+            config_hash="a" * 64,
+        )
+        capture_ledger.transition(capture_job, JobState.RUNNING)
+        captured_at = datetime.now(UTC)
+        for index in range(3):
+            journal.append(
+                f"raw-frame-{index}".encode("utf-8"),
+                received_at=captured_at + timedelta(microseconds=index),
+                payload_format="kite_ws_binary_payload",
+            )
+        journal.close(clean=True, audit_job_id=capture_job)
+        capture_ledger.transition(capture_job, JobState.SUCCEEDED)
+
+    manifest_root = tmp_path / "manifests" / "capture_ingestion"
+    manifest_store = ManifestStore(manifest_root)
+    acknowledgement_refs: list[dict[str, object]] = []
+    for acknowledgement_path in sorted(session_dir.glob("ack-*.json")):
+        acknowledgement_bytes = acknowledgement_path.read_bytes()
+        acknowledgement_hash = sha256_hex(acknowledgement_bytes)
+        manifest_store.put(acknowledgement_bytes)
+        acknowledgement = orjson.loads(acknowledgement_bytes)
+        acknowledgement_refs.append(
+            {
+                "file": acknowledgement_path.name,
+                "manifest_sha256": acknowledgement_hash,
+                "ack_sequence": acknowledgement["ack_sequence"],
+                "first_record_id": acknowledgement["first_record_id"],
+                "last_record_id": acknowledgement["last_record_id"],
+                "record_count": acknowledgement["record_count"],
+                "segments": acknowledgement["segments"],
+                "data_durable_at": acknowledgement["data_durable_at"],
+            }
+        )
+
+    segments = verify_sealed_session(
+        session_dir,
+        acknowledgement_manifest_root=manifest_root,
+    )
+    plan = {
+        "command": "medallion.ingest_kite_session@1",
+        "session_id": session_id,
+        "acknowledgements": acknowledgement_refs,
+        "segments": [
+            {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+            for item in segments
+        ],
+        "target_db": str(tmp_path / "medallion.duckdb"),
+        "actor": "medallion_store_owner",
+        "code_revision": "offload-test-revision",
+    }
+    plan_bytes = orjson.dumps(plan, option=orjson.OPT_SORT_KEYS)
+    plan_hash = sha256_hex(plan_bytes)
+    manifest_store.put(plan_bytes)
+
+    ledger = AuditLedger(conn)
+    ledger.initialize()
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
+            capture_session_id VARCHAR PRIMARY KEY,
+            ingestion_job_id VARCHAR NOT NULL,
+            manifest_sha256 VARCHAR NOT NULL,
+            segment_count BIGINT NOT NULL,
+            record_count BIGINT NOT NULL,
+            ingested_at TIMESTAMPTZ NOT NULL
+        )
+        """
+    )
+    ingestion_job = ledger.plan_job(
+        command_name="medallion.ingest_kite_session@1",
+        actor_id="medallion_store_owner",
+        scope_ref="sha256:" + plan_hash,
+        code_revision="offload-test-revision",
+        config_hash="b" * 64,
+    )
+    with ledger.execution(ingestion_job):
+        pass
+    conn.execute(
+        """
+        INSERT INTO medallion_audit.capture_session_receipts
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [
+            session_id,
+            ingestion_job,
+            plan_hash,
+            len(segments),
+            sum(item.records for item in segments),
+            datetime.now(UTC),
+        ],
+    )
+
     (session_dir / ".owner_verify_pin.json").write_text("{}", encoding="utf-8")
     parquet_root = tmp_path / "bronze_parquet"
     staged = offload_closed_session(
