@@ -125,6 +125,15 @@ def _read_parity_evidence(
     actual = sha256_hex(dumps_pretty(evidence, sort_keys=True, indent=2).encode("utf-8"))
     if actual != expected or evidence.get("session_id") != session_id:
         return None, None
+    verified_at = evidence.get("verified_at_utc")
+    if not isinstance(verified_at, str):
+        return None, None
+    try:
+        verified_clock = datetime.fromisoformat(verified_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None, None
+    if verified_clock.tzinfo is None:
+        return None, None
     report = evidence.get("report")
     if not isinstance(report, dict) or report.get("session_id") != session_id:
         return None, None
@@ -141,6 +150,28 @@ def _read_parity_evidence(
     ):
         return None, None
     return evidence, expected
+
+
+def read_offload_parity_report(parquet_root: Path, session_id: str) -> dict[str, object] | None:
+    """Read a previously verified pre-prune parity report without rescanning events."""
+    matches: list[dict[str, object]] = []
+    event_root = parquet_root / "event_variants"
+    if not event_root.is_dir() or event_root.is_symlink():
+        return None
+    for path in sorted(event_root.rglob("_offload_manifest.json")):
+        if path.is_symlink():
+            continue
+        try:
+            payload = loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(payload, dict) and payload.get("session_id") == session_id:
+            matches.append(payload)
+    if len(matches) != 1:
+        return None
+    evidence, _ = _read_parity_evidence(matches[0], session_id)
+    report = evidence.get("report") if evidence is not None else None
+    return report if isinstance(report, dict) else None
 
 
 def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None) -> tuple[bool, str]:
@@ -409,8 +440,13 @@ def offload_closed_session(
         if delete_from_duckdb:
             from nse_quant.data_platform.bronze_parity import check_session_parity
 
-            if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
+            parity_report = check_session_parity(conn, session_id, parquet_root)
+            evidence = _build_parity_evidence(session_id, parity_report)
+            if evidence is None:
                 raise RuntimeError("Blocked unsafe compaction")
+            manifest_payload["parity_evidence"], manifest_payload["parity_evidence_sha256"] = evidence
+            _set_manifest_sha256(manifest_payload)
+            _atomic_write_json(manifest_path, manifest_payload)
             ensure_event_variants_union_view(conn, parquet_root=parquet_root, cutover_session=session_id)
             prune_stats = delete_session_rows_by_sequence_chunks(
                 conn,
@@ -619,7 +655,7 @@ def update_offload_prune_status(
         return False
     remaining_count = remaining[0]
     fully_pruned = remaining_count == 0
-    if fully_pruned and parity_report is not None:
+    if parity_report is not None:
         evidence = _build_parity_evidence(session_id, parity_report)
         if evidence is None:
             return False
@@ -686,17 +722,11 @@ def archive_session_journals(
     parity_evidence, parity_evidence_sha256 = _read_parity_evidence(offload_payload, session_id)
 
     if delete_originals and parity_evidence is None:
-        from nse_quant.data_platform.bronze_parity import check_session_parity
-
-        parity_report = check_session_parity(conn, session_id, parquet_root)
-        built = _build_parity_evidence(session_id, parity_report)
-        if built is None:
-            return ArchiveStats(session_id=session_id, status="SKIPPED", reason="UNSAFE_COMPACTION")
-        parity_evidence, parity_evidence_sha256 = built
-        offload_payload["parity_evidence"] = parity_evidence
-        offload_payload["parity_evidence_sha256"] = parity_evidence_sha256
-        _set_manifest_sha256(offload_payload)
-        _atomic_write_json(offload_path, offload_payload)
+        return ArchiveStats(
+            session_id=session_id,
+            status="SKIPPED",
+            reason="MISSING_PRE_PRUNE_PARITY_RECEIPT",
+        )
 
     if session_dir.is_symlink() or not session_dir.is_dir():
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_DIR")
