@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import orjson
 import tarfile
 from datetime import UTC, date, datetime, timedelta
 from multiprocessing import get_context
@@ -21,6 +22,7 @@ from nse_quant.data_platform import native_kite_capture as capture_module
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.json_codec import dumps_pretty, sha256_hex
+from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.bronze import (
     BronzeEvent,
     BronzeEventStore,
@@ -175,36 +177,35 @@ def _consumer(
 
 
 def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -> Path:
-    session_dir = consumer.journal_root / session_id
-    session_dir.mkdir(parents=True, exist_ok=True)
-    audit_job_id = f"capture-{session_id}"
-    with duckdb.connect(str(session_dir / "audit.duckdb")) as audit_conn:
-        ledger = AuditLedger(audit_conn)
-        ledger.initialize()
-        job_id = ledger.plan_job(
-            command_name="capture.kite_source_observations@1",
-            actor_id="kite_stream",
-            scope_ref=f"capture-session:{session_id}",
-            code_revision="capture-test-revision",
-            config_hash="a" * 64,
-        )
-        assert job_id == audit_job_id or isinstance(job_id, str)
-        ledger.transition(job_id, JobState.RUNNING)
-        ledger.transition(job_id, JobState.SUCCEEDED)
-        audit_job_id = job_id
-    (session_dir / "session_final.json").write_text(
-        json.dumps({
-            "capture_session_id": session_id,
-            "status": "CLOSED",
-            "journal_version": 1,
-            "audit_job_id": audit_job_id,
-        }),
-        encoding="utf-8",
+    session_dir = _capture_session(consumer.journal_root, session_id, records=1)
+    manifests = ManifestStore(consumer.manifest_root)
+    acknowledgement_refs = consumer._preserve_acknowledgements(session_dir, manifests)
+    segments = verify_sealed_session(
+        session_dir,
+        acknowledgement_manifest_root=consumer.manifest_root,
     )
-    segment = session_dir / "segment-000001.jsonl"
-    seal = session_dir / "segment-000001.jsonl.seal.json"
-    segment.write_text('{"event":1}\n', encoding="utf-8")
-    seal.write_text('{"sealed":true}\n', encoding="utf-8")
+    verified_segments = [
+        {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+        for item in segments
+    ]
+    plan = {
+        "command": "medallion.ingest_kite_session@1",
+        "session_id": session_id,
+        "acknowledgements": acknowledgement_refs,
+        "segments": verified_segments,
+        "target_db": str(consumer.medallion_db),
+        "actor": consumer.actor,
+        "code_revision": consumer.code_revision,
+    }
+    plan_bytes = orjson.dumps(plan, option=orjson.OPT_SORT_KEYS)
+    session_manifest_sha256 = sha256_hex(plan_bytes)
+    manifests.put(plan_bytes)
+
+    audit_job_id = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))["audit_job_id"]
+    acknowledgement_sha256s = {
+        path.name: sha256_hex(path.read_bytes())
+        for path in sorted(session_dir.glob("ack-*.json"))
+    }
 
     parquet_root = consumer.medallion_db.parent / "bronze_parquet"
     parquet_partition = parquet_root / "event_variants" / f"session_id={session_id}"
@@ -254,24 +255,42 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
     archive_dir.mkdir(parents=True, exist_ok=True)
     archive_path = archive_dir / "segments.tar.gz"
     with tarfile.open(archive_path, mode="w:gz", compresslevel=6) as archive:
-        archive.add(segment, arcname=segment.name, recursive=False)
-        archive.add(seal, arcname=seal.name, recursive=False)
+        for item in segments:
+            archive.add(item.path, arcname=item.path.name, recursive=False)
+            seal_path = session_dir / f"{item.path.name}.seal.json"
+            archive.add(seal_path, arcname=seal_path.name, recursive=False)
     archive_bytes = archive_path.read_bytes()
     archive_manifest = {
         "capture_session_id": session_id,
         "archive_file": str(archive_path),
         "archive_bytes": len(archive_bytes),
         "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
-        "file_count": 2,
-        "members": [segment.name, seal.name],
-        "segment_count": 1,
-        "seal_count": 1,
+        "file_count": len(segments) * 2,
+        "members": sorted(
+            [item.path.name for item in segments]
+            + [f"{item.path.name}.seal.json" for item in segments]
+        ),
+        "segment_count": len(segments),
+        "seal_count": len(segments),
         "originals_deleted": True,
-        "deleted_file_count": 2,
+        "deleted_file_count": len(segments) * 2,
         "parity_evidence": parity_evidence,
         "parity_evidence_sha256": parity_digest,
         "bronze_pruned_at_utc": "2027-01-01T10:01:00+00:00",
         "last_unlink_at_utc": "2027-01-01T10:02:00+00:00",
+        "capture_audit_job_id": audit_job_id,
+        "capture_audit_sha256": hashlib.sha256((session_dir / "audit.duckdb").read_bytes()).hexdigest(),
+        "session_start_sha256": hashlib.sha256((session_dir / "session_start.json").read_bytes()).hexdigest(),
+        "session_final_sha256": hashlib.sha256((session_dir / "session_final.json").read_bytes()).hexdigest(),
+        "acknowledgement_sha256s": acknowledgement_sha256s,
+        "verified_segments": verified_segments,
+        "verified_segment_count": len(segments),
+        "verified_record_count": sum(item.records for item in segments),
+        "ingestion_job_id": f"ingestion-{session_id}",
+        "session_manifest_sha256": session_manifest_sha256,
+        "ingestion_receipt_segment_count": len(segments),
+        "ingestion_receipt_record_count": sum(item.records for item in segments),
+        "native_option_chain_session_receipt": False,
     }
     archive_manifest["manifest_sha256"] = sha256_hex(
         dumps_pretty(archive_manifest, sort_keys=True, indent=2).encode("utf-8")
@@ -287,6 +306,8 @@ def _make_pruned_archive_conn(
     *,
     session_id: str = "session-pruned",
     bronze_rows: int = 0,
+    manifest_sha256: str = "a" * 64,
+    ingestion_job_id: str | None = None,
 ) -> duckdb.DuckDBPyConnection:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA bronze")
@@ -351,19 +372,30 @@ def _make_pruned_archive_conn(
         )
         """
     )
-    _add_pruned_session_receipt(conn, session_id)
+    _add_pruned_session_receipt(
+        conn,
+        session_id,
+        manifest_sha256=manifest_sha256,
+        ingestion_job_id=ingestion_job_id,
+    )
     return conn
 
 
-def _add_pruned_session_receipt(conn: duckdb.DuckDBPyConnection, session_id: str) -> None:
-    job_id = f"ingestion-{session_id}"
+def _add_pruned_session_receipt(
+    conn: duckdb.DuckDBPyConnection,
+    session_id: str,
+    *,
+    manifest_sha256: str = "a" * 64,
+    ingestion_job_id: str | None = None,
+) -> None:
+    job_id = ingestion_job_id or f"ingestion-{session_id}"
     conn.execute(
         "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, 1, 1)",
-        [session_id, job_id, "a" * 64],
+        [session_id, job_id, manifest_sha256],
     )
     conn.execute(
         "INSERT INTO medallion_audit.jobs VALUES (?, ?, NULL, ?)",
-        [job_id, "medallion.ingest_kite_session@1", "sha256:" + "a" * 64],
+        [job_id, "medallion.ingest_kite_session@1", "sha256:" + manifest_sha256],
     )
     conn.execute(
         """
