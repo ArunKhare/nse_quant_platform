@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 from datetime import UTC, datetime
@@ -255,6 +256,31 @@ def main() -> int:
                 segment_names={p.name for p in seg_files},
             )
 
+        journal_archive_manifest_sha256 = None
+        journal_archive_tar_sha256 = None
+        journal_archive_manifest_path = None
+        if action == "DONE":
+            receipt_path = args.archive_root / sid / "archive_manifest.json"
+            receipt = _load_json(receipt_path)
+            if receipt is None or receipt.get("capture_session_id") != sid:
+                action, reason, archive_verified = (
+                    "BLOCKED_INVALID_ARCHIVE",
+                    "ARCHIVE_RECEIPT_CHANGED_AFTER_VERIFICATION",
+                    False,
+                )
+            else:
+                archive_sha = receipt.get("archive_sha256")
+                if not isinstance(archive_sha, str) or len(archive_sha) != 64:
+                    action, reason, archive_verified = (
+                        "BLOCKED_INVALID_ARCHIVE",
+                        "ARCHIVE_RECEIPT_DIGEST_INVALID",
+                        False,
+                    )
+                else:
+                    journal_archive_manifest_sha256 = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+                    journal_archive_tar_sha256 = archive_sha
+                    journal_archive_manifest_path = str(receipt_path)
+
         plan.append(
             {
                 "session_id": sid,
@@ -267,6 +293,9 @@ def main() -> int:
                 "segment_files": len(seg_files),
                 "segment_bytes": seg_bytes,
                 "archived": archive_verified,
+                "journal_archive_manifest_path": journal_archive_manifest_path,
+                "journal_archive_manifest_sha256": journal_archive_manifest_sha256,
+                "journal_archive_tar_sha256": journal_archive_tar_sha256,
             }
         )
 
