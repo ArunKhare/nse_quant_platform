@@ -813,8 +813,14 @@ class MedallionCaptureConsumer:
         session_dir: Path,
         *,
         cycle_token: object | None = None,
+        require_complete_receipts: bool = True,
     ) -> tuple[bool, str]:
-        """Confirm the session is safely represented by verified Parquet/archive and Silver rows."""
+        """Verify a cold source archive; optionally require complete ingestion/Silver receipts.
+
+        The skip path requires the full receipt set. Segment-receipt lookup may
+        use the archive as a Bronze read source even when the final session
+        receipt is missing, so the owner can replay and complete that receipt.
+        """
         session_id = session_dir.name
         if cycle_token is not None:
             self._clear_archive_cycle_cache(cycle_token)
@@ -989,12 +995,12 @@ class MedallionCaptureConsumer:
             expected_sha,
             expected_count,
         )
-        cached_archive = self._pruned_archive_cache.get(session_id) if cycle_token is not None else None
+        cached_archive = (\n            self._pruned_archive_cache.get(session_id)\n            if cycle_token is not None and require_complete_receipts else None\n        )
         if cached_archive is not None and cached_archive[0] == fingerprint:
             return cached_archive[1]
 
         def _memoize(verdict: tuple[bool, str]) -> tuple[bool, str]:
-            if cycle_token is not None:
+            if cycle_token is not None and require_complete_receipts:
                 self._pruned_archive_cache[session_id] = (fingerprint, verdict)
             return verdict
 
@@ -1066,9 +1072,18 @@ class MedallionCaptureConsumer:
                 """,
                 [session_id],
             ).fetchall()
-            if len(receipt_rows) != 1:
+            if len(receipt_rows) > 1 or (require_complete_receipts and len(receipt_rows) != 1):
                 return _memoize((False, "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE"))
-            ingestion_job_id, session_manifest_sha256, receipt_segment_count, receipt_record_count = receipt_rows[0]
+            if receipt_rows:
+                ingestion_job_id, session_manifest_sha256, receipt_segment_count, receipt_record_count = receipt_rows[0]
+            else:
+                # The archive manifest is itself pinned to the original session
+                # plan and receipt. Use those immutable pins to verify committed
+                # segment receipts without pretending the parent receipt exists.
+                ingestion_job_id = archive_manifest.get("ingestion_job_id")
+                session_manifest_sha256 = archive_manifest.get("session_manifest_sha256")
+                receipt_segment_count = archive_manifest.get("ingestion_receipt_segment_count")
+                receipt_record_count = archive_manifest.get("ingestion_receipt_record_count")
             if (
                 not isinstance(ingestion_job_id, str)
                 or not ingestion_job_id
@@ -1244,13 +1259,25 @@ class MedallionCaptureConsumer:
                 """,
                 [ingestion_job_id],
             ).fetchone()
-            if parent_audit != (
-                "medallion.ingest_kite_session@1",
-                None,
-                "sha256:" + session_manifest_sha256,
-                "SUCCEEDED",
+            if require_complete_receipts:
+                if parent_audit != (
+                    "medallion.ingest_kite_session@1",
+                    None,
+                    "sha256:" + session_manifest_sha256,
+                    "SUCCEEDED",
+                ):
+                    return _memoize((False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED_OR_SCOPE_MISMATCH"))
+            elif (
+                parent_audit is None
+                or parent_audit[0] != "medallion.ingest_kite_session@1"
+                or parent_audit[1] is not None
+                or parent_audit[2] != "sha256:" + session_manifest_sha256
             ):
-                return _memoize((False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED_OR_SCOPE_MISMATCH"))
+                return _memoize((False, "ARCHIVE_PARENT_PLAN_AUDIT_MISSING_OR_MISMATCHED"))
+
+            if not require_complete_receipts:
+                return _memoize((True, "ARCHIVE_READ_SOURCE_VERIFIED"))
+
             remaining_bronze = conn.execute(
                 'SELECT COUNT(*) FROM "bronze"."event_variants" WHERE capture_session_id = ?',
                 [session_id],
@@ -1340,6 +1367,7 @@ class MedallionCaptureConsumer:
                 conn,
                 self.journal_root / session_id,
                 cycle_token=cycle_token,
+                require_complete_receipts=False,
             )
             table = self._segment_receipt_variants_table(
                 conn,
