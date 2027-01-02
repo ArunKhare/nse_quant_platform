@@ -19,7 +19,7 @@ from nse_quant.data_platform.journal_recovery import (
     repair_failed_session,
     repair_medallion_orphan_attempt,
 )
-from nse_quant.data_platform.json_codec import canonical_hash_bytes, sha256_hex
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_pretty, sha256_hex
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 
 
@@ -216,6 +216,9 @@ def _create_journal_archive(session_dir: Path, archive_root: Path) -> tuple[Path
         "originals_deleted": True,
         "deleted_file_count": len(members),
     }
+    archive_manifest["manifest_sha256"] = sha256_hex(
+        dumps_pretty(archive_manifest, sort_keys=True, indent=2).encode("utf-8")
+    )
     (archive_dir / "archive_manifest.json").write_text(
         json.dumps(archive_manifest, sort_keys=True),
         encoding="utf-8",
