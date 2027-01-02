@@ -183,3 +183,24 @@ def test_archive_index_marks_copy_verified_only_after_digest_and_size_match(tmp_
     result = _row(build_plan(root, _evidence("archived-1"), archive_root), "archived-1")
     assert result["action"] == "READY_TO_ARCHIVE"
     assert result["reason"] == "ARCHIVE_CONTENT_MISMATCH"
+
+
+def test_duplicate_manifest_ids_are_blocked_as_ambiguous(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    _write_manifest(root, "copy-a.json", {
+        "manifest_id": "duplicate-id",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+    _write_manifest(root, "copy-b.json", {
+        "manifest_id": "duplicate-id",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+
+    rows = build_plan(root, _evidence("duplicate-id"))
+    assert len(rows) == 2
+    assert all(row["action"] == "BLOCKED" for row in rows)
+    assert all(row["reason"] == "AMBIGUOUS_MANIFEST_ID" for row in rows)
