@@ -298,7 +298,7 @@ def test_verified_archive_rehydrates_missing_segments_without_rewriting_journal_
 def test_archive_rehydration_never_overwrites_conflicting_journal_files(tmp_path: Path) -> None:
     session_dir, manifest_root, _ = _capture_fixture(tmp_path)
     archive_root = tmp_path / "archive" / "journals"
-    _, source_files = _create_journal_archive(session_dir, archive_root)
+    _, source_files = _create_journal_archive(session_dir, archive_root, manifest_root)
     segment_path = next(path for path in source_files if path.name.endswith(".jsonl"))
     segment_path.write_bytes(b"conflicting-current-segment")
     seal_path = next(path for path in source_files if path.name.endswith(".seal.json"))
