@@ -348,12 +348,30 @@ def _central_medallion_db(db_path: Path) -> duckdb.DuckDBPyConnection:
 
 
 def _make_orphan_job(db_path: Path, *, stale: bool = True, child_running: bool = False) -> str:
+    manifest_root = db_path.parent / "manifests" / "capture_ingestion"
+    manifest_root.mkdir(parents=True, exist_ok=True)
+    plan = {
+        "command": "medallion.ingest_kite_session@1",
+        "session_id": "orphan-session",
+        "acknowledgements": [
+            {"file": "ack-000001.json", "manifest_sha256": "e" * 64}
+        ],
+        "segments": [
+            {"file": "segment-000001.jsonl", "sha256": "d" * 64, "records": 1}
+        ],
+        "target_db": str(db_path),
+        "actor": "medallion_store_owner",
+        "code_revision": "test-revision",
+    }
+    plan_bytes = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    plan_sha256 = sha256_hex(plan_bytes)
+    (manifest_root / f"{plan_sha256}.json").write_bytes(plan_bytes)
     with _central_medallion_db(db_path) as conn:
         ledger = AuditLedger(conn)
         job_id = ledger.plan_job(
             command_name="medallion.ingest_kite_session@1",
             actor_id="medallion_store_owner",
-            scope_ref="sha256:" + "b" * 64,
+            scope_ref="sha256:" + plan_sha256,
             code_revision="test-revision",
             config_hash="c" * 64,
         )
@@ -390,13 +408,14 @@ def test_stale_orphan_parent_attempt_requires_exact_history_and_is_cancelled(tmp
     db_path = tmp_path / "medallion.duckdb"
     job_id = _make_orphan_job(db_path)
 
-    plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=30)
+    plan = inspect_medallion_orphan_attempts(\n        db_path, manifest_root=db_path.parent / "manifests" / "capture_ingestion", stale_after_minutes=30\n    )
     [candidate] = [row for row in plan["candidates"] if row["job_id"] == job_id]
     assert candidate["action"] == "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"
 
     result = repair_medallion_orphan_attempt(
         db_path,
         job_id,
+        manifest_root=db_path.parent / "manifests" / "capture_ingestion",
         owner_stopped=True,
         stale_after_minutes=30,
     )
@@ -417,7 +436,9 @@ def test_active_child_job_blocks_orphan_parent_repair(tmp_path: Path) -> None:
     db_path = tmp_path / "medallion.duckdb"
     job_id = _make_orphan_job(db_path, child_running=True)
 
-    plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=30)
+    plan = inspect_medallion_orphan_attempts(
+        db_path, manifest_root=db_path.parent / "manifests" / "capture_ingestion", stale_after_minutes=30
+    )
     [candidate] = [row for row in plan["candidates"] if row["job_id"] == job_id]
     assert candidate["action"] == "BLOCKED_OR_NOT_AN_ORPHAN"
     assert candidate["nonterminal_child_jobs"]
