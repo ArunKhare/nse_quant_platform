@@ -98,6 +98,7 @@ def _references(payload: Mapping[str, Any]) -> set[str]:
                     key in REFERENCE_FIELDS
                     or key.endswith("_manifest_ids")
                     or key.endswith("_manifest_sha256")
+                    or (key == "manifest_id" and not root)
                     or (key.endswith("_manifest_id") and not (root and key == "manifest_id"))
                 )
                 if ref_field:
