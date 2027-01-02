@@ -387,6 +387,15 @@ def _stage_pruned_session(
         [session_id],
     )
     store = BronzeEventStore(conn)
+    conn.execute(
+        "DELETE FROM bronze.event_variants WHERE capture_session_id=?",
+        [session_id],
+    )
+    conn.execute(
+        "DELETE FROM silver.market_observations WHERE capture_session_id=?",
+        [session_id],
+    )
+    source_record_index = 0
     for segment in segments:
         raw = segment.path.read_bytes()
         events = parse_events(raw)
@@ -412,14 +421,15 @@ def _stage_pruned_session(
                 input_artifact=raw,
                 job_id=segment_job,
             )
-        for index, event in enumerate(events, start=1):
+        for event in events:
+            source_record_index += 1
             conn.execute(
                 """
                 UPDATE bronze.event_variants
                 SET event_id=?
                 WHERE capture_event_id=? AND capture_session_id=?
                 """,
-                [f"ev_{index}", event.capture_event_id, session_id],
+                [f"ev_{source_record_index}", event.capture_event_id, session_id],
             )
             conn.execute(
                 "INSERT INTO silver.market_observations VALUES (?, ?)",
