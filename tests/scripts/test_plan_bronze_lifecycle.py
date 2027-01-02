@@ -132,6 +132,7 @@ def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case:
             archive_manifest.update(
                 {
                     "deleted_file_count": 1,
+                    "bronze_pruned_at_utc": "2027-01-01T00:00:30+00:00",
                     "last_unlink_at_utc": "2027-01-01T00:01:00+00:00",
                     "parity_evidence": parity_evidence,
                     "parity_evidence_sha256": sha256_hex(
