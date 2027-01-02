@@ -12,6 +12,7 @@ from nse_quant.data_platform.bronze_parity import check_session_parity
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
+    read_offload_parity_report,
     update_offload_prune_status,
 )
 from nse_quant.data_platform.bronze_parquet_reader import (
@@ -341,6 +342,36 @@ def test_legacy_deleted_archive_without_pre_prune_receipt_stays_blocked(tmp_path
     assert updated["last_unlink_at_utc"] == "2027-01-01T00:00:00+00:00"
     assert "parity_evidence" not in updated
     assert updated["originals_deleted"] is True
+
+def test_pre_prune_parity_receipt_survives_interrupted_prune(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    parity = check_session_parity(conn, session_id, parquet_root)
+    assert parity["compaction_safe"] is True
+    verified_at = datetime.now(UTC).isoformat()
+    conn.execute(
+        "DELETE FROM bronze.event_variants WHERE capture_session_id = ? AND ingest_sequence = 1",
+        [session_id],
+    )
+    assert not update_offload_prune_status(
+        conn,
+        session_id=session_id,
+        parquet_root=parquet_root,
+        parity_report=parity,
+        parity_verified_at_utc=verified_at,
+    )
+    [offload_path] = list(parquet_root.rglob("_offload_manifest.json"))
+    partial = json.loads(offload_path.read_text(encoding="utf-8"))
+    assert partial["duckdb_pruned"] is False
+    assert partial["parity_evidence"]["verified_at_utc"] == verified_at
+
+    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
+    assert update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
+    reused = read_offload_parity_report(parquet_root, session_id)
+    assert reused is not None
+    assert reused["compaction_safe"] is True
+    assert read_offload_parity_report(parquet_root, session_id) == reused
 
 def test_archive_rejects_partial_prune_and_overlapping_paths(tmp_path: Path) -> None:
     conn = _make_duckdb_with_bronze(tmp_path)
