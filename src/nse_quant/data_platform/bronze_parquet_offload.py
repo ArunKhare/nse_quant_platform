@@ -126,8 +126,21 @@ def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None
     session_id = session_dir.name
     if active_session_id and session_id == active_session_id:
         return False, "ACTIVE_OWNER_SESSION"
-    if not (session_dir / "session_final.json").exists():
+    final_path = session_dir / "session_final.json"
+    if final_path.is_symlink() or not final_path.is_file():
         return False, "MISSING_SESSION_FINAL"
+    try:
+        final = loads(final_path.read_bytes())
+    except (OSError, ValueError):
+        return False, "INVALID_SESSION_FINAL"
+    if (
+        not isinstance(final, dict)
+        or final.get("capture_session_id") != session_id
+        or final.get("status") != "CLOSED"
+        or type(final.get("journal_version")) is not int
+        or final.get("journal_version") != 1
+    ):
+        return False, "SESSION_NOT_CLOSED_OR_IDENTITY_INVALID"
     return True, "SEALED"
 
 
@@ -611,9 +624,11 @@ def update_offload_prune_status(
     payload.pop("parity_evidence_sha256", None)
 
     if fully_pruned:
+        from nse_quant.data_platform.bronze_parquet_reader import ensure_event_variants_union_view
         from nse_quant.data_platform.bronze_parity import check_session_parity
 
         try:
+            ensure_event_variants_union_view(conn, parquet_root=parquet_root, cutover_session=session_id)
             parity_report = check_session_parity(conn, session_id, parquet_root)
             evidence, evidence_sha256 = _build_parity_evidence(session_id, parity_report)
         except (duckdb.Error, OSError, RuntimeError, ValueError):
@@ -658,6 +673,17 @@ def archive_session_journals(
     final_path = session_dir / "session_final.json"
     if final_path.is_symlink() or not final_path.is_file():
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="MISSING_SESSION_FINAL")
+    try:
+        final_payload = loads(final_path.read_bytes())
+    except (OSError, ValueError):
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_FINAL")
+    if (
+        not isinstance(final_payload, dict)
+        or final_payload.get("capture_session_id") != session_id
+        or final_payload.get("status") != "CLOSED"
+        or final_payload.get("journal_version") != 1
+    ):
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="SESSION_NOT_CLOSED_OR_IDENTITY_INVALID")
 
     pq_ok, pq_reason = _verify_offload_manifest(parquet_root, session_id)
     if not pq_ok:
@@ -691,6 +717,9 @@ def archive_session_journals(
     from nse_quant.data_platform.bronze_parity import check_session_parity
 
     try:
+        from nse_quant.data_platform.bronze_parquet_reader import ensure_event_variants_union_view
+
+        ensure_event_variants_union_view(conn, parquet_root=parquet_root, cutover_session=session_id)
         parity_report = check_session_parity(conn, session_id, parquet_root)
         parity_evidence, parity_evidence_sha256 = _build_parity_evidence(session_id, parity_report)
     except (duckdb.Error, OSError, RuntimeError, ValueError) as exc:
