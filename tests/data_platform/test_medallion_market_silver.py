@@ -267,3 +267,52 @@ def test_exact_retry_does_not_duplicate_source_observation(connection) -> None:
             code_revision="d" * 40,
         )
     assert connection.execute("SELECT count(*) FROM silver.market_observations").fetchone() == (1,)
+
+
+
+def test_replays_core_silver_from_unified_bronze_after_base_prune(connection) -> None:
+    event = _event()
+    _insert(connection, event)
+    connection.execute(
+        """
+        CREATE TABLE bronze.archive_parquet_rows AS
+        SELECT * FROM bronze.event_variants
+        """
+    )
+    connection.execute("DELETE FROM bronze.event_variants")
+    connection.execute(
+        """
+        CREATE VIEW bronze.event_variants_unified AS
+        SELECT * FROM bronze.event_variants
+        UNION ALL BY NAME
+        SELECT * FROM bronze.archive_parquet_rows
+        """
+    )
+    parent = _parent(AuditLedger(connection))
+
+    without_fallback = normalize_kite_session(
+        connection,
+        capture_session_id="session-001",
+        parent_job_id=parent,
+        actor_id="medallion_owner",
+        code_revision="d" * 40,
+    )
+    assert without_fallback["status"] == "NORMALIZED"
+    assert without_fallback["source_observations"] == 0
+
+    parent_with_fallback = _parent(AuditLedger(connection))
+    result = normalize_kite_session(
+        connection,
+        capture_session_id="session-001",
+        parent_job_id=parent_with_fallback,
+        actor_id="medallion_owner",
+        code_revision="d" * 40,
+        replay_unified_fallback=True,
+        replay_allow_kite_source=True,
+    )
+
+    assert result["status"] == "NORMALIZED"
+    assert result["source_observations"] == 1
+    assert connection.execute(
+        "SELECT capture_event_id, instrument_ref FROM silver.market_observations"
+    ).fetchall() == [(event.capture_event_id, "NSE:RELIANCE:SPOT:738561")]
