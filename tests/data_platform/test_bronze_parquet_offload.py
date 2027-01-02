@@ -10,9 +10,6 @@ import orjson
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.json_codec import sha256_hex
-from nse_quant.data_platform.manifests import ManifestStore
-from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
@@ -23,6 +20,9 @@ from nse_quant.data_platform.bronze_parquet_reader import (
     ensure_event_variants_union_view,
     list_offloaded_session_ids,
 )
+from nse_quant.data_platform.json_codec import sha256_hex
+from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 
 
 def _make_duckdb_with_bronze(tmp_path: Path) -> duckdb.DuckDBPyConnection:
