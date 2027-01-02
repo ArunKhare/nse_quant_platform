@@ -60,10 +60,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db-path", type=Path, default=DEFAULT_DB)
     parser.add_argument("--manifest-root", type=Path, default=DEFAULT_MANIFEST_ROOT)
     parser.add_argument("--bronze-plan-dir", type=Path, default=DEFAULT_LIFECYCLE_PLANS)
-    parser.add_argument("--bronze-plan", type=Path, default=None, help="Exact versioned Bronze lifecycle plan; defaults to newest in --bronze-plan-dir")
+    parser.add_argument(
+        "--bronze-plan",
+        type=Path,
+        default=None,
+        help="Exact versioned Bronze lifecycle plan; defaults to newest in --bronze-plan-dir",
+    )
     parser.add_argument("--journal-archive-root", type=Path, default=DEFAULT_JOURNAL_ARCHIVE_ROOT)
     parser.add_argument("--archive-root", type=Path, default=DEFAULT_MANIFEST_ARCHIVE_ROOT)
-    parser.add_argument("--archive-eligible", action="store_true", help="Write content-addressed gzip copies and verify decompression/readback")
+    parser.add_argument(
+        "--archive-eligible",
+        action="store_true",
+        help="Write content-addressed gzip copies and verify decompression/readback",
+    )
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
 
