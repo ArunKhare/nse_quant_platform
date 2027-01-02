@@ -353,6 +353,44 @@ def test_archive_sha256_mismatch_fails_closed(tmp_path: Path) -> None:
     assert reason == "ARCHIVE_SHA256_MISMATCH"
 
 
+def test_archive_fast_path_requires_durable_session_receipt(tmp_path: Path) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, "session-pruned")
+    conn = _make_pruned_archive_conn()
+    conn.execute("DELETE FROM medallion_audit.capture_session_receipts WHERE capture_session_id='session-pruned'")
+    try:
+        is_pruned, reason = consumer._is_session_pruned_and_archived(
+            conn,
+            journal_root / "session-pruned",
+            cycle_token=object(),
+        )
+    finally:
+        conn.close()
+    assert not is_pruned
+    assert reason == "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE"
+
+
+def test_archive_fast_path_requires_native_silver_session_receipt(tmp_path: Path) -> None:
+    journal_root = tmp_path / "medallion" / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    _write_pruned_archive(consumer, "session-pruned")
+    conn = _make_pruned_archive_conn()
+    conn.execute("DELETE FROM silver.native_option_chain_session_receipts WHERE capture_session_id='session-pruned'")
+    try:
+        is_pruned, reason = consumer._is_session_pruned_and_archived(
+            conn,
+            journal_root / "session-pruned",
+            cycle_token=object(),
+        )
+    finally:
+        conn.close()
+    assert not is_pruned
+    assert reason == "NATIVE_SILVER_SESSION_RECEIPT_MISSING"
+
+
 def test_partial_prune_is_not_treated_as_archived_session(tmp_path: Path) -> None:
     journal_root = tmp_path / "medallion" / "bronze" / "journals"
     journal_root.mkdir(parents=True)
