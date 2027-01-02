@@ -228,23 +228,25 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
         },
     }
     parity_digest = sha256_hex(dumps_pretty(parity_evidence, sort_keys=True, indent=2).encode("utf-8"))
-    (parquet_partition / "_offload_manifest.json").write_text(
-        json.dumps(
+    offload_payload = {
+        "session_id": session_id,
+        "duckdb_pruned": True,
+        "parity_evidence": parity_evidence,
+        "parity_evidence_sha256": parity_digest,
+        "pruned_at_utc": "2027-01-01T10:01:00+00:00",
+        "parquet_files": [
             {
-                "session_id": session_id,
-                "duckdb_pruned": True,
-                "parity_evidence": parity_evidence,
-                "parity_evidence_sha256": parity_digest,
-                "pruned_at_utc": "2027-01-01T10:01:00+00:00",
-                "parquet_files": [
-                    {
-                        "name": parquet_file.name,
-                        "sha256": hashlib.sha256(parquet_file.read_bytes()).hexdigest(),
-                        "bytes": parquet_file.stat().st_size,
-                    }
-                ],
+                "name": parquet_file.name,
+                "sha256": hashlib.sha256(parquet_file.read_bytes()).hexdigest(),
+                "bytes": parquet_file.stat().st_size,
             }
-        ),
+        ],
+    }
+    offload_payload["manifest_sha256"] = sha256_hex(
+        dumps_pretty(offload_payload, sort_keys=True, indent=2).encode("utf-8")
+    )
+    (parquet_partition / "_offload_manifest.json").write_text(
+        json.dumps(offload_payload),
         encoding="utf-8",
     )
 
