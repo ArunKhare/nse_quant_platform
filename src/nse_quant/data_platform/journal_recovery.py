@@ -1275,6 +1275,15 @@ def main(argv: list[str] | None = None) -> int:
     inspect_parser.add_argument("--deep", action="store_true", help="Also run journal-to-Bronze/Silver full reconciliation")
     inspect_parser.add_argument("--stale-after-minutes", type=int, default=30)
 
+    reconcile_parser = sub.add_parser(
+        "reconcile",
+        parents=[common],
+        help="Strict read-only journal-to-Bronze/Silver reconciliation for selected sessions",
+    )
+    reconcile_parser.add_argument("--session", action="append", default=[])
+    reconcile_parser.add_argument("--all", action="store_true")
+    reconcile_parser.add_argument("--allow-interrupted-recovery", action="store_true")
+
     recover_parser = sub.add_parser("recover", parents=[common], help="Plan/apply safe FAILED-to-INTERRUPTED recovery")
     recover_parser.add_argument("--session", action="append", required=True)
     recover_parser.add_argument("--apply", action="store_true")
@@ -1316,6 +1325,82 @@ def main(argv: list[str] | None = None) -> int:
             print_progress(report)
             print(f"Report written: {report_path}")
             return 0
+
+        if args.command == "reconcile":
+            if args.all and args.session:
+                raise JournalRecoveryError("USE_EITHER_RECONCILE_ALL_OR_EXPLICIT_SESSIONS")
+            if not args.all and not args.session:
+                raise JournalRecoveryError("RECONCILE_REQUIRES_SESSION_OR_ALL")
+            selected = (
+                sorted(
+                    path for path in args.journals_dir.iterdir()
+                    if path.is_dir() and not path.is_symlink()
+                )
+                if args.all else [args.journals_dir / session_id for session_id in args.session]
+            )
+            rows: list[dict[str, Any]] = []
+            for session_dir in selected:
+                final, final_error = _read_object(session_dir / "session_final.json")
+                if final_error or final is None:
+                    rows.append({
+                        "session_id": session_dir.name,
+                        "status": "SESSION_FINAL_UNAVAILABLE",
+                        "reason": final_error,
+                        "decision_eligibility_asserted": False,
+                    })
+                    continue
+                final_status = final.get("status")
+                if final_status == "FAILED":
+                    rows.append({
+                        "session_id": session_dir.name,
+                        "status": "FAILED_SESSION_REQUIRES_INTERRUPTED_RECOVERY",
+                        "decision_eligibility_asserted": False,
+                    })
+                    continue
+                if final_status == "INTERRUPTED" and not args.allow_interrupted_recovery:
+                    rows.append({
+                        "session_id": session_dir.name,
+                        "status": "INTERRUPTED_RECOVERY_FLAG_REQUIRED",
+                        "decision_eligibility_asserted": False,
+                    })
+                    continue
+                try:
+                    result = reconcile_capture_session(
+                        session_dir=session_dir,
+                        medallion_db=args.medallion_db,
+                        acknowledgement_manifest_root=args.manifest_root,
+                        allow_interrupted_recovery=(
+                            final_status == "INTERRUPTED" and args.allow_interrupted_recovery
+                        ),
+                    )
+                except Exception as exc:
+                    result = {
+                        "session_id": session_dir.name,
+                        "status": "RECONCILIATION_ERROR",
+                        "error_type": type(exc).__name__,
+                        "reason": str(exc)[:512],
+                        "decision_eligibility_asserted": False,
+                    }
+                rows.append(result)
+            report = {
+                "schema_version": "journal-bronze-reconciliation@1",
+                "generated_at_utc": datetime.now(UTC).isoformat(),
+                "sessions": rows,
+                "summary": {
+                    "pass": sum(row.get("status") == "PASS" for row in rows),
+                    "blocked": sum(row.get("status") != "PASS" for row in rows),
+                },
+                "decision_eligibility_asserted": False,
+                "live_trading_authority": False,
+            }
+            report_path = _write_report(
+                report,
+                args.report or Path("reports/medallion/journal-recovery/reconcile.json"),
+            )
+            for row in rows:
+                print(f"{row.get('session_id','-')}: {row.get('status','UNKNOWN')}")
+            print(f"Report written: {report_path}")
+            return 0 if report["summary"]["blocked"] == 0 else 2
 
         if args.command == "recover":
             if not args.apply:
