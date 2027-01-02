@@ -17,6 +17,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
     update_offload_prune_status,
+    verify_session_for_offload_prune,
 )
 from nse_quant.data_platform.bronze_parquet_reader import (
     ensure_event_variants_union_view,
@@ -185,32 +186,26 @@ def test_union_view_works_when_no_parquet_files_exist(tmp_path: Path) -> None:
     assert count == 5
 
 
-@pytest.mark.parametrize("delete_flag", [True])
-def test_offload_with_prune_checks_duckdb_delete_support(tmp_path: Path, delete_flag: bool) -> None:
+def test_direct_offload_delete_is_disabled_in_favor_of_verified_prune_workflow(tmp_path: Path) -> None:
     conn = _make_duckdb_with_bronze(tmp_path)
     journals = tmp_path / "journals"
     session_dir = _make_session_dir(journals, "sess_other", sealed=True)
-    parquet_root = tmp_path / "bronze_parquet"
 
-    try:
-        res = offload_closed_session(
+    with pytest.raises(RuntimeError, match="Direct DuckDB deletion is disabled"):
+        offload_closed_session(
             conn,
             session_id="sess_other",
             session_dir=session_dir,
-            parquet_root=parquet_root,
+            parquet_root=tmp_path / "bronze_parquet",
             dry_run=False,
-            delete_from_duckdb=delete_flag,
+            delete_from_duckdb=True,
         )
-    except duckdb.BinderException:
-        pytest.skip("DuckDB build does not support ctid in DELETE; use ingest_sequence chunking")
 
-    assert res.status == "OFFLOADED"
-    remaining_row = conn.execute(
+    remaining = conn.execute(
         "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id = 'sess_other'"
     ).fetchone()
-    assert remaining_row is not None
-    remaining = remaining_row[0]
-    assert remaining == 0
+    assert remaining is not None
+    assert remaining[0] == 1
 
 
 def _stage_pruned_session(
@@ -333,6 +328,54 @@ def _stage_pruned_session(
     )
     assert staged.manifest_path is not None
     return session_dir, parquet_root
+
+
+def test_verified_offload_prune_gate_requires_full_journal_and_ingestion_receipts(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+
+    result = verify_session_for_offload_prune(
+        conn,
+        session_id=session_id,
+        session_dir=session_dir,
+        parquet_root=parquet_root,
+        manifest_root=tmp_path / "manifests" / "capture_ingestion",
+    )
+
+    assert result["status"] == "PASS"
+    assert result["verified_segment_count"] == 1
+    assert result["verified_record_count"] == 3
+    assert result["ingestion_receipt"]["ingestion_receipt_segment_count"] == 1
+    assert conn.execute(
+        "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id=?",
+        [session_id],
+    ).fetchone()[0] == 3
+
+
+def test_verified_offload_prune_gate_blocks_missing_durable_session_receipt(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    conn.execute(
+        "DELETE FROM medallion_audit.capture_session_receipts WHERE capture_session_id=?",
+        [session_id],
+    )
+
+    result = verify_session_for_offload_prune(
+        conn,
+        session_id=session_id,
+        session_dir=session_dir,
+        parquet_root=parquet_root,
+        manifest_root=tmp_path / "manifests" / "capture_ingestion",
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE"
+    assert conn.execute(
+        "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id=?",
+        [session_id],
+    ).fetchone()[0] == 3
 
 
 def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp_path: Path) -> None:
