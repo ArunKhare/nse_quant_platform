@@ -883,7 +883,11 @@ def rehydrate_archived_segments(
             raw = source_path.read_bytes()
             target_path = session_dir / name
             _atomic_write(target_path, raw, replace=False)
-            if not target_path.is_file() or target_path.is_symlink() or sha256_hex(target_path.read_bytes()) != sha256_hex(raw):
+            if (
+                not target_path.is_file()
+                or target_path.is_symlink()
+                or sha256_hex(target_path.read_bytes()) != sha256_hex(raw)
+            ):
                 raise JournalRecoveryError(f"REHYDRATED_FILE_READBACK_FAILED:{name}")
             restored_files.append(name)
 
@@ -1366,7 +1370,10 @@ def repair_medallion_orphan_attempt(
                 ):
                     raise JournalRecoveryError("CENTRAL_AUDIT_JOB_CHANGED_AFTER_PLAN")
                 latest_recorded = _aware(existing[-1][2])
-                if latest_recorded is None or latest_recorded > datetime.now(UTC) - timedelta(minutes=stale_after_minutes):
+                if (
+                    latest_recorded is None
+                    or latest_recorded > datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
+                ):
                     raise JournalRecoveryError("CENTRAL_AUDIT_ATTEMPT_NO_LONGER_STALE")
                 receipt_count = int(
                     conn.execute(
@@ -1483,7 +1490,9 @@ def plan_empty_directory_cleanup(
             raise JournalRecoveryError("CLEANUP_REFERENCE_SCHEMA_INCOMPLETE:" + ",".join(missing))
         references.update(
             str(row[0])
-            for row in conn.execute("SELECT capture_session_id FROM medallion_audit.capture_session_receipts").fetchall()
+            for row in conn.execute(
+                "SELECT capture_session_id FROM medallion_audit.capture_session_receipts"
+            ).fetchall()
             if row[0] is not None
         )
         for row in conn.execute("SELECT DISTINCT batch_key FROM bronze.ingest_batches").fetchall():
@@ -1502,7 +1511,9 @@ def plan_empty_directory_cleanup(
         try:
             entries = list(session_dir.iterdir())
         except OSError as exc:
-            candidates.append({"session_id": session_dir.name, "action": "BLOCKED_UNREADABLE", "reason": type(exc).__name__})
+            candidates.append(
+                {"session_id": session_dir.name, "action": "BLOCKED_UNREADABLE", "reason": type(exc).__name__}
+            )
             continue
         reasons: list[str] = []
         if entries:
@@ -1597,7 +1608,11 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--report", type=Path, default=None)
 
     inspect_parser = sub.add_parser("inspect", parents=[common], help="Read-only full journal and Bronze inventory")
-    inspect_parser.add_argument("--deep", action="store_true", help="Also run journal-to-Bronze/Silver full reconciliation")
+    inspect_parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="Also run journal-to-Bronze/Silver full reconciliation",
+    )
     inspect_parser.add_argument("--stale-after-minutes", type=int, default=30)
 
     failed_parser = sub.add_parser(
@@ -1644,7 +1659,11 @@ def main(argv: list[str] | None = None) -> int:
     repair_audit_parser.add_argument("--owner-stopped", action="store_true")
     repair_audit_parser.add_argument("--stale-after-minutes", type=int, default=30)
 
-    cleanup_parser = sub.add_parser("cleanup", parents=[common], help="Plan/remove only truly empty unreferenced directories")
+    cleanup_parser = sub.add_parser(
+        "cleanup",
+        parents=[common],
+        help="Plan/remove only truly empty unreferenced directories",
+    )
     cleanup_parser.add_argument("--session", action="append", default=[])
     cleanup_parser.add_argument("--apply", action="store_true")
     cleanup_parser.add_argument("--owner-stopped", action="store_true")
@@ -1837,7 +1856,12 @@ def main(argv: list[str] | None = None) -> int:
             for row in report["sessions"]:
                 print(f"{row.get('session_id','-')}: {row.get('action') or row.get('status')}")
             print(f"Report written: {report_path}")
-            return 0 if all(row.get("status") in {"RECOVERED_TO_INTERRUPTED"} or row.get("action") == "READY_FOR_INGESTION" for row in rows) else 2
+            all_recovered = all(
+                row.get("status") == "RECOVERED_TO_INTERRUPTED"
+                or row.get("action") == "READY_FOR_INGESTION"
+                for row in rows
+            )
+            return 0 if all_recovered else 2
 
         if args.command == "audit":
             report = inspect_medallion_orphan_attempts(args.db_path, stale_after_minutes=args.stale_after_minutes)
@@ -1892,7 +1916,12 @@ def main(argv: list[str] | None = None) -> int:
                 output,
                 args.report or Path("reports/medallion/journal-recovery/cleanup.json"),
             )
-            print(f"Action count: {len(output.get('removed_session_ids', [])) if args.apply else output.get('ready_count', 0)}")
+            action_count = (
+                len(output.get("removed_session_ids", []))
+                if args.apply
+                else output.get("ready_count", 0)
+            )
+            print(f"Action count: {action_count}")
             print(f"Report written: {report_path}")
             return 0
 
