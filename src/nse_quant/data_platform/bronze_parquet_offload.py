@@ -134,6 +134,16 @@ def _read_parity_evidence(
         return None, None
     if verified_clock.tzinfo is None:
         return None, None
+    if payload.get("duckdb_pruned") is True:
+        pruned_at = payload.get("pruned_at_utc")
+        if not isinstance(pruned_at, str):
+            return None, None
+        try:
+            pruned_clock = datetime.fromisoformat(pruned_at.replace("Z", "+00:00"))
+        except ValueError:
+            return None, None
+        if pruned_clock.tzinfo is None or verified_clock > pruned_clock:
+            return None, None
     report = evidence.get("report")
     if not isinstance(report, dict) or report.get("session_id") != session_id:
         return None, None
