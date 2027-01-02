@@ -170,12 +170,11 @@ def _read_parity_evidence(
     return evidence, expected
 
 
-def read_offload_parity_report(parquet_root: Path, session_id: str) -> dict[str, object] | None:
-    """Read a previously verified pre-prune parity report without rescanning events."""
-    matches: list[dict[str, object]] = []
+def _find_offload_manifest(parquet_root: Path, session_id: str) -> tuple[Path, dict[str, object]]:
     event_root = parquet_root / "event_variants"
     if not event_root.is_dir() or event_root.is_symlink():
-        return None
+        raise RuntimeError(f"OFFLOAD_MANIFEST_ROOT_MISSING_OR_UNSAFE:{event_root}")
+    matches: list[tuple[Path, dict[str, object]]] = []
     for path in sorted(event_root.rglob("_offload_manifest.json")):
         if path.is_symlink():
             continue
@@ -184,12 +183,65 @@ def read_offload_parity_report(parquet_root: Path, session_id: str) -> dict[str,
         except (OSError, ValueError):
             continue
         if isinstance(payload, dict) and payload.get("session_id") == session_id:
-            matches.append(payload)
+            matches.append((path, payload))
     if len(matches) != 1:
+        raise RuntimeError(f"OFFLOAD_MANIFEST_MISSING_OR_AMBIGUOUS:{session_id}")
+    return matches[0]
+
+
+def read_offload_parity_report(parquet_root: Path, session_id: str) -> dict[str, object] | None:
+    """Read a previously verified pre-prune parity report without rescanning events."""
+    try:
+        _, payload = _find_offload_manifest(parquet_root, session_id)
+    except RuntimeError:
         return None
-    evidence, _ = _read_parity_evidence(matches[0], session_id)
+    evidence, _ = _read_parity_evidence(payload, session_id)
     report = evidence.get("report") if evidence is not None else None
     return report if isinstance(report, dict) else None
+
+
+def store_offload_parity_report(
+    parquet_root: Path,
+    session_id: str,
+    report: dict[str, object],
+    *,
+    verified_at_utc: str,
+) -> str:
+    """Persist a verified parity receipt before the first destructive prune chunk.
+
+    The caller must first verify the session's Parquet offload manifest. This
+    helper validates the content-addressed manifest identity and never re-runs
+    event parity or hashes the Parquet payload files.
+    """
+    manifest_path, payload = _find_offload_manifest(parquet_root, session_id)
+    if payload.get("duckdb_pruned") is not False:
+        raise RuntimeError("PARITY_RECEIPT_REQUIRES_UNPRUNED_SOURCE_STATE")
+    expected_manifest_sha = payload.get("manifest_sha256")
+    unsigned = dict(payload)
+    unsigned.pop("manifest_sha256", None)
+    actual_manifest_sha = sha256_hex(dumps_pretty(unsigned, sort_keys=True, indent=2).encode("utf-8"))
+    if not isinstance(expected_manifest_sha, str) or actual_manifest_sha != expected_manifest_sha:
+        raise RuntimeError("OFFLOAD_MANIFEST_CONTENT_ADDRESS_MISMATCH")
+    existing, _ = _read_parity_evidence(payload, session_id)
+    if existing is not None:
+        raise RuntimeError("PARITY_RECEIPT_ALREADY_PRESENT")
+    if "parity_evidence" in payload or "parity_evidence_sha256" in payload:
+        raise RuntimeError("EXISTING_PARITY_RECEIPT_INVALID")
+    built = _build_parity_evidence(session_id, report, verified_at_utc)
+    if built is None:
+        raise RuntimeError("PARITY_REPORT_DOES_NOT_MEET_STRICT_RECEIPT_CONTRACT")
+    evidence, evidence_sha256 = built
+    payload["parity_evidence"] = evidence
+    payload["parity_evidence_sha256"] = evidence_sha256
+    _set_manifest_sha256(payload)
+    _atomic_write_json(manifest_path, payload)
+    persisted = loads(manifest_path.read_bytes())
+    if not isinstance(persisted, dict):
+        raise RuntimeError("PARITY_RECEIPT_READBACK_INVALID")
+    verified, persisted_sha256 = _read_parity_evidence(persisted, session_id)
+    if verified is None or persisted_sha256 != evidence_sha256:
+        raise RuntimeError("PARITY_RECEIPT_READBACK_MISMATCH")
+    return evidence_sha256
 
 
 def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None) -> tuple[bool, str]:
@@ -644,10 +696,8 @@ def update_offload_prune_status(
     *,
     session_id: str,
     parquet_root: Path,
-    parity_report: dict[str, object] | None = None,
-    parity_verified_at_utc: str | None = None,
 ) -> bool:
-    """Record full-prune status and the parity receipt used to authorize pruning."""
+    """Record full-prune status while retaining the pre-prune parity receipt."""
     manifest_paths = sorted((parquet_root / "event_variants").rglob("_offload_manifest.json"))
     matches: list[tuple[Path, dict[str, object]]] = []
     for path in manifest_paths:
@@ -675,11 +725,6 @@ def update_offload_prune_status(
         return False
     remaining_count = remaining[0]
     fully_pruned = remaining_count == 0
-    if parity_report is not None:
-        evidence = _build_parity_evidence(session_id, parity_report)
-        if evidence is None:
-            return False
-        payload["parity_evidence"], payload["parity_evidence_sha256"] = evidence
     payload["duckdb_pruned"] = fully_pruned
     payload["pruned_rows"] = row_count - remaining_count
     payload["pruned_at_utc"] = datetime.now(UTC).isoformat() if fully_pruned else None
