@@ -138,7 +138,7 @@ def _canonical_json(value: object) -> bytes:
 
 
 def _safe_session_directory(path: Path) -> bool:
-    return path.is_dir() and not path.is_symlink() and path.name not in {"", ".", ".."}
+    return path.is_dir() and not _has_symlink_component(path) and path.name not in {"", ".", ".."}
 
 
 def _file_inventory_fingerprint(
@@ -1188,7 +1188,7 @@ def plan_empty_directory_cleanup(
     manifest_root: Path | None = None,
 ) -> dict[str, Any]:
     root = journals_dir.expanduser()
-    if root.is_symlink() or not root.is_dir():
+    if _has_symlink_component(root) or not root.is_dir():
         raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
     references: set[str] = set()
     if medallion_db is None:
