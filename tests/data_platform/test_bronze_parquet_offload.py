@@ -10,6 +10,8 @@ import orjson
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
@@ -29,35 +31,104 @@ def _make_duckdb_with_bronze(tmp_path: Path) -> duckdb.DuckDBPyConnection:
     db_path = tmp_path / "medallion.duckdb"
     conn = duckdb.connect(str(db_path))
     conn.execute("CREATE SCHEMA bronze")
+    conn.execute("CREATE SEQUENCE bronze.ingest_sequence START 1")
+    conn.execute("CREATE TABLE bronze.schema_versions (version INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO bronze.schema_versions VALUES (1)")
     conn.execute(
         """
         CREATE TABLE bronze.event_variants (
-            capture_session_id VARCHAR,
-            event_id VARCHAR,
+            capture_event_id VARCHAR NOT NULL,
+            envelope_hash VARCHAR,
             ingest_sequence BIGINT,
-            payload VARCHAR
+            source VARCHAR NOT NULL,
+            capture_session_id VARCHAR NOT NULL,
+            source_record_id VARCHAR,
+            received_at TIMESTAMPTZ,
+            recorded_at TIMESTAMPTZ,
+            exchange_ts TIMESTAMPTZ,
+            payload BLOB,
+            payload_hash VARCHAR,
+            payload_format VARCHAR NOT NULL,
+            origin_kind VARCHAR,
+            envelope_json VARCHAR,
+            first_batch_key VARCHAR,
+            first_job_id VARCHAR,
+            event_id VARCHAR
         )
         """
     )
-    conn.executemany(
-        "INSERT INTO bronze.event_variants VALUES (?, ?, ?, ?)",
-        [
-            ("sess_closed", "ev_1", 1, '{"px":100}'),
-            ("sess_closed", "ev_2", 2, '{"px":101}'),
-            ("sess_closed", "ev_3", 3, '{"px":102}'),
-            ("sess_open", "ev_4", 4, '{"px":103}'),
-            ("sess_other", "ev_5", 5, '{"px":104}'),
-        ],
+    initial_rows = [
+        ("sess_closed", "ev_1", 1, b'{"px":100}'),
+        ("sess_closed", "ev_2", 2, b'{"px":101}'),
+        ("sess_closed", "ev_3", 3, b'{"px":102}'),
+        ("sess_open", "ev_4", 4, b'{"px":103}'),
+        ("sess_other", "ev_5", 5, b'{"px":104}'),
+    ]
+    now = datetime.now(UTC)
+    for session_id, event_id, sequence, payload in initial_rows:
+        conn.execute(
+            """
+            INSERT INTO bronze.event_variants (
+                capture_event_id, envelope_hash, ingest_sequence, source,
+                capture_session_id, source_record_id, received_at, recorded_at,
+                payload, payload_hash, payload_format, origin_kind,
+                envelope_json, first_batch_key, first_job_id, event_id
+            )
+            VALUES (?, ?, ?, 'kite_websocket', ?, ?, ?, ?, ?, ?, 'kite_decoded_tick_json@1',
+                    'live_provider', '{}', ?, 'fixture-seed', ?)
+            """,
+            [
+                event_id,
+                sha256_hex(payload),
+                sequence,
+                session_id,
+                f"seed-{event_id}",
+                now,
+                now,
+                payload,
+                sha256_hex(payload),
+                f"seed:{session_id}",
+                event_id,
+            ],
+        )
+    conn.execute(
+        """
+        CREATE TABLE bronze.input_artifacts (
+            artifact_hash VARCHAR PRIMARY KEY,
+            artifact_bytes BLOB NOT NULL,
+            recorded_at TIMESTAMPTZ NOT NULL,
+            first_job_id VARCHAR NOT NULL
+        )
+        """
     )
-    conn.execute("""
-        ALTER TABLE bronze.event_variants ADD COLUMN capture_event_id VARCHAR;
-        UPDATE bronze.event_variants SET capture_event_id=event_id;
-        ALTER TABLE bronze.event_variants ADD COLUMN source VARCHAR DEFAULT 'kite_websocket';
-        ALTER TABLE bronze.event_variants ADD COLUMN payload_format VARCHAR DEFAULT 'kite_decoded_tick_json@1';
-        CREATE SCHEMA silver;
+    conn.execute(
+        """
+        CREATE TABLE bronze.ingest_batches (
+            batch_key VARCHAR PRIMARY KEY,
+            batch_fingerprint VARCHAR NOT NULL,
+            input_file_hash VARCHAR NOT NULL,
+            input_events BIGINT NOT NULL,
+            inserted_variants BIGINT NOT NULL,
+            exact_retries BIGINT NOT NULL,
+            conflict_variants BIGINT NOT NULL,
+            last_sequence BIGINT,
+            job_id VARCHAR NOT NULL,
+            committed_at TIMESTAMPTZ NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE bronze.event_variants_unified AS
+        SELECT * FROM bronze.event_variants
+        """
+    )
+    conn.execute(
+        """
         CREATE TABLE silver.market_observations AS
         SELECT capture_session_id, capture_event_id FROM bronze.event_variants
-    """)
+        """
+    )
     return conn
 
 
