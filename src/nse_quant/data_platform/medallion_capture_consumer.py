@@ -1259,21 +1259,13 @@ class MedallionCaptureConsumer:
                 """,
                 [ingestion_job_id],
             ).fetchone()
-            if require_complete_receipts:
-                if parent_audit != (
-                    "medallion.ingest_kite_session@1",
-                    None,
-                    "sha256:" + session_manifest_sha256,
-                    "SUCCEEDED",
-                ):
-                    return _memoize((False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED_OR_SCOPE_MISMATCH"))
-            elif (
-                parent_audit is None
-                or parent_audit[0] != "medallion.ingest_kite_session@1"
-                or parent_audit[1] is not None
-                or parent_audit[2] != "sha256:" + session_manifest_sha256
+            if parent_audit != (
+                "medallion.ingest_kite_session@1",
+                None,
+                "sha256:" + session_manifest_sha256,
+                "SUCCEEDED",
             ):
-                return _memoize((False, "ARCHIVE_PARENT_PLAN_AUDIT_MISSING_OR_MISMATCHED"))
+                return _memoize((False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED_OR_SCOPE_MISMATCH"))
 
             if not require_complete_receipts:
                 return _memoize((True, "ARCHIVE_READ_SOURCE_VERIFIED"))
