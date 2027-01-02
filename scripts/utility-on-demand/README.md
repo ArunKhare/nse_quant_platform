@@ -262,9 +262,9 @@ For new procedures, call journal-recovery.py directly so the command and report 
 Run the focused recovery tests and static checks from the repository root:
 
 ~~~powershell
-uv run pytest -q tests/data_platform/test_journal_recovery.py tests/data_platform/test_capture_bronze_reconciliation.py tests/data_platform/test_bronze_parquet_offload.py tests/data_platform/test_medallion_capture_consumer.py
-uv run ruff check src/nse_quant/data_platform/journal_recovery.py src/nse_quant/data_platform/bronze_parquet_offload.py src/nse_quant/data_platform/medallion_capture_consumer.py scripts/utility-on-demand scripts/offloads/offload_bronze_parquet.py tests/data_platform/test_journal_recovery.py tests/data_platform/test_bronze_parquet_offload.py tests/data_platform/test_medallion_capture_consumer.py
-uv run mypy src/nse_quant/data_platform/journal_recovery.py
+uv run pytest -q tests/data_platform/test_journal_recovery.py tests/data_platform/test_capture_bronze_reconciliation.py tests/data_platform/test_bronze_parquet_offload.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_market_silver.py
+uv run ruff check src/nse_quant/data_platform/journal_recovery.py src/nse_quant/data_platform/bronze_parquet_offload.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/medallion_market_candles.py src/nse_quant/data_platform/medallion_market_daily_candles.py src/nse_quant/data_platform/capture_bronze_reconciliation.py scripts/utility-on-demand scripts/offloads/offload_bronze_parquet.py tests/data_platform/test_journal_recovery.py tests/data_platform/test_bronze_parquet_offload.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_capture_bronze_reconciliation.py tests/data_platform/test_medallion_market_silver.py
+uv run mypy src/nse_quant/data_platform/journal_recovery.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/medallion_market_candles.py src/nse_quant/data_platform/medallion_market_daily_candles.py src/nse_quant/data_platform/capture_bronze_reconciliation.py
 ~~~
 
 A dry-run report is not a repair. A repaired capture session is not an ingested session. A successful Bronze receipt is not Silver parity. Keep those acceptance gates separate.
