@@ -782,8 +782,26 @@ class MedallionCaptureConsumer:
         session_id = session_dir.name
         if cycle_token is not None:
             self._clear_archive_cycle_cache(cycle_token)
-        if session_dir.is_symlink() or not (session_dir / "session_final.json").is_file():
+        final_path = session_dir / "session_final.json"
+        if session_dir.is_symlink() or final_path.is_symlink() or not final_path.is_file():
             return False, "SESSION_NOT_CLOSED"
+        try:
+            final = json.loads(final_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False, "SESSION_FINAL_INVALID"
+        if (
+            not isinstance(final, dict)
+            or final.get("capture_session_id") != session_id
+            or final.get("status") not in {"CLOSED", "INTERRUPTED"}
+        ):
+            return False, "SESSION_FINAL_IDENTITY_OR_STATUS_INVALID"
+        audit_job_id = final.get("audit_job_id")
+        if not isinstance(audit_job_id, str) or not self._capture_audit_succeeded(
+            session_dir,
+            audit_job_id,
+            session_status=str(final.get("status")),
+        ):
+            return False, "CAPTURE_AUDIT_NOT_TERMINAL_SUCCESS_OR_INTERRUPTED"
 
         medallion_root = self.medallion_db.parent
         archive_dir = medallion_root / "archive" / "journals" / session_id
