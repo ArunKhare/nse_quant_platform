@@ -784,15 +784,23 @@ def verify_sealed_session(
     trusted_segment_receipt: Callable[[VerifiedSegment], bool] | None = None,
     acknowledgement_manifest_root: Path | None = None,
     include_parsed_events: bool = False,
+    allow_failed_status: bool = False,
 ) -> tuple[VerifiedSegment, ...]:
+    """Verify sealed source data; recovery mode widens only the final-status gate.
+
+    The ingestion owner leaves allow_failed_status disabled. Recovery callers
+    must still satisfy every segment, envelope, checksum, sequence and
+    acknowledgement invariant before using the returned segment identities.
+    """
     if session_dir.is_symlink() or any(
         (session_dir / name).is_symlink() for name in ("session_start.json", "session_final.json")
     ):
         raise CaptureFailure("Symlinked session metadata is not accepted")
     final = loads((session_dir / "session_final.json").read_bytes())
     start = loads((session_dir / "session_start.json").read_bytes())
-    if final["status"] not in ("CLOSED", "INTERRUPTED") or final["journal_version"] != 1:
-        raise CaptureFailure("Only cleanly closed or interrupted version-1 sessions can be drained")
+    allowed_statuses = ("CLOSED", "INTERRUPTED", "FAILED") if allow_failed_status else ("CLOSED", "INTERRUPTED")
+    if final.get("status") not in allowed_statuses or final.get("journal_version") != 1:
+        raise CaptureFailure("Session status/version is not accepted for sealed verification")
     if final["capture_session_id"] != start["capture_session_id"]:
         raise CaptureFailure("Session identities disagree")
     if start.get("acknowledgement_version") not in (None, 1):
