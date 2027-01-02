@@ -1,0 +1,1202 @@
+"""Unified, fail-closed diagnostics and recovery for Medallion capture journals.
+
+This module does not rewrite event payloads, trim acknowledgements, mark capture
+jobs SUCCEEDED, or delete non-empty journal directories. The only automatic
+session repair is a verified FAILED/CLOSED -> INTERRUPTED status correction
+after the complete sealed-segment and acknowledgement contract passes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import duckdb
+
+from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
+from nse_quant.data_platform.capture_health import CaptureHealth, inspect_capture
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads, sha256_hex
+from nse_quant.data_platform.native_kite_capture import CaptureFailure, VerifiedSegment, verify_sealed_session
+
+_CAPTURE_COMMANDS = {
+    "capture.kite_raw@1",
+    "capture.kite_decoded_ticks@1",
+    "capture.kite_source_observations@1",
+}
+_SESSION_INGEST_COMMAND = "medallion.ingest_kite_session@1"
+_TERMINAL_AUDIT_STATES = {"SUCCEEDED", "FAILED", "CANCELLED"}
+_NONTERMINAL_AUDIT_STATES = {"PLANNED", "RUNNING"}
+_SHA256_LENGTH = 64
+_METADATA_LIMIT = 1_048_576
+_REPORT_VERSION = "journal-recovery-report@1"
+
+
+class JournalRecoveryError(RuntimeError):
+    """Raised when a requested recovery operation cannot be safely applied."""
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _read_object(path: Path, *, max_bytes: int = _METADATA_LIMIT) -> tuple[dict[str, Any] | None, str | None]:
+    if path.is_symlink():
+        return None, "SYMLINK"
+    try:
+        if not path.is_file():
+            return None, "MISSING"
+        if path.stat().st_size > max_bytes:
+            return None, "SIZE_LIMIT"
+        value = loads(path.read_bytes())
+    except (OSError, ValueError, TypeError):
+        return None, "INVALID_OR_UNREADABLE"
+    if not isinstance(value, dict):
+        return None, "OBJECT_REQUIRED"
+    return value, None
+
+
+def _sha256_path(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _atomic_write(path: Path, raw: bytes, *, replace: bool) -> None:
+    if path.is_symlink():
+        raise JournalRecoveryError(f"OUTPUT_SYMLINK:{path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.parent / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if not replace and path.exists():
+            raise FileExistsError(path)
+        os.replace(temporary, path)
+        try:
+            directory_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            # Windows does not support fsync on directory handles.
+            pass
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _canonical_json(value: object) -> bytes:
+    return canonical_hash_bytes(value) + b"\n"
+
+
+def _safe_session_directory(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink() and path.name not in {"", ".", ".."}
+
+
+def _file_inventory_fingerprint(session_dir: Path) -> str:
+    rows: list[dict[str, object]] = []
+    for path in sorted(session_dir.iterdir(), key=lambda item: item.name):
+        if path.is_symlink():
+            rows.append({"name": path.name, "kind": "SYMLINK"})
+            continue
+        if not path.is_file():
+            rows.append({"name": path.name, "kind": "DIRECTORY"})
+            continue
+        stat = path.stat()
+        row: dict[str, object] = {
+            "name": path.name,
+            "bytes": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+        }
+        # Hash source/control files that determine ingestion. The audit DuckDB
+        # is represented by stat metadata; its exact job history is separately
+        # included in the assessment and re-read immediately before mutation.
+        if path.name != "audit.duckdb" and path.name != "audit.failed.bak.duckdb":
+            row["sha256"] = _sha256_path(path)
+        rows.append(row)
+    return sha256_hex(canonical_hash_bytes(rows))
+
+
+def _audit_database_snapshot(audit_path: Path, job_id: str | None) -> dict[str, Any]:
+    if audit_path.is_symlink() or not audit_path.is_file():
+        return {"status": "MISSING_OR_UNSAFE", "job_id": job_id, "events": []}
+    try:
+        with duckdb.connect(str(audit_path), read_only=True) as conn:
+            tables = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema='medallion_audit'"
+                ).fetchall()
+            }
+            if not {"jobs", "job_events"}.issubset(tables):
+                return {"status": "AUDIT_SCHEMA_MISSING", "job_id": job_id, "events": []}
+            if job_id is None:
+                jobs = conn.execute(
+                    """
+                    SELECT job_id, command_name, created_at
+                    FROM medallion_audit.jobs
+                    WHERE command_name IN (?, ?, ?)
+                    ORDER BY created_at DESC
+                    """,
+                    sorted(_CAPTURE_COMMANDS),
+                ).fetchall()
+                if len(jobs) != 1:
+                    return {
+                        "status": "CAPTURE_JOB_MISSING_OR_AMBIGUOUS",
+                        "candidate_jobs": [
+                            {"job_id": str(row[0]), "command_name": str(row[1])} for row in jobs
+                        ],
+                        "events": [],
+                    }
+                job_id = str(jobs[0][0])
+            job = conn.execute(
+                """
+                SELECT command_name, created_at
+                FROM medallion_audit.jobs
+                WHERE job_id=?
+                """,
+                [job_id],
+            ).fetchone()
+            if job is None:
+                return {"status": "CAPTURE_JOB_NOT_FOUND", "job_id": job_id, "events": []}
+            events = conn.execute(
+                """
+                SELECT event_index, state, recorded_at, reason_code
+                FROM medallion_audit.job_events
+                WHERE job_id=?
+                ORDER BY event_index
+                """,
+                [job_id],
+            ).fetchall()
+    except duckdb.Error as exc:
+        return {
+            "status": "AUDIT_BUSY_OR_UNREADABLE",
+            "job_id": job_id,
+            "error_type": type(exc).__name__,
+            "events": [],
+        }
+
+    command_name = str(job[0])
+    event_rows = [
+        {
+            "event_index": int(row[0]),
+            "state": str(row[1]),
+            "recorded_at": _aware(row[2]).isoformat() if _aware(row[2]) else None,
+            "reason_code": str(row[3]) if row[3] is not None else None,
+        }
+        for row in events
+    ]
+    event_indices = [row["event_index"] for row in event_rows]
+    state_history = [row["state"] for row in event_rows]
+    contiguous = event_indices == list(range(1, len(event_indices) + 1))
+    timestamp_values = [_aware(row[2]) for row in events]
+    timestamps_ordered = all(
+        before is not None and after is not None and before <= after
+        for before, after in zip(timestamp_values, timestamp_values[1:])
+    )
+    valid_history = (
+        command_name in _CAPTURE_COMMANDS
+        and bool(event_rows)
+        and contiguous
+        and timestamps_ordered
+        and state_history[0] == "PLANNED"
+        and all(state in {"PLANNED", "RUNNING", "STAGED", "VALIDATED", "PUBLISHED", "SUCCEEDED", "FAILED", "CANCELLED"} for state in state_history)
+    )
+    return {
+        "status": "VALID" if valid_history else "INVALID_HISTORY_OR_COMMAND",
+        "job_id": job_id,
+        "command_name": command_name,
+        "created_at": _aware(job[1]).isoformat() if _aware(job[1]) else None,
+        "events": event_rows,
+        "event_count": len(event_rows),
+        "history": state_history,
+        "latest_state": state_history[-1] if state_history else None,
+        "latest_reason_code": event_rows[-1]["reason_code"] if event_rows else None,
+        "last_recorded_at": event_rows[-1]["recorded_at"] if event_rows else None,
+        "history_valid": valid_history,
+    }
+
+
+def _session_audit(session_dir: Path, final: dict[str, Any] | None) -> dict[str, Any]:
+    job_id_value = final.get("audit_job_id") if isinstance(final, dict) else None
+    job_id = job_id_value if isinstance(job_id_value, str) and job_id_value.strip() else None
+    current = _audit_database_snapshot(session_dir / "audit.duckdb", job_id)
+    backup_path = session_dir / "audit.failed.bak.duckdb"
+    backup = _audit_database_snapshot(backup_path, job_id) if backup_path.exists() else None
+    if backup and backup.get("history_valid"):
+        backup_state = backup.get("latest_state")
+        current_state = current.get("latest_state")
+        if backup_state != current_state:
+            current["legacy_backup_state"] = backup_state
+            current["legacy_audit_backup_mismatch"] = True
+    current["legacy_audit_backup_mismatch"] = bool(current.get("legacy_audit_backup_mismatch", False))
+    return current
+
+
+def _inspect_medallion(
+    db_path: Path | None,
+    session_id: str,
+    *,
+    deep: bool,
+    session_dir: Path,
+    manifest_root: Path | None,
+    final_status: str | None,
+) -> dict[str, Any]:
+    if db_path is None:
+        return {"status": "NOT_CONFIGURED", "decision_eligibility_asserted": False}
+    if db_path.is_symlink() or not db_path.is_file():
+        return {"status": "DATABASE_MISSING_OR_UNSAFE", "decision_eligibility_asserted": False}
+    try:
+        with duckdb.connect(str(db_path), read_only=True) as conn:
+            tables = {
+                (str(row[0]), str(row[1]))
+                for row in conn.execute(
+                    """
+                    SELECT table_schema, table_name
+                    FROM information_schema.tables
+                    WHERE table_schema IN ('medallion_audit', 'bronze', 'silver')
+                    """
+                ).fetchall()
+            }
+            required = {
+                ("medallion_audit", "capture_session_receipts"),
+                ("medallion_audit", "jobs"),
+                ("medallion_audit", "job_events"),
+                ("bronze", "ingest_batches"),
+                ("bronze", "input_artifacts"),
+                ("bronze", "event_variants"),
+            }
+            missing_tables = sorted(f"{schema}.{table}" for schema, table in required - tables)
+            if missing_tables:
+                return {
+                    "status": "SCHEMA_INCOMPLETE",
+                    "missing_tables": missing_tables,
+                    "decision_eligibility_asserted": False,
+                }
+            receipts = conn.execute(
+                """
+                SELECT ingestion_job_id, manifest_sha256, segment_count, record_count
+                FROM medallion_audit.capture_session_receipts
+                WHERE capture_session_id=?
+                """,
+                [session_id],
+            ).fetchall()
+            batch_rows = conn.execute(
+                """
+                SELECT batch_key, input_file_hash, input_events, inserted_variants,
+                       exact_retries, conflict_variants, job_id
+                FROM bronze.ingest_batches
+                WHERE starts_with(batch_key, ?)
+                ORDER BY batch_key
+                """,
+                [f"kite:{session_id}:"],
+            ).fetchall()
+            artifact_count = 0
+            if batch_rows:
+                hashes = list({str(row[1]) for row in batch_rows if row[1] is not None})
+                if hashes:
+                    artifact_count = int(
+                        conn.execute(
+                            "SELECT count(*) FROM bronze.input_artifacts WHERE artifact_hash IN (SELECT unnest(?))",
+                            [hashes],
+                        ).fetchone()[0]
+                    )
+            receipt_count = len(receipts)
+            batch_conflicts = sum(int(row[5] or 0) for row in batch_rows)
+            batch_events = sum(int(row[2] or 0) for row in batch_rows)
+            batch_inserted = sum(int(row[3] or 0) for row in batch_rows)
+            batch_retries = sum(int(row[4] or 0) for row in batch_rows)
+            basic: dict[str, Any] = {
+                "status": "NO_SESSION_RECEIPT" if receipt_count == 0 else "SESSION_RECEIPT_PRESENT",
+                "session_receipt_count": receipt_count,
+                "session_receipt": (
+                    {
+                        "ingestion_job_id": str(receipts[0][0]),
+                        "manifest_sha256": str(receipts[0][1]),
+                        "segment_count": int(receipts[0][2]),
+                        "record_count": int(receipts[0][3]),
+                    }
+                    if receipt_count == 1 else None
+                ),
+                "batch_count": len(batch_rows),
+                "batch_input_events": batch_events,
+                "batch_inserted_variants": batch_inserted,
+                "batch_exact_retries": batch_retries,
+                "batch_conflicts": batch_conflicts,
+                "input_artifact_count": artifact_count,
+                "partial_ingestion_detected": receipt_count == 0 and bool(batch_rows),
+                "decision_eligibility_asserted": False,
+            }
+    except duckdb.Error as exc:
+        return {
+            "status": "DATABASE_BUSY_OR_UNREADABLE",
+            "error_type": type(exc).__name__,
+            "decision_eligibility_asserted": False,
+        }
+
+    if deep and final_status in {"CLOSED", "INTERRUPTED"} and manifest_root is not None:
+        try:
+            reconciliation = reconcile_capture_session(
+                session_dir=session_dir,
+                medallion_db=db_path,
+                acknowledgement_manifest_root=manifest_root,
+                allow_interrupted_recovery=(final_status == "INTERRUPTED"),
+            )
+        except Exception as exc:  # report unexpected domain/schema errors without hiding them
+            reconciliation = {
+                "status": "RECONCILIATION_ERROR",
+                "error_type": type(exc).__name__,
+                "reason": str(exc)[:512],
+                "decision_eligibility_asserted": False,
+            }
+        basic["reconciliation"] = reconciliation
+        if reconciliation.get("status") == "PASS":
+            basic["status"] = "INGESTED_AND_RECONCILED"
+        else:
+            basic["status"] = "INGESTED_BUT_NOT_RECONCILED" if receipt_count else "NOT_INGESTED"
+    return basic
+
+
+def assess_session(
+    session_dir: Path,
+    *,
+    medallion_db: Path | None = None,
+    manifest_root: Path | None = None,
+    deep: bool = False,
+    stale_after_minutes: int = 30,
+) -> dict[str, Any]:
+    """Read-only assessment of journal, capture audit, Bronze receipts and optional Silver parity."""
+    if not _safe_session_directory(session_dir):
+        return {
+            "session_id": session_dir.name,
+            "status": "BLOCKED",
+            "action": "BLOCKED_UNSAFE_SESSION_DIRECTORY",
+            "issues": ["SESSION_DIRECTORY_MISSING_OR_SYMLINK"],
+            "decision_eligibility_asserted": False,
+        }
+    issues: list[str] = []
+    start, start_error = _read_object(session_dir / "session_start.json")
+    final, final_error = _read_object(session_dir / "session_final.json")
+    if start_error:
+        issues.append(f"SESSION_START_{start_error}")
+    if final_error:
+        issues.append(f"SESSION_FINAL_{final_error}")
+    session_id = None
+    if start is not None:
+        candidate = start.get("capture_session_id")
+        if isinstance(candidate, str) and candidate.strip():
+            session_id = candidate
+        else:
+            issues.append("SESSION_START_IDENTITY_INVALID")
+    if session_id is not None and session_id != session_dir.name:
+        issues.append("SESSION_DIRECTORY_IDENTITY_MISMATCH")
+    final_status_value = final.get("status") if final else None
+    final_status = str(final_status_value) if isinstance(final_status_value, str) else None
+    if final_status not in {"CLOSED", "INTERRUPTED", "FAILED"}:
+        issues.append("SESSION_NOT_FINALIZED_OR_UNSUPPORTED_STATUS")
+
+    try:
+        health: CaptureHealth | None = inspect_capture(session_dir)
+        issues.extend(health.issues)
+    except Exception as exc:
+        health = None
+        issues.append(f"CAPTURE_HEALTH_ERROR:{type(exc).__name__}")
+
+    audit = _session_audit(session_dir, final)
+    if audit.get("status") != "VALID":
+        issues.append(f"CAPTURE_AUDIT_{audit.get('status')}")
+    if audit.get("legacy_audit_backup_mismatch"):
+        issues.append("LEGACY_AUDIT_SUCCESS_REWRITE_DETECTED")
+
+    segments: tuple[VerifiedSegment, ...] = ()
+    sealed_verification: dict[str, Any] = {
+        "status": "NOT_ATTEMPTED",
+        "segment_count": 0,
+        "record_count": 0,
+    }
+    if final is not None and final_status in {"CLOSED", "INTERRUPTED", "FAILED"}:
+        try:
+            segments = verify_sealed_session(
+                session_dir,
+                acknowledgement_manifest_root=manifest_root,
+                allow_failed_status=True,
+            )
+            sealed_verification = {
+                "status": "PASS",
+                "segment_count": len(segments),
+                "record_count": sum(segment.records for segment in segments),
+                "segments": [
+                    {"file": segment.path.name, "sha256": segment.sha256, "records": segment.records}
+                    for segment in segments
+                ],
+            }
+        except (CaptureFailure, OSError, ValueError, KeyError, TypeError) as exc:
+            sealed_verification = {
+                "status": "FAIL",
+                "error_type": type(exc).__name__,
+                "reason": str(exc)[:512],
+            }
+            issues.append(f"SEALED_JOURNAL_{type(exc).__name__}:{str(exc)[:160]}")
+
+    if sealed_verification["status"] != "PASS":
+        action = "BLOCKED_SOURCE_OR_ACKNOWLEDGEMENT_INTEGRITY"
+    elif audit.get("legacy_audit_backup_mismatch"):
+        action = "BLOCKED_LEGACY_AUDIT_REWRITE"
+    elif audit.get("status") != "VALID":
+        action = "BLOCKED_CAPTURE_AUDIT"
+    else:
+        audit_state = audit.get("latest_state")
+        capture_issues = set(health.issues) if health is not None else set()
+        non_audit_issues = capture_issues - {"AUDIT_NOT_SUCCEEDED"}
+        last_recorded = _aware(audit.get("last_recorded_at"))
+        stale_cutoff = datetime.now(UTC) - timedelta(minutes=max(stale_after_minutes, 0))
+        audit_stale = last_recorded is not None and last_recorded <= stale_cutoff
+        if non_audit_issues:
+            action = "BLOCKED_CAPTURE_HEALTH"
+        elif final_status == "INTERRUPTED" and audit_state in _TERMINAL_AUDIT_STATES:
+            action = "READY_FOR_INGESTION"
+        elif final_status == "CLOSED" and audit_state == "SUCCEEDED":
+            action = "READY_FOR_INGESTION"
+        elif final_status in {"FAILED", "CLOSED"} and audit_state in {"FAILED", "CANCELLED", "SUCCEEDED"}:
+            action = "RECOVERABLE_TO_INTERRUPTED"
+        elif final_status in {"FAILED", "CLOSED"} and audit_state in _NONTERMINAL_AUDIT_STATES:
+            action = "RECOVERABLE_WITH_STALE_AUDIT_TERMINALIZATION" if audit_stale else "WAIT_FOR_CAPTURE_AUDIT_TO_STOP"
+        else:
+            action = "BLOCKED_CAPTURE_AUDIT_STATE"
+
+    medallion = (
+        _inspect_medallion(
+            medallion_db,
+            session_id or session_dir.name,
+            deep=deep,
+            session_dir=session_dir,
+            manifest_root=manifest_root,
+            final_status=final_status,
+        )
+        if session_id is not None else {"status": "SESSION_ID_UNAVAILABLE"}
+    )
+    inventory_fingerprint = _file_inventory_fingerprint(session_dir)
+    report = {
+        "session_id": session_id or session_dir.name,
+        "session_directory": str(session_dir.resolve()),
+        "status": "PASS" if action == "READY_FOR_INGESTION" else "REVIEW_REQUIRED",
+        "action": action,
+        "source_status": final_status,
+        "capture_health": {
+            "status": health.status if health is not None else "ERROR",
+            "audit_state": health.audit_state if health is not None else None,
+            "issues": list(health.issues) if health is not None else [],
+            "automatic_ingestion_allowed": health.automatic_ingestion_allowed if health is not None else False,
+            "source_fingerprint": health.source_fingerprint if health is not None else None,
+        },
+        "capture_audit": audit,
+        "sealed_journal_verification": sealed_verification,
+        "medallion": medallion,
+        "source_inventory_fingerprint": inventory_fingerprint,
+        "issues": sorted(set(issues)),
+        "decision_eligibility_asserted": False,
+        "live_trading_authority": False,
+    }
+    return report
+
+
+def inspect_journal_root(
+    journals_dir: Path,
+    *,
+    medallion_db: Path | None = None,
+    manifest_root: Path | None = None,
+    deep: bool = False,
+    stale_after_minutes: int = 30,
+) -> dict[str, Any]:
+    root = journals_dir.expanduser()
+    if root.is_symlink() or not root.is_dir():
+        raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
+    session_reports: list[dict[str, Any]] = []
+    skipped_entries: list[dict[str, str]] = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name):
+        if path.is_symlink():
+            skipped_entries.append({"name": path.name, "reason": "SYMLINK"})
+            continue
+        if not path.is_dir():
+            continue
+        try:
+            session_reports.append(
+                assess_session(
+                    path,
+                    medallion_db=medallion_db,
+                    manifest_root=manifest_root,
+                    deep=deep,
+                    stale_after_minutes=stale_after_minutes,
+                )
+            )
+        except Exception as exc:
+            session_reports.append(
+                {
+                    "session_id": path.name,
+                    "status": "ERROR",
+                    "action": "BLOCKED_UNEXPECTED_INSPECTION_ERROR",
+                    "issues": [f"{type(exc).__name__}:{str(exc)[:240]}"],
+                    "decision_eligibility_asserted": False,
+                }
+            )
+    counts: dict[str, int] = {}
+    for row in session_reports:
+        action = str(row.get("action", "UNKNOWN"))
+        counts[action] = counts.get(action, 0) + 1
+    return {
+        "schema_version": _REPORT_VERSION,
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+        "journals_root": str(root.resolve()),
+        "medallion_db": str(medallion_db.resolve()) if medallion_db is not None else None,
+        "manifest_root": str(manifest_root.resolve()) if manifest_root is not None else None,
+        "deep_bronze_silver_reconciliation": deep,
+        "session_count": len(session_reports),
+        "action_counts": counts,
+        "skipped_entries": skipped_entries,
+        "sessions": session_reports,
+        "summary": {
+            "ready_for_ingestion": counts.get("READY_FOR_INGESTION", 0),
+            "recoverable_to_interrupted": counts.get("RECOVERABLE_TO_INTERRUPTED", 0),
+            "needs_stale_audit_terminalization": counts.get("RECOVERABLE_WITH_STALE_AUDIT_TERMINALIZATION", 0),
+            "blocked": sum(
+                count for name, count in counts.items()
+                if name.startswith("BLOCKED_") or name == "WAIT_FOR_CAPTURE_AUDIT_TO_STOP"
+            ),
+        },
+        "decision_eligibility_asserted": False,
+        "live_trading_authority": False,
+    }
+
+
+def _write_report(report: dict[str, Any], path: Path) -> Path:
+    target = path.expanduser().absolute()
+    parent = target.parent
+    if parent.is_symlink():
+        raise JournalRecoveryError(f"REPORT_DIRECTORY_SYMLINK:{parent}")
+    parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(target, _canonical_json(report), replace=True)
+    return target
+
+
+def repair_failed_session(
+    session_dir: Path,
+    *,
+    manifest_root: Path | None,
+    owner_stopped: bool,
+    terminalize_stale_audit: bool = False,
+    stale_after_minutes: int = 30,
+) -> dict[str, Any]:
+    """Safely promote a fully verified FAILED/CLOSED journal to INTERRUPTED.
+
+    Original source payloads and acknowledgement files are never edited. The
+    audit job is never changed to SUCCEEDED. A stale PLANNED/RUNNING capture job
+    can only be terminalized as CANCELLED/INTERRUPTED after the caller confirms
+    the capture owner is stopped.
+    """
+    if not owner_stopped:
+        raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
+    before = assess_session(
+        session_dir,
+        manifest_root=manifest_root,
+        deep=False,
+        stale_after_minutes=stale_after_minutes,
+    )
+    if before["action"] not in {
+        "RECOVERABLE_TO_INTERRUPTED",
+        "RECOVERABLE_WITH_STALE_AUDIT_TERMINALIZATION",
+    }:
+        raise JournalRecoveryError(f"SESSION_NOT_RECOVERABLE:{before['action']}")
+    if before["action"] == "RECOVERABLE_WITH_STALE_AUDIT_TERMINALIZATION" and not terminalize_stale_audit:
+        raise JournalRecoveryError("STALE_CAPTURE_AUDIT_REQUIRES_EXPLICIT_TERMINALIZATION")
+    session_dir = session_dir.expanduser()
+    final_path = session_dir / "session_final.json"
+    final, final_error = _read_object(final_path)
+    if final_error or final is None:
+        raise JournalRecoveryError(f"SESSION_FINAL_UNAVAILABLE:{final_error}")
+    old_final_bytes = final_path.read_bytes()
+    old_final_sha256 = sha256_hex(old_final_bytes)
+    if before["source_inventory_fingerprint"] != _file_inventory_fingerprint(session_dir):
+        raise JournalRecoveryError("SOURCE_CHANGED_AFTER_RECOVERY_PLAN")
+    audit = before["capture_audit"]
+    audit_db_path = session_dir / "audit.duckdb"
+    audit_state = audit.get("latest_state")
+    audit_job_id = audit.get("job_id")
+    audit_transition: dict[str, Any] | None = None
+    if audit_state in _NONTERMINAL_AUDIT_STATES:
+        if not terminalize_stale_audit:
+            raise JournalRecoveryError("CAPTURE_AUDIT_IS_NONTERMINAL")
+        last_recorded = _aware(audit.get("last_recorded_at"))
+        if last_recorded is None or last_recorded > datetime.now(UTC) - timedelta(minutes=stale_after_minutes):
+            raise JournalRecoveryError("CAPTURE_AUDIT_NOT_STALE")
+        conn = duckdb.connect(str(audit_db_path))
+        try:
+            ledger = AuditLedger(conn)
+            ledger.transition(str(audit_job_id), JobState.CANCELLED, reason_code="INTERRUPTED")
+            conn.execute("CHECKPOINT")
+        finally:
+            conn.close()
+        audit_transition = {
+            "from": audit_state,
+            "to": "CANCELLED",
+            "reason_code": "INTERRUPTED",
+        }
+        audit = _audit_database_snapshot(audit_db_path, str(audit_job_id))
+        if audit.get("latest_state") != "CANCELLED" or audit.get("status") != "VALID":
+            raise JournalRecoveryError("CAPTURE_AUDIT_TERMINALIZATION_READBACK_FAILED")
+    if audit.get("legacy_audit_backup_mismatch"):
+        raise JournalRecoveryError("LEGACY_AUDIT_SUCCESS_REWRITE_DETECTED")
+
+    # Re-verify the complete source under the strict normal verifier semantics
+    # after the original FAILED status has been handled by the forensic check.
+    verified_segments = verify_sealed_session(
+        session_dir,
+        acknowledgement_manifest_root=manifest_root,
+        allow_failed_status=True,
+    )
+    if not verified_segments:
+        raise JournalRecoveryError("EMPTY_SEALED_SESSION_CANNOT_BE_RECOVERED")
+    if old_final_sha256 != sha256_hex(final_path.read_bytes()):
+        raise JournalRecoveryError("SESSION_FINAL_CHANGED_DURING_RECOVERY")
+
+    recovery_dir = session_dir / "recovery"
+    if recovery_dir.is_symlink():
+        raise JournalRecoveryError("RECOVERY_DIRECTORY_IS_SYMLINK")
+    backup_path = recovery_dir / f"session_final.{old_final_sha256}.json"
+    if not backup_path.exists():
+        _atomic_write(backup_path, old_final_bytes, replace=False)
+    elif backup_path.read_bytes() != old_final_bytes:
+        raise JournalRecoveryError("RECOVERY_BACKUP_CONTENT_MISMATCH")
+
+    updated = dict(final)
+    previous_status = str(updated.get("status"))
+    updated["status"] = "INTERRUPTED"
+    updated_bytes = _canonical_json(updated)
+    updated_sha256 = sha256_hex(updated_bytes.rstrip(b"\n"))
+    _atomic_write(final_path, updated_bytes, replace=True)
+
+    try:
+        post_segments = verify_sealed_session(
+            session_dir,
+            acknowledgement_manifest_root=manifest_root,
+        )
+    except Exception:
+        _atomic_write(final_path, old_final_bytes, replace=True)
+        raise
+    if len(post_segments) != len(verified_segments):
+        _atomic_write(final_path, old_final_bytes, replace=True)
+        raise JournalRecoveryError("POST_RECOVERY_SEGMENT_COUNT_MISMATCH")
+
+    receipt = {
+        "schema_version": "journal-recovery-receipt@1",
+        "recovery_id": str(uuid4()),
+        "session_id": session_dir.name,
+        "action": "PROMOTED_TO_INTERRUPTED",
+        "previous_status": previous_status,
+        "new_status": "INTERRUPTED",
+        "original_session_final_sha256": old_final_sha256,
+        "recovered_session_final_sha256": updated_sha256,
+        "capture_audit_job_id": audit_job_id,
+        "capture_audit_state_after_recovery": audit.get("latest_state"),
+        "capture_audit_transition": audit_transition,
+        "verified_segments": [
+            {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+            for item in verified_segments
+        ],
+        "source_inventory_fingerprint": before["source_inventory_fingerprint"],
+        "recovered_at_utc": datetime.now(UTC).isoformat(),
+        "source_payloads_mutated": False,
+        "acknowledgements_mutated": False,
+        "capture_audit_marked_succeeded": False,
+        "decision_eligibility_asserted": False,
+    }
+    receipt_path = recovery_dir / f"recovery-{receipt['recovery_id']}.json"
+    _atomic_write(receipt_path, _canonical_json(receipt), replace=False)
+    return {
+        "status": "RECOVERED_TO_INTERRUPTED",
+        "session_id": session_dir.name,
+        "receipt_path": str(receipt_path),
+        "recovery_receipt": receipt,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def inspect_medallion_orphan_attempts(
+    db_path: Path,
+    *,
+    stale_after_minutes: int = 30,
+) -> dict[str, Any]:
+    if db_path.is_symlink() or not db_path.is_file():
+        raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{db_path}")
+    cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        required = {
+            ("medallion_audit", "jobs"),
+            ("medallion_audit", "job_events"),
+            ("bronze", "ingest_batches"),
+            ("medallion_audit", "capture_session_receipts"),
+        }
+        present = {
+            (str(row[0]), str(row[1]))
+            for row in conn.execute(
+                """
+                SELECT table_schema, table_name
+                FROM information_schema.tables
+                WHERE table_schema IN ('medallion_audit', 'bronze')
+                """
+            ).fetchall()
+        }
+        missing = sorted(f"{schema}.{table}" for schema, table in required - present)
+        if missing:
+            raise JournalRecoveryError("MEDALLION_AUDIT_SCHEMA_MISSING:" + ",".join(missing))
+        rows = conn.execute(
+            """
+            SELECT j.job_id, j.parent_job_id, j.created_at, j.scope_ref,
+                   count(e.event_index) AS event_count,
+                   max(e.event_index) AS max_event_index,
+                   arg_max(e.state, e.event_index) AS latest_state,
+                   max(e.recorded_at) AS latest_recorded_at
+            FROM medallion_audit.jobs AS j
+            LEFT JOIN medallion_audit.job_events AS e ON e.job_id=j.job_id
+            WHERE j.command_name=?
+            GROUP BY 1,2,3,4
+            ORDER BY j.created_at,j.job_id
+            """,
+            [_SESSION_INGEST_COMMAND],
+        ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            job_id = str(row[0])
+            events = conn.execute(
+                """
+                SELECT event_index, state, recorded_at, reason_code
+                FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
+                """,
+                [job_id],
+            ).fetchall()
+            event_history = [str(item[1]) for item in events]
+            timestamps = [_aware(item[2]) for item in events]
+            history_valid = (
+                len(events) == 2
+                and [int(item[0]) for item in events] == [1, 2]
+                and event_history == ["PLANNED", "RUNNING"]
+                and all(item[3] is None for item in events)
+                and all(
+                    before is not None and after is not None and before <= after
+                    for before, after in zip(timestamps, timestamps[1:])
+                )
+            )
+            latest = _aware(row[7])
+            stale = latest is not None and latest <= cutoff
+            receipt_count = int(
+                conn.execute(
+                    "SELECT count(*) FROM medallion_audit.capture_session_receipts WHERE ingestion_job_id=?",
+                    [job_id],
+                ).fetchone()[0]
+            )
+            batch_info = conn.execute(
+                """
+                SELECT count(*), coalesce(sum(input_events),0), coalesce(sum(inserted_variants),0)
+                FROM bronze.ingest_batches WHERE job_id=?
+                """,
+                [job_id],
+            ).fetchone()
+            if history_valid and row[1] is None and stale and receipt_count == 0:
+                action = "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"
+            else:
+                action = "BLOCKED_OR_NOT_AN_ORPHAN"
+            result.append(
+                {
+                    "job_id": job_id,
+                    "parent_job_id": str(row[1]) if row[1] is not None else None,
+                    "created_at": _aware(row[2]).isoformat() if _aware(row[2]) else None,
+                    "scope_ref": str(row[3]),
+                    "event_count": int(row[4]),
+                    "latest_state": str(row[6]) if row[6] is not None else None,
+                    "latest_recorded_at": latest.isoformat() if latest else None,
+                    "history": event_history,
+                    "history_valid": history_valid,
+                    "stale": stale,
+                    "session_receipt_count": receipt_count,
+                    "batch_count": int(batch_info[0] or 0),
+                    "batch_input_events": int(batch_info[1] or 0),
+                    "batch_inserted_variants": int(batch_info[2] or 0),
+                    "action": action,
+                }
+            )
+    return {
+        "schema_version": "medallion-orphan-attempt-plan@1",
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+        "database_path": str(db_path.resolve()),
+        "stale_after_minutes": stale_after_minutes,
+        "candidates": result,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def repair_medallion_orphan_attempt(
+    db_path: Path,
+    job_id: str,
+    *,
+    owner_stopped: bool,
+    stale_after_minutes: int = 30,
+) -> dict[str, Any]:
+    if not owner_stopped:
+        raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
+    plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=stale_after_minutes)
+    candidates = [row for row in plan["candidates"] if row["job_id"] == job_id]
+    if len(candidates) != 1 or candidates[0]["action"] != "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT":
+        raise JournalRecoveryError("JOB_NOT_A_SAFE_STALE_PARENT_ATTEMPT")
+    conn = duckdb.connect(str(db_path))
+    try:
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            existing = conn.execute(
+                """
+                SELECT event_index, state, reason_code
+                FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
+                """,
+                [job_id],
+            ).fetchall()
+            if not (
+                len(existing) == 2
+                and (existing[0][0], existing[0][1], existing[0][2]) == (1, "PLANNED", None)
+                and (existing[1][0], existing[1][1], existing[1][2]) == (2, "RUNNING", None)
+            ):
+                raise JournalRecoveryError("CENTRAL_AUDIT_JOB_CHANGED_AFTER_PLAN")
+            receipt_count = int(
+                conn.execute(
+                    "SELECT count(*) FROM medallion_audit.capture_session_receipts WHERE ingestion_job_id=?",
+                    [job_id],
+                ).fetchone()[0]
+            )
+            if receipt_count:
+                raise JournalRecoveryError("SESSION_RECEIPT_APPEARED_AFTER_PLAN")
+            ledger = AuditLedger(conn)
+            ledger.transition(job_id, JobState.CANCELLED, reason_code="INTERRUPTED")
+            conn.execute("COMMIT")
+            conn.execute("CHECKPOINT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    return {
+        "status": "CENTRAL_AUDIT_ATTEMPT_CANCELLED",
+        "job_id": job_id,
+        "terminal_state": "CANCELLED",
+        "reason_code": "INTERRUPTED",
+        "decision_eligibility_asserted": False,
+    }
+
+
+def _manifest_references_session(manifest_root: Path, session_id: str) -> bool:
+    if manifest_root.is_symlink() or not manifest_root.is_dir():
+        return False
+    for path in manifest_root.rglob("*.json"):
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4_194_304:
+            continue
+        try:
+            payload = loads(path.read_bytes())
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("session_id") == session_id or payload.get("capture_session_id") == session_id:
+            return True
+        batch_key = payload.get("batch_key")
+        if isinstance(batch_key, str) and batch_key.startswith(f"kite:{session_id}:"):
+            return True
+    return False
+
+
+def plan_empty_directory_cleanup(
+    journals_dir: Path,
+    *,
+    medallion_db: Path | None = None,
+    manifest_root: Path | None = None,
+) -> dict[str, Any]:
+    root = journals_dir.expanduser()
+    if root.is_symlink() or not root.is_dir():
+        raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
+    references: set[str] = set()
+    if medallion_db is not None and medallion_db.is_file() and not medallion_db.is_symlink():
+        with duckdb.connect(str(medallion_db), read_only=True) as conn:
+            if ("medallion_audit", "capture_session_receipts") in {
+                (str(row[0]), str(row[1]))
+                for row in conn.execute(
+                    "SELECT table_schema,table_name FROM information_schema.tables"
+                ).fetchall()
+            }:
+                references.update(
+                    str(row[0])
+                    for row in conn.execute("SELECT capture_session_id FROM medallion_audit.capture_session_receipts").fetchall()
+                    if row[0] is not None
+                )
+            if ("bronze", "ingest_batches") in {
+                (str(row[0]), str(row[1]))
+                for row in conn.execute(
+                    "SELECT table_schema,table_name FROM information_schema.tables"
+                ).fetchall()
+            }:
+                for row in conn.execute("SELECT DISTINCT batch_key FROM bronze.ingest_batches").fetchall():
+                    key = str(row[0])
+                    parts = key.split(":")
+                    if len(parts) >= 3 and parts[0] == "kite":
+                        references.add(parts[1])
+    candidates: list[dict[str, Any]] = []
+    for session_dir in sorted(root.iterdir(), key=lambda item: item.name):
+        if session_dir.is_symlink() or not session_dir.is_dir():
+            continue
+        try:
+            entries = list(session_dir.iterdir())
+        except OSError as exc:
+            candidates.append({"session_id": session_dir.name, "action": "BLOCKED_UNREADABLE", "reason": type(exc).__name__})
+            continue
+        reasons: list[str] = []
+        if entries:
+            reasons.append("DIRECTORY_NOT_EMPTY")
+        if session_dir.name in references:
+            reasons.append("MEDALLION_RECEIPT_OR_BATCH_REFERENCE")
+        if manifest_root is not None and _manifest_references_session(manifest_root, session_dir.name):
+            reasons.append("CONTENT_ADDRESSED_MANIFEST_REFERENCE")
+        candidates.append(
+            {
+                "session_id": session_dir.name,
+                "action": "KEEP" if reasons else "READY_TO_REMOVE_EMPTY_DIRECTORY",
+                "reason_codes": reasons or ["EMPTY_UNREFERENCED_DIRECTORY"],
+                "entry_count": len(entries),
+            }
+        )
+    return {
+        "schema_version": "empty-journal-directory-cleanup@1",
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+        "journals_root": str(root.resolve()),
+        "candidates": candidates,
+        "ready_count": sum(row["action"] == "READY_TO_REMOVE_EMPTY_DIRECTORY" for row in candidates),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def apply_empty_directory_cleanup(
+    journals_dir: Path,
+    session_ids: set[str],
+    *,
+    medallion_db: Path | None = None,
+    manifest_root: Path | None = None,
+    owner_stopped: bool,
+) -> dict[str, Any]:
+    if not owner_stopped:
+        raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
+    plan = plan_empty_directory_cleanup(
+        journals_dir,
+        medallion_db=medallion_db,
+        manifest_root=manifest_root,
+    )
+    selected = [row for row in plan["candidates"] if row["session_id"] in session_ids]
+    if len(selected) != len(session_ids) or any(row["action"] != "READY_TO_REMOVE_EMPTY_DIRECTORY" for row in selected):
+        raise JournalRecoveryError("SELECTED_DIRECTORY_NOT_SAFE_TO_REMOVE")
+    removed: list[str] = []
+    for row in selected:
+        session_dir = journals_dir / row["session_id"]
+        if session_dir.is_symlink() or not session_dir.is_dir() or any(session_dir.iterdir()):
+            raise JournalRecoveryError(f"SESSION_DIRECTORY_CHANGED_AFTER_PLAN:{row['session_id']}")
+        session_dir.rmdir()
+        removed.append(row["session_id"])
+    return {
+        "status": "EMPTY_DIRECTORIES_REMOVED",
+        "removed_session_ids": removed,
+        "deleted_file_count": 0,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def print_progress(report: dict[str, Any]) -> None:
+    print(f"Journal sessions: {report['session_count']}")
+    for action, count in sorted(report["action_counts"].items()):
+        print(f"  {action:<46} {count:>7,}")
+    for row in report["sessions"]:
+        print(
+            f"{str(row.get('session_id','')):<42} "
+            f"{str(row.get('source_status') or '-'):>12} "
+            f"{str(row.get('action') or '-'):>46}"
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Unified, fail-closed Medallion journal diagnostics and recovery.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--journals-dir", type=Path, default=Path("data/medallion/bronze/journals"))
+    common.add_argument("--medallion-db", type=Path, default=Path("data/medallion/medallion.duckdb"))
+    common.add_argument("--manifest-root", type=Path, default=Path("data/medallion/manifests/capture_ingestion"))
+    common.add_argument("--report", type=Path, default=None)
+
+    inspect_parser = sub.add_parser("inspect", parents=[common], help="Read-only full journal and Bronze inventory")
+    inspect_parser.add_argument("--deep", action="store_true", help="Also run journal-to-Bronze/Silver full reconciliation")
+    inspect_parser.add_argument("--stale-after-minutes", type=int, default=30)
+
+    recover_parser = sub.add_parser("recover", parents=[common], help="Plan/apply safe FAILED-to-INTERRUPTED recovery")
+    recover_parser.add_argument("--session", action="append", required=True)
+    recover_parser.add_argument("--apply", action="store_true")
+    recover_parser.add_argument("--owner-stopped", action="store_true")
+    recover_parser.add_argument("--terminalize-stale-audit", action="store_true")
+    recover_parser.add_argument("--stale-after-minutes", type=int, default=30)
+
+    audit_parser = sub.add_parser("audit", help="Read-only inventory of orphaned Medallion session-attempt jobs")
+    audit_parser.add_argument("--db-path", type=Path, default=Path("data/medallion/medallion.duckdb"))
+    audit_parser.add_argument("--stale-after-minutes", type=int, default=30)
+
+    repair_audit_parser = sub.add_parser("repair-audit", help="Cancel one explicitly selected stale parent attempt")
+    repair_audit_parser.add_argument("--db-path", type=Path, default=Path("data/medallion/medallion.duckdb"))
+    repair_audit_parser.add_argument("--job-id", required=True)
+    repair_audit_parser.add_argument("--apply", action="store_true")
+    repair_audit_parser.add_argument("--owner-stopped", action="store_true")
+    repair_audit_parser.add_argument("--stale-after-minutes", type=int, default=30)
+
+    cleanup_parser = sub.add_parser("cleanup", parents=[common], help="Plan/remove only truly empty unreferenced directories")
+    cleanup_parser.add_argument("--session", action="append", default=[])
+    cleanup_parser.add_argument("--apply", action="store_true")
+    cleanup_parser.add_argument("--owner-stopped", action="store_true")
+
+    progress_parser = sub.add_parser("progress", parents=[common], help="Accurate lock-free progress summary")
+    progress_parser.add_argument("--deep", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "inspect":
+            report = inspect_journal_root(
+                args.journals_dir,
+                medallion_db=args.medallion_db,
+                manifest_root=args.manifest_root,
+                deep=args.deep,
+                stale_after_minutes=args.stale_after_minutes,
+            )
+            output = args.report or Path("reports/medallion/journal-recovery/inspect.json")
+            report_path = _write_report(report, output)
+            print_progress(report)
+            print(f"Report written: {report_path}")
+            return 0
+
+        if args.command == "recover":
+            if not args.apply:
+                rows = [
+                    assess_session(
+                        args.journals_dir / session_id,
+                        medallion_db=args.medallion_db,
+                        manifest_root=args.manifest_root,
+                        stale_after_minutes=args.stale_after_minutes,
+                    )
+                    for session_id in args.session
+                ]
+                report = {"schema_version": _REPORT_VERSION, "mode": "DRY_RUN", "sessions": rows}
+            else:
+                if not args.owner_stopped:
+                    raise JournalRecoveryError("--apply requires --owner-stopped")
+                rows = [
+                    repair_failed_session(
+                        args.journals_dir / session_id,
+                        manifest_root=args.manifest_root,
+                        owner_stopped=args.owner_stopped,
+                        terminalize_stale_audit=args.terminalize_stale_audit,
+                        stale_after_minutes=args.stale_after_minutes,
+                    )
+                    for session_id in args.session
+                ]
+                report = {"schema_version": _REPORT_VERSION, "mode": "APPLY", "sessions": rows}
+            output = args.report or Path("reports/medallion/journal-recovery/recover.json")
+            report_path = _write_report(report, output)
+            for row in report["sessions"]:
+                print(f"{row.get('session_id','-')}: {row.get('action') or row.get('status')}")
+            print(f"Report written: {report_path}")
+            return 0 if all(row.get("status") in {"RECOVERED_TO_INTERRUPTED"} or row.get("action") == "READY_FOR_INGESTION" for row in rows) else 2
+
+        if args.command == "audit":
+            report = inspect_medallion_orphan_attempts(args.db_path, stale_after_minutes=args.stale_after_minutes)
+            output = Path("reports/medallion/journal-recovery/audit.json")
+            report_path = _write_report(report, output)
+            targets = [row for row in report["candidates"] if row["action"] == "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"]
+            print(f"Stale eligible parent attempts: {len(targets)}")
+            print(f"Report written: {report_path}")
+            return 0
+
+        if args.command == "repair-audit":
+            if not args.apply:
+                report = inspect_medallion_orphan_attempts(args.db_path, stale_after_minutes=args.stale_after_minutes)
+                selected = [row for row in report["candidates"] if row["job_id"] == args.job_id]
+                output = {"mode": "DRY_RUN", "selected": selected}
+            else:
+                output = repair_medallion_orphan_attempt(
+                    args.db_path,
+                    args.job_id,
+                    owner_stopped=args.owner_stopped,
+                    stale_after_minutes=args.stale_after_minutes,
+                )
+            report_path = _write_report(
+                output,
+                Path("reports/medallion/journal-recovery/repair-audit.json"),
+            )
+            print(output.get("status", "DRY_RUN"))
+            print(f"Report written: {report_path}")
+            return 0 if output.get("status") in {"CENTRAL_AUDIT_ATTEMPT_CANCELLED"} or args.apply is False else 2
+
+        if args.command == "cleanup":
+            if not args.apply:
+                report = plan_empty_directory_cleanup(
+                    args.journals_dir,
+                    medallion_db=args.medallion_db,
+                    manifest_root=args.manifest_root,
+                )
+                output = report
+                output["mode"] = "DRY_RUN"
+            else:
+                if not args.owner_stopped or not args.session:
+                    raise JournalRecoveryError("--apply requires --owner-stopped and explicit --session selection")
+                output = apply_empty_directory_cleanup(
+                    args.journals_dir,
+                    set(args.session),
+                    medallion_db=args.medallion_db,
+                    manifest_root=args.manifest_root,
+                    owner_stopped=True,
+                )
+                output["mode"] = "APPLY"
+            report_path = _write_report(
+                output,
+                args.report or Path("reports/medallion/journal-recovery/cleanup.json"),
+            )
+            print(f"Action count: {len(output.get('removed_session_ids', [])) if args.apply else output.get('ready_count', 0)}")
+            print(f"Report written: {report_path}")
+            return 0
+
+        if args.command == "progress":
+            report = inspect_journal_root(
+                args.journals_dir,
+                medallion_db=args.medallion_db,
+                manifest_root=args.manifest_root,
+                deep=args.deep,
+            )
+            print_progress(report)
+            return 0
+    except (JournalRecoveryError, OSError, duckdb.Error, ValueError) as exc:
+        parser.exit(2, f"Journal recovery blocked: {type(exc).__name__}: {exc}\n")
+    return 2
