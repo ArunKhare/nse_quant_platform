@@ -323,12 +323,54 @@ def _make_pruned_archive_conn(
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE bronze.archive_parquet_rows (
+            capture_session_id VARCHAR,
+            first_batch_key VARCHAR,
+            payload_format VARCHAR
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE bronze.input_artifacts (
+            artifact_hash VARCHAR,
+            artifact_bytes BLOB,
+            recorded_at TIMESTAMPTZ,
+            first_job_id VARCHAR
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE bronze.ingest_batches (
+            batch_key VARCHAR,
+            batch_fingerprint VARCHAR,
+            input_file_hash VARCHAR,
+            input_events BIGINT,
+            inserted_variants BIGINT,
+            exact_retries BIGINT,
+            conflict_variants BIGINT,
+            last_sequence BIGINT,
+            job_id VARCHAR,
+            committed_at TIMESTAMPTZ
+        )
+        """
+    )
     if bronze_rows:
         conn.executemany(
             "INSERT INTO bronze.event_variants (capture_session_id) VALUES (?)",
             [(session_id,)] * bronze_rows,
         )
-    conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
+    conn.execute(
+        """
+        CREATE VIEW bronze.event_variants_unified AS
+        SELECT * FROM bronze.event_variants
+        UNION ALL
+        SELECT * FROM bronze.archive_parquet_rows
+        """
+    )
     conn.execute("CREATE SCHEMA silver")
     conn.execute("CREATE TABLE silver.market_observations (capture_session_id VARCHAR)")
     conn.execute("INSERT INTO silver.market_observations VALUES (?)", [session_id])
@@ -430,6 +472,75 @@ def _archive_receipt_pins(consumer: MedallionCaptureConsumer, session_id: str) -
     }
 
 
+def _populate_archive_segment_receipts(
+    conn: duckdb.DuckDBPyConnection,
+    consumer: MedallionCaptureConsumer,
+    session_id: str,
+) -> None:
+    archive_dir = consumer.medallion_db.parent / "archive" / "journals" / session_id
+    archive_manifest = json.loads((archive_dir / "archive_manifest.json").read_text(encoding="utf-8"))
+    ingestion_job_id = str(archive_manifest["ingestion_job_id"])
+    with tarfile.open(archive_dir / "segments.tar.gz", mode="r:gz") as archive:
+        for segment in archive_manifest["verified_segments"]:
+            segment_name = str(segment["file"])
+            segment_sha = str(segment["sha256"])
+            segment_records = int(segment["records"])
+            member = archive.extractfile(segment_name)
+            assert member is not None
+            raw = member.read()
+            assert sha256_hex(raw) == segment_sha
+            batch_key = f"kite:{session_id}:{segment_name}:{segment_sha}"
+            child_job_id = f"segment-{session_id}-{segment_name}"
+            segment_plan = {
+                "session_id": session_id,
+                "segment": segment_name,
+                "sha256": segment_sha,
+            }
+            segment_scope = "sha256:" + sha256_hex(orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS))
+            conn.execute(
+                """
+                INSERT INTO bronze.input_artifacts
+                VALUES (?, ?, now(), ?)
+                """,
+                [segment_sha, raw, child_job_id],
+            )
+            conn.execute(
+                """
+                INSERT INTO bronze.ingest_batches
+                VALUES (?, ?, ?, ?, ?, 0, 0, 1, ?, now())
+                """,
+                [batch_key, "e" * 64, segment_sha, segment_records, segment_records, child_job_id],
+            )
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.jobs
+                VALUES (?, 'medallion.ingest_kite_segment@1', ?, ?)
+                """,
+                [child_job_id, ingestion_job_id, segment_scope],
+            )
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.job_events VALUES
+                    (?, 1, 'PLANNED', now(), NULL),
+                    (?, 2, 'RUNNING', now(), NULL),
+                    (?, 3, 'SUCCEEDED', now(), NULL)
+                """,
+                [child_job_id, child_job_id, child_job_id],
+            )
+            conn.executemany(
+                "INSERT INTO bronze.archive_parquet_rows VALUES (?, ?, 'kite_decoded_tick_json@1')",
+                [(session_id, batch_key)] * segment_records,
+            )
+    conn.execute(
+        """
+        CREATE OR REPLACE VIEW bronze.event_variants_unified AS
+        SELECT * FROM bronze.event_variants
+        UNION ALL
+        SELECT * FROM bronze.archive_parquet_rows
+        """
+    )
+
+
 def _make_pruned_archive_conn_for_consumer(
     consumer: MedallionCaptureConsumer,
     *,
@@ -437,7 +548,7 @@ def _make_pruned_archive_conn_for_consumer(
     bronze_rows: int = 0,
 ) -> duckdb.DuckDBPyConnection:
     pins = _archive_receipt_pins(consumer, session_id)
-    return _make_pruned_archive_conn(
+    conn = _make_pruned_archive_conn(
         session_id=session_id,
         bronze_rows=bronze_rows,
         manifest_sha256=str(pins["manifest_sha256"]),
@@ -445,6 +556,8 @@ def _make_pruned_archive_conn_for_consumer(
         segment_count=int(pins["segment_count"]),
         record_count=int(pins["record_count"]),
     )
+    _populate_archive_segment_receipts(conn, consumer, session_id)
+    return conn
 
 
 def test_segment_prepare_worker_count_is_applied_to_consumer(tmp_path: Path) -> None:
