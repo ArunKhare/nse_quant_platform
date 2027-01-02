@@ -721,6 +721,19 @@ def rehydrate_archived_segments(
         raise JournalRecoveryError("SESSION_DIRECTORY_IDENTITY_MISMATCH")
     if final.get("status") not in {"CLOSED", "INTERRUPTED", "FAILED"}:
         raise JournalRecoveryError("SESSION_STATUS_NOT_REHYDRATABLE")
+    start, start_error = _read_object(session_dir / "session_start.json")
+    if start_error or start is None or start.get("capture_session_id") != session_id:
+        raise JournalRecoveryError(f"SESSION_START_UNAVAILABLE_OR_MISMATCHED:{start_error}")
+    audit_path = session_dir / "audit.duckdb"
+    if audit_path.is_symlink() or not audit_path.is_file():
+        raise JournalRecoveryError("SESSION_CAPTURE_AUDIT_MISSING_OR_UNSAFE")
+    source_ack_hashes = {
+        path.name: _sha256_path(path)
+        for path in sorted(session_dir.glob("ack-*.json"))
+        if path.is_file() and not path.is_symlink()
+    }
+    if len(source_ack_hashes) == 0:
+        raise JournalRecoveryError("SESSION_ACKNOWLEDGEMENTS_MISSING")
 
     archive_dir = archive_root.expanduser() / session_id
     archive_manifest_path = archive_dir / "archive_manifest.json"
@@ -748,6 +761,16 @@ def rehydrate_archived_segments(
         or Path(str(archive_manifest.get("archive_file"))).resolve() != archive_path.resolve()
     ):
         raise JournalRecoveryError("JOURNAL_ARCHIVE_PATH_INVALID")
+    required_control_pins = {
+        "capture_audit_job_id": final.get("audit_job_id"),
+        "capture_audit_sha256": _sha256_path(audit_path),
+        "session_start_sha256": _sha256_path(session_dir / "session_start.json"),
+        "session_final_sha256": sha256_hex((session_dir / "session_final.json").read_bytes()),
+        "acknowledgement_sha256s": source_ack_hashes,
+    }
+    for key, expected in required_control_pins.items():
+        if archive_manifest.get(key) != expected:
+            raise JournalRecoveryError(f"JOURNAL_ARCHIVE_CONTROL_PIN_MISMATCH:{key}")
     members = archive_manifest.get("members")
     file_count = archive_manifest.get("file_count")
     segment_count = archive_manifest.get("segment_count")
@@ -834,6 +857,18 @@ def rehydrate_archived_segments(
         }
         if set(verified_by_name) | seal_names != expected_member_names:
             raise JournalRecoveryError("ARCHIVE_DOES_NOT_MATCH_VERIFIED_SEGMENT_SEALS")
+        verified_segment_pins = [
+            {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+            for item in verified
+        ]
+        if (
+            archive_manifest.get("verified_segments") != verified_segment_pins
+            or archive_manifest.get("verified_segment_count") != len(verified)
+            or archive_manifest.get("verified_record_count") != sum(item.records for item in verified)
+            or archive_manifest.get("segment_count") != len(verified)
+            or archive_manifest.get("seal_count") != len(verified)
+        ):
+            raise JournalRecoveryError("ARCHIVE_VERIFIED_SEGMENT_PINS_MISMATCH")
 
         missing: list[str] = []
         for name in sorted(members):
