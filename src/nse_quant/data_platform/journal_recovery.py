@@ -1853,6 +1853,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise JournalRecoveryError("USE_EITHER_RECONCILE_ALL_OR_EXPLICIT_SESSIONS")
             if not args.all and not args.session:
                 raise JournalRecoveryError("RECONCILE_REQUIRES_SESSION_OR_ALL")
+            if args.all and (_has_symlink_component(args.journals_dir) or not args.journals_dir.is_dir()):
+                raise JournalRecoveryError("JOURNAL_ROOT_MISSING_OR_UNSAFE")
             selected = (
                 sorted(
                     path for path in args.journals_dir.iterdir()
