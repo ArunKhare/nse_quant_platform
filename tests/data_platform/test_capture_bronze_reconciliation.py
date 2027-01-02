@@ -24,6 +24,7 @@ def _capture_session(
     origin_kind: str = "live_provider",
     with_instrument_manifest: bool = False,
     with_derivative_instruments: bool = False,
+    capture_audit_state: JobState = JobState.SUCCEEDED,
 ) -> tuple[Path, str, Path]:
     session_id = f"session-reconcile-{capture_source}"
     source = root / "journals" / session_id
@@ -102,7 +103,10 @@ def _capture_session(
                 ),
             )
         journal.close(clean=True, audit_job_id=capture_job)
-        ledger.transition(capture_job, JobState.SUCCEEDED)
+        if capture_audit_state == JobState.SUCCEEDED:
+            ledger.transition(capture_job, JobState.SUCCEEDED)
+        else:
+            ledger.transition(capture_job, capture_audit_state, reason_code="TEST_FAILURE")
     finally:
         audit_conn.close()
     return source, session_id, root / "manifests" / "capture_ingestion"
@@ -399,3 +403,44 @@ def test_manifest_reconciliation_fails_closed_when_silver_projection_is_missing(
 
     assert result["status"] == "INSTRUMENT_COVERAGE_RECONCILIATION_MISMATCH"
     assert result["instrument_coverage"]["status"] == "SILVER_MARKET_OBSERVATIONS_MISSING"
+
+
+
+def test_interrupted_session_reconciliation_allows_terminal_capture_audit_states(tmp_path):
+    for index, capture_state in enumerate((JobState.SUCCEEDED, JobState.FAILED)):
+        case_root = tmp_path / str(index)
+        case_root.mkdir()
+        source, session_id, manifest_root = _capture_session(
+            case_root,
+            with_instrument_manifest=True,
+            capture_audit_state=capture_state,
+        )
+        db_path = _bronze_db(
+            case_root,
+            source=source,
+            session_id=session_id,
+            manifest_root=manifest_root,
+        )
+        final_path = source / "session_final.json"
+        final = json.loads(final_path.read_text(encoding="utf-8"))
+        final["status"] = "INTERRUPTED"
+        final_path.write_text(
+            json.dumps(final, sort_keys=True, separators=(",", ":")),
+            encoding="utf-8",
+        )
+
+        denied = reconcile_capture_session(
+            session_dir=source,
+            medallion_db=db_path,
+            acknowledgement_manifest_root=manifest_root,
+        )
+        assert denied["status"] == "CAPTURE_NOT_CLEAN"
+
+        accepted = reconcile_capture_session(
+            session_dir=source,
+            medallion_db=db_path,
+            acknowledgement_manifest_root=manifest_root,
+            allow_interrupted_recovery=True,
+        )
+        assert accepted["status"] == "PASS"
+        assert accepted["capture_audit_state"] == capture_state.value
