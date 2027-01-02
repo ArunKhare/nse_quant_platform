@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
                 conn,
                 session_id=args.session_id,
                 parquet_root=args.parquet_root,
+                parity_report=parity,
             )
             payload["prune"] = prune_payload
 
