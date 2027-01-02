@@ -701,8 +701,6 @@ def repair_failed_session(
         raise JournalRecoveryError(f"SESSION_FINAL_UNAVAILABLE:{final_error}")
     old_final_bytes = final_path.read_bytes()
     old_final_sha256 = sha256_hex(old_final_bytes)
-    if before["source_inventory_fingerprint"] != _file_inventory_fingerprint(session_dir):
-        raise JournalRecoveryError("SOURCE_CHANGED_AFTER_RECOVERY_PLAN")
     audit = before["capture_audit"]
     audit_db_path = session_dir / "audit.duckdb"
     audit_state = audit.get("latest_state")
@@ -991,21 +989,29 @@ def repair_medallion_orphan_attempt(
 
 
 def _manifest_references_session(manifest_root: Path, session_id: str) -> bool:
-    if manifest_root.is_symlink() or not manifest_root.is_dir():
-        return False
-    for path in manifest_root.rglob("*.json"):
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4_194_304:
-            continue
+    if _has_symlink_component(manifest_root) or not manifest_root.is_dir():
+        raise JournalRecoveryError(f"MANIFEST_ROOT_MISSING_OR_UNSAFE:{manifest_root}")
+    for path in sorted(manifest_root.rglob("*.json")):
+        if _has_symlink_component(path) or not path.is_file():
+            raise JournalRecoveryError(f"MANIFEST_ENTRY_UNSAFE:{path}")
+        if path.stat().st_size > 4_194_304:
+            raise JournalRecoveryError(f"MANIFEST_ENTRY_SIZE_LIMIT:{path}")
         try:
             payload = loads(path.read_bytes())
-        except (OSError, ValueError, TypeError):
-            continue
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("session_id") == session_id or payload.get("capture_session_id") == session_id:
-            return True
-        batch_key = payload.get("batch_key")
-        if isinstance(batch_key, str) and batch_key.startswith(f"kite:{session_id}:"):
+        except (OSError, ValueError, TypeError) as exc:
+            raise JournalRecoveryError(f"MANIFEST_ENTRY_UNREADABLE:{path}:{type(exc).__name__}") from exc
+        def references(value: object) -> bool:
+            if isinstance(value, dict):
+                return any(
+                    references(key) or references(item)
+                    for key, item in value.items()
+                )
+            if isinstance(value, list):
+                return any(references(item) for item in value)
+            if isinstance(value, str):
+                return value == session_id or value.startswith(f"kite:{session_id}:")
+            return False
+        if references(payload):
             return True
     return False
 
@@ -1020,7 +1026,9 @@ def plan_empty_directory_cleanup(
     if root.is_symlink() or not root.is_dir():
         raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
     references: set[str] = set()
-    if medallion_db is not None and medallion_db.is_file() and not medallion_db.is_symlink():
+    if medallion_db is not None:
+        if medallion_db.is_symlink() or not medallion_db.is_file():
+            raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{medallion_db}")
         with duckdb.connect(str(medallion_db), read_only=True) as conn:
             if ("medallion_audit", "capture_session_receipts") in {
                 (str(row[0]), str(row[1]))
@@ -1044,6 +1052,8 @@ def plan_empty_directory_cleanup(
                     parts = key.split(":")
                     if len(parts) >= 3 and parts[0] == "kite":
                         references.add(parts[1])
+    if manifest_root is not None and (_has_symlink_component(manifest_root) or not manifest_root.is_dir()):
+        raise JournalRecoveryError(f"MANIFEST_ROOT_MISSING_OR_UNSAFE:{manifest_root}")
     candidates: list[dict[str, Any]] = []
     for session_dir in sorted(root.iterdir(), key=lambda item: item.name):
         if session_dir.is_symlink() or not session_dir.is_dir():
@@ -1088,6 +1098,8 @@ def apply_empty_directory_cleanup(
 ) -> dict[str, Any]:
     if not owner_stopped:
         raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
+    if not session_ids:
+        raise JournalRecoveryError("EXPLICIT_EMPTY_SESSION_SELECTION_REQUIRED")
     plan = plan_empty_directory_cleanup(
         journals_dir,
         medallion_db=medallion_db,
