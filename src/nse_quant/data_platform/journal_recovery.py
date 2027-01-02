@@ -8,24 +8,25 @@ after the complete sealed-segment and acknowledgement contract passes.
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import os
 import re
 import shutil
 import tarfile
 import tempfile
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 from uuid import uuid4
 
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
-from nse_quant.data_platform.bronze_parquet_offload import verify_archive_manifest
+from nse_quant.data_platform.bronze_parquet_offload import (
+    medallion_store_owner_lock,
+    verify_archive_manifest,
+)
 from nse_quant.data_platform.capture_health import CaptureHealth, inspect_capture
 from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_pretty, loads, sha256_hex
 from nse_quant.data_platform.native_kite_capture import CaptureFailure, VerifiedSegment, verify_sealed_session
@@ -1098,62 +1099,6 @@ def repair_failed_session(
 
 
 @contextmanager
-def _medallion_owner_lock_guard(db_path: Path) -> Iterator[None]:
-    """Hold the same advisory lock used by MedallionCaptureConsumer."""
-    lock_path = db_path.parent / ".locks" / "medallion-store-owner.lock"
-    if _has_symlink_component(lock_path):
-        raise JournalRecoveryError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    if _has_symlink_component(lock_path):
-        raise JournalRecoveryError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
-    try:
-        handle = lock_path.open("a+b")
-    except OSError as exc:
-        raise JournalRecoveryError(f"MEDALLION_OWNER_LOCK_UNREADABLE:{type(exc).__name__}") from exc
-    lock_acquired = False
-    try:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
-            os.fsync(handle.fileno())
-        handle.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                fcntl_module = __import__("fcntl")
-                fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_EX | fcntl_module.LOCK_NB)
-            lock_acquired = True
-        except OSError as exc:
-            if exc.errno in {
-                errno.EACCES,
-                errno.EAGAIN,
-                errno.EDEADLK,
-                getattr(errno, "EDEADLOCK", errno.EDEADLK),
-            }:
-                raise JournalRecoveryError("MEDALLION_STORE_OWNER_LOCK_HELD") from exc
-            raise JournalRecoveryError(f"MEDALLION_OWNER_LOCK_ACQUIRE_FAILED:{type(exc).__name__}") from exc
-        yield
-    finally:
-        if lock_acquired:
-            try:
-                handle.seek(0)
-                if os.name == "nt":
-                    import msvcrt
-
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl_module = __import__("fcntl")
-                    fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_UN)
-            finally:
-                handle.close()
-        else:
-            handle.close()
-
-
 
 def inspect_medallion_orphan_attempts(
     db_path: Path,
@@ -1329,7 +1274,7 @@ def repair_medallion_orphan_attempt(
 
     # The lock is held across both the final re-plan and mutation so a normal
     # Medallion owner cannot start between the safety check and the audit write.
-    with _medallion_owner_lock_guard(db_path):
+    with medallion_store_owner_lock(db_path):
         plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=stale_after_minutes)
         candidates = [row for row in plan["candidates"] if row["job_id"] == job_id]
         if len(candidates) != 1 or candidates[0]["action"] != "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT":
@@ -1556,7 +1501,7 @@ def apply_empty_directory_cleanup(
         raise JournalRecoveryError("MEDALLION_DATABASE_REQUIRED_FOR_JOURNAL_CLEANUP")
 
     # Serialize cleanup with the same owner lock used for database publication.
-    with _medallion_owner_lock_guard(medallion_db):
+    with medallion_store_owner_lock(medallion_db):
         plan = plan_empty_directory_cleanup(
             journals_dir,
             medallion_db=medallion_db,
