@@ -93,8 +93,9 @@ before a distinct pruning implementation is considered.
 
 ## Archive index contract
 
-The planner can verify a previously-created byte-for-byte archive copy using
-manifest_archive_index.json beneath the archive root:
+The planner verifies byte-for-byte archive copies using
+manifest_archive_index.json beneath the archive root. Archive mode creates this index
+and preserves existing entries; plan-only mode can verify an index created by a prior run:
 
 ~~~json
 {
@@ -103,7 +104,7 @@ manifest_archive_index.json beneath the archive root:
     {
       "manifest_id": "temporary-build-123",
       "source_sha256": "SHA256_OF_ORIGINAL_BYTES",
-      "archive_path": "sha256/ab/original-filename.json",
+      "archive_path": "sha256/ab/<sha256>.json",
       "archive_bytes": 1234
     }
   ]
@@ -112,8 +113,9 @@ manifest_archive_index.json beneath the archive root:
 
 The archive path must remain beneath the archive root. A mismatched digest, size,
 missing target, ambiguous index entry or invalid path does not count as verified.
-A malformed index blocks archival candidates. This version only verifies archive
-copies; it does not create them or remove local copies.
+A malformed index blocks archival candidates. Archive mode creates copies and updates
+the index, but it does not remove local copies. `local_pruning_authorized` remains
+false for every report.
 
 ## Tests
 

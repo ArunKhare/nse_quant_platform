@@ -5,7 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
-from scripts.offloads.plan_manifest_lifecycle import build_plan
+from scripts.offloads.plan_manifest_lifecycle import archive_eligible_manifests, build_plan
 
 
 def _evidence(manifest_id: str, **overrides: object) -> dict[str, dict[str, object]]:
@@ -224,3 +224,95 @@ def test_corrupt_archive_index_blocks_archive_candidate(tmp_path: Path) -> None:
     )
     assert result["action"] == "BLOCKED"
     assert result["reason"] == "ARCHIVE_INDEX_INVALID"
+
+
+def test_archive_eligible_copies_and_verifies_without_pruning_source(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    source = _write_manifest(root, "temporary.json", {
+        "manifest_id": "archive-copy-1",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+    original = source.read_bytes()
+    archive_root = tmp_path / "archive"
+
+    rows = archive_eligible_manifests(root, _evidence("archive-copy-1"), archive_root)
+
+    result = _row(rows, "archive-copy-1")
+    digest = hashlib.sha256(original).hexdigest()
+    archived = archive_root / "sha256" / digest[:2] / f"{digest}.json"
+    assert result["action"] == "ARCHIVED_VERIFIED"
+    assert archived.read_bytes() == original
+    assert source.read_bytes() == original
+    assert json.loads((archive_root / "manifest_archive_index.json").read_text())["entries"][0]["source_sha256"] == digest
+
+
+def test_incomplete_reference_scan_blocks_other_archive_candidates(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    _write_manifest(root, "temporary.json", {
+        "manifest_id": "candidate-incomplete-scan",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+    _write_manifest(root, "corrupt.json", "{invalid-json")
+
+    result = _row(build_plan(root, _evidence("candidate-incomplete-scan")), "candidate-incomplete-scan")
+    assert result["action"] == "BLOCKED"
+    assert result["reason"] == "REFERENCE_SCAN_INCOMPLETE"
+
+
+def test_duplicate_silver_receipt_records_are_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    _write_manifest(root, "temporary.json", {
+        "manifest_id": "duplicate-receipt-1",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+    record = _evidence("duplicate-receipt-1")["duplicate-receipt-1"]
+    evidence_index = {"schema_version": 1, "receipts": [record, record]}
+
+    result = _row(build_plan(root, evidence_index), "duplicate-receipt-1")
+    assert result["action"] == "BLOCKED"
+    assert result["reason"] == "DUPLICATE_SILVER_RECEIPT"
+
+
+def test_archive_index_rejects_path_traversal(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    source = _write_manifest(root, "temporary.json", {
+        "manifest_id": "path-traversal-1",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+    archive_root = tmp_path / "archive"
+    archive_root.mkdir()
+    (archive_root / "manifest_archive_index.json").write_text(json.dumps({
+        "schema_version": 1,
+        "entries": [{
+            "manifest_id": "path-traversal-1",
+            "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+            "archive_path": "../outside.json",
+            "archive_bytes": source.stat().st_size,
+        }],
+    }))
+
+    result = _row(build_plan(root, _evidence("path-traversal-1"), archive_root), "path-traversal-1")
+    assert result["action"] == "BLOCKED"
+    assert result["reason"] == "ARCHIVE_INDEX_INVALID"
+
+
+def test_unrecognized_terminal_status_is_preserved(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    _write_manifest(root, "temporary.json", {
+        "manifest_id": "unknown-status-1",
+        "manifest_type": "temporary_export",
+        "status": "ARCHIVE_REVIEW_PENDING",
+        "temporary": True,
+    })
+
+    result = _row(build_plan(root, _evidence("unknown-status-1")), "unknown-status-1")
+    assert result["action"] == "KEEP_ACTIVE"
+    assert result["reason"] == "STATUS_NOT_TERMINAL_SUCCESS"

@@ -319,6 +319,7 @@ finally:
 General Medallion manifest retention is deliberately separate from Bronze segment
 offload and journal archival. Use
 [MANIFEST_LIFECYCLE.md](MANIFEST_LIFECYCLE.md) and
-plan_manifest_lifecycle.py for read-only inventory and evidence-gated archive
-candidates. The planner preserves canonical lineage, acknowledgement/checkpoint,
-source, audit, receipt and replay manifests. It does not archive or delete files.
+plan_manifest_lifecycle.py for inventory and evidence-gated archive candidates.
+The default run is read-only. Explicit `--archive-eligible` creates and verifies
+byte-for-byte cold copies; canonical source files are retained and local pruning
+is not implemented or authorized.
