@@ -2137,16 +2137,26 @@ class MedallionCaptureConsumer:
         if self.journal_root.is_symlink():
             raise CaptureFailure("Capture journal root must not be a symlink")
 
-        existing_receipts: dict[str, str] = {
-            str(row[0]): str(row[1])
-            for row in conn.execute(
-                """
-                SELECT capture_session_id, ingestion_job_id
-                FROM medallion_audit.capture_session_receipts
-                """
-            ).fetchall()
-            if row[0] is not None and row[1] is not None
-        }
+        receipt_rows = conn.execute(
+            """
+            SELECT capture_session_id, ingestion_job_id
+            FROM medallion_audit.capture_session_receipts
+            WHERE capture_session_id IS NOT NULL
+            ORDER BY capture_session_id, ingestion_job_id
+            """
+        ).fetchall()
+        receipt_jobs_by_session: dict[str, list[str | None]] = {}
+        for receipt_session_id, receipt_job_id in receipt_rows:
+            receipt_jobs_by_session.setdefault(str(receipt_session_id), []).append(
+                str(receipt_job_id) if receipt_job_id is not None else None
+            )
+        existing_receipts: dict[str, str] = {}
+        invalid_receipts: set[str] = set()
+        for receipt_session_id, job_ids in receipt_jobs_by_session.items():
+            if len(job_ids) != 1 or not job_ids[0]:
+                invalid_receipts.add(receipt_session_id)
+            else:
+                existing_receipts[receipt_session_id] = job_ids[0]
         cycle_token = object()
         session_dirs: list[Path] = []
         journal_dirs = 0
@@ -2169,6 +2179,34 @@ class MedallionCaptureConsumer:
                     }
                 )
                 continue
+            if entry.name in invalid_receipts:
+                outcomes.append(
+                    {
+                        "status": "SESSION_RECEIPT_MISSING_OR_DUPLICATE",
+                        "session_id": entry.name,
+                        "reason": "MEDALLION_CAPTURE_SESSION_RECEIPT_INVALID",
+                        "decision_eligibility_asserted": False,
+                    }
+                )
+                continue
+            if entry.name not in existing_receipts:
+                archive_source_verified, archive_source_reason = self._is_session_pruned_and_archived(
+                    conn,
+                    entry,
+                    cycle_token=cycle_token,
+                    require_complete_receipts=False,
+                )
+                if archive_source_verified:
+                    outcomes.append(
+                        {
+                            "status": "ARCHIVED_SESSION_RECEIPT_MISSING",
+                            "session_id": entry.name,
+                            "reason": "PINNED_PARENT_AND_SEGMENT_RECEIPTS_REQUIRE_EXPLICIT_RECONSTRUCTION",
+                            "archive_source_verification": archive_source_reason,
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
             session_dirs.append(entry)
 
         seal_counts: dict[str, int] = {}
@@ -2250,6 +2288,27 @@ class MedallionCaptureConsumer:
                     ingestion_job_id = existing_receipts[session_id]
                     if not ingestion_job_id:
                         raise CaptureFailure("Capture session receipt parent job is missing")
+                    parent_audit = conn.execute(
+                        """
+                        SELECT j.command_name,
+                               (SELECT e.state FROM medallion_audit.job_events AS e
+                                WHERE e.job_id=j.job_id
+                                ORDER BY e.event_index DESC LIMIT 1)
+                        FROM medallion_audit.jobs AS j
+                        WHERE j.job_id=?
+                        """,
+                        [ingestion_job_id],
+                    ).fetchone()
+                    if parent_audit != ("medallion.ingest_kite_session@1", "SUCCEEDED"):
+                        outcomes.append(
+                            {
+                                "status": "SESSION_PARENT_AUDIT_NOT_SUCCEEDED",
+                                "session_id": session_id,
+                                "ingestion_job_id": ingestion_job_id,
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
+                        continue
                     if medallion_native_option_chain_silver.native_option_chain_session_normalized(
                         conn,
                         capture_session_id=session_id,
