@@ -2481,3 +2481,35 @@ def test_native_option_chain_replay_accepts_segments_from_successful_recovery_at
             )
             assert fingerprint
             assert retained == payloads[index]
+
+
+
+def test_terminal_rejection_memo_is_invalidated_when_archive_rehydration_changes_source_files(tmp_path: Path) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    session_id = "rehydrated-session"
+    session_dir = journal_root / session_id
+    session_dir.mkdir()
+    start_bytes = json.dumps({"capture_session_id": session_id}).encode("utf-8")
+    final_bytes = json.dumps({"capture_session_id": session_id, "status": "FAILED"}).encode("utf-8")
+    (session_dir / "session_start.json").write_bytes(start_bytes)
+    (session_dir / "session_final.json").write_bytes(final_bytes)
+
+    consumer = _consumer(tmp_path, journal_root)
+    final_digest = sha256_hex(final_bytes)
+    consumer._write_rejection_memo(
+        session_dir,
+        final_sha256=final_digest,
+        error_type="CaptureFailure",
+        reason="sealed source missing",
+    )
+
+    assert consumer._load_rejection_memo(session_dir, final_sha256=final_digest) is not None
+
+    # Archive rehydration restores segment/seal bytes without changing the
+    # immutable session_final.json. The old rejection memo must no longer
+    # suppress the consumer's normal verification/retry path.
+    (session_dir / "segment-000001.jsonl").write_bytes(b"restored-segment")
+    (session_dir / "segment-000001.jsonl.seal.json").write_bytes(b"restored-seal")
+
+    assert consumer._load_rejection_memo(session_dir, final_sha256=final_digest) is None
