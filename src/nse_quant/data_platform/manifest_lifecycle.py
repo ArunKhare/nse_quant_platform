@@ -12,6 +12,7 @@ import hashlib
 import os
 import re
 import tempfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -108,7 +109,9 @@ def _aware_datetime(value: object) -> datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def _verified_archive_parity(manifest: dict[str, Any], session_id: str) -> tuple[dict[str, Any] | None, str | None]:
+def _verified_archive_parity(
+    manifest: dict[str, Any], session_id: str
+) -> tuple[dict[str, Any] | None, str | None]:
     evidence = manifest.get("parity_evidence")
     expected = manifest.get("parity_evidence_sha256")
     if not isinstance(evidence, dict) or not isinstance(expected, str) or _SHA256.fullmatch(expected) is None:
@@ -143,7 +146,10 @@ def _load_bronze_lifecycle_evidence(plan_path: Path, journal_archive_root: Path)
         raise ManifestLifecycleError(f"JOURNAL_ARCHIVE_ROOT_MISSING_OR_UNSAFE:{journal_archive_root}")
     raw = plan_path.read_bytes()
     plan = _load_object(raw, label=str(plan_path))
-    if plan.get("schema_version") != "bronze-lifecycle-plan@2" or plan.get("evidence_contract") != "bronze-prune-parity-archive@1":
+    if (
+        plan.get("schema_version") != "bronze-lifecycle-plan@2"
+        or plan.get("evidence_contract") != "bronze-prune-parity-archive@1"
+    ):
         raise ManifestLifecycleError("BRONZE_LIFECYCLE_PLAN_SCHEMA_UNSUPPORTED")
     generated_at = _aware_datetime(plan.get("generated_at_utc"))
     sessions = plan.get("sessions")
@@ -536,7 +542,9 @@ def _validate_session(
     }
 
 
-def _archive_compressed_manifest(archive_root: Path, identity: str, raw: bytes) -> tuple[Path, str, int, float]:
+def _archive_compressed_manifest(
+    archive_root: Path, identity: str, raw: bytes
+) -> tuple[Path, str, int, float]:
     if hashlib.sha256(raw).hexdigest() != identity:
         raise ValueError("SOURCE_CONTENT_ADDRESS_MISMATCH")
     archive_root.mkdir(parents=True, exist_ok=True)
@@ -562,7 +570,7 @@ def _archive_compressed_manifest(archive_root: Path, identity: str, raw: bytes) 
     stored = target.read_bytes()
     try:
         restored = gzip.decompress(stored)
-    except (OSError, EOFError) as exc:
+    except (OSError, EOFError, zlib.error) as exc:
         raise ValueError("ARCHIVE_GZIP_READBACK_FAILED") from exc
     if restored != raw or hashlib.sha256(restored).hexdigest() != identity:
         raise ValueError("ARCHIVE_READBACK_MISMATCH")
@@ -589,10 +597,23 @@ def plan_manifest_lifecycle(
         if parity_report_root is not None else None
     )
     bronze_snapshot = None
+    resolved_journal_archive_root: Path | None = None
     if bronze_lifecycle_plan_path is not None:
         if journal_archive_root is None:
             raise ManifestLifecycleError("JOURNAL_ARCHIVE_ROOT_REQUIRED_WITH_BRONZE_PLAN")
-        bronze_snapshot = _load_bronze_lifecycle_evidence(bronze_lifecycle_plan_path, journal_archive_root)
+        resolved_journal_archive_root = _resolved_directory(journal_archive_root, must_exist=True)
+        _assert_disjoint(
+            resolved_manifest_root, resolved_journal_archive_root, label="manifest/journal-archive"
+        )
+        if (
+            resolved_journal_archive_root == db_path.resolve()
+            or db_path.resolve() in resolved_journal_archive_root.parents
+            or resolved_journal_archive_root in db_path.resolve().parents
+        ):
+            raise ManifestLifecycleError("JOURNAL_ARCHIVE_MUST_NOT_OVERLAP_MEDALLION_DATABASE")
+        bronze_snapshot = _load_bronze_lifecycle_evidence(
+            bronze_lifecycle_plan_path, resolved_journal_archive_root
+        )
     elif parity_report_root is None:
         raise ManifestLifecycleError("PARITY_REPORT_ROOT_REQUIRED_WITHOUT_BRONZE_PLAN")
     resolved_archive_root: Path | None = None
@@ -601,6 +622,10 @@ def plan_manifest_lifecycle(
             raise ManifestLifecycleError("ARCHIVE_ROOT_REQUIRED")
         resolved_archive_root = _resolved_directory(archive_root, must_exist=False)
         _assert_disjoint(resolved_manifest_root, resolved_archive_root, label="manifest/archive")
+        if resolved_journal_archive_root is not None:
+            _assert_disjoint(
+                resolved_archive_root, resolved_journal_archive_root, label="manifest-archive/journal-archive"
+            )
         if (
             resolved_archive_root == db_path.resolve()
             or db_path.resolve() in resolved_archive_root.parents
@@ -797,7 +822,9 @@ def plan_manifest_lifecycle(
         "bronze_lifecycle_plan": bronze_snapshot["path"] if bronze_snapshot is not None else None,
         "bronze_lifecycle_plan_sha256": bronze_snapshot["sha256"] if bronze_snapshot is not None else None,
         "bronze_lifecycle_plan_generated_at_utc": bronze_snapshot["generated_at_utc"] if bronze_snapshot is not None else None,
-        "journal_archive_root": str(journal_archive_root.resolve()) if journal_archive_root is not None else None,
+        "journal_archive_root": (
+            str(resolved_journal_archive_root) if resolved_journal_archive_root is not None else None
+        ),
         "archive_root": str(resolved_archive_root) if resolved_archive_root is not None else None,
         "archive_requested": archive_verified,
         "local_pruning_authorized": False,
@@ -812,6 +839,12 @@ def plan_manifest_lifecycle(
             "archived_verified_count": archived,
             "blocked_manifest_count": blocked_manifests,
             "blocked_session_count": sum(1 for row in sessions if row["status"] != "READY_TO_ARCHIVE"),
+            "archive_source_bytes": sum(
+                int(item.get("source_bytes", 0)) for item in manifest_items
+            ),
+            "archive_compressed_bytes": sum(
+                int(item.get("archive_bytes", 0)) for item in manifest_items
+            ),
             "archive_errors": archive_errors,
         },
     }
