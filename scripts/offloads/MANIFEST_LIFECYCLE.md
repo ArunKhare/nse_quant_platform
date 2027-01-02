@@ -1,124 +1,127 @@
-# Capture-ingestion manifest lifecycle
+# Manifest lifecycle planning
 
-## Scope
+## Scope and safety
 
-This workflow covers the content-addressed manifest store configured by
-MedallionCaptureConsumer at:
+This workflow is separate from Bronze Parquet offload and journal-segment archival.
+It inventories JSON manifests beneath data/medallion/manifests and writes a
+point-in-time plan. It never moves, rewrites, archives or deletes a source manifest.
 
-- Hot canonical root: **data/medallion/manifests/capture_ingestion**
-- Cold archive root: **data/medallion/archive/manifests/capture_ingestion**
+The default policy is preservation. A manifest is a candidate only when it has an
+explicit disposable marker (disposable, temporary, superseded, duplicate, or
+ephemeral) or a manifest_type/kind that explicitly denotes temporary, ephemeral,
+duplicate, superseded or transient data.
 
-It does not scan or mutate other manifest families under
-data/medallion/manifests. Those families need their own reference and receipt
-contracts before lifecycle decisions can be made.
+Canonical acknowledgement/checkpoint, source, lineage, audit, session, receipt,
+replay, pin, publication and revision manifests remain in place. Active, failed,
+unrecognized or non-terminal statuses remain in place. Manifests referenced by
+another manifest remain in place. Invalid JSON is quarantined in the plan; it is
+not moved or repaired. Duplicate manifest IDs are blocked as ambiguous.
 
-## Safety model
+## Receipt and parity evidence contract
 
-The planner is read-only against DuckDB and the canonical manifest root. It
-classifies the session-plan, segment-plan and acknowledgement manifests using
-their content hashes, then verifies the durable reference graph:
+Do not infer parity from row counts or reuse the tick-only verifier for another
+payload family. Supply an evidence index generated from the authoritative Silver
+receipt and the parity verifier appropriate to that payload family.
 
-1. medallion_audit.capture_session_receipts points to the exact session-plan
-   hash and ingestion job.
-2. The parent ingestion job has the expected command, scope hash and latest
-   SUCCEEDED audit state.
-3. Every segment in the session plan has its exact content-addressed segment
-   plan, a matching successful child audit job, and a matching
-   bronze.ingest_batches receipt.
-4. Every segment batch has a persisted input artifact whose SHA-256 matches the
-   source hash. Batch event counts and conflict counts must reconcile. If
-   Bronze rows remain, their first-write count must be complete; a partial
-   prune is blocked.
-5. Every acknowledgement reference resolves to the exact acknowledgement
-   manifest and the referenced fields agree.
-6. A session-specific Silver parity report exists and asserts all of
-   parity_ok, duplicate_free, source_identity_preserved and compaction_safe
-   as true. It must also identify the session and payload_format.
-
-Missing, ambiguous, corrupt, partial or mismatched evidence blocks the session
-and all of its related manifests. Unknown and unreferenced manifests are
-blocked rather than guessed to be disposable.
-
-## Parity report contract
-
-Place one UTF-8 JSON report per session at:
-
-data/medallion/parity_reports/capture_ingestion/<session_id>.json
-
-The report must contain:
+Example manifest-evidence-index.json:
 
 ~~~json
 {
-  "session_id": "the exact capture session ID",
-  "payload_format": "the verified payload format",
-  "parity_ok": true,
-  "duplicate_free": true,
-  "source_identity_preserved": true,
-  "compaction_safe": true
+  "schema_version": 1,
+  "receipts": [
+    {
+      "manifest_id": "temporary-build-123",
+      "silver_receipt_id": "silver-receipt-456",
+      "receipt_status": "DURABLE",
+      "session_status": "CLOSED",
+      "parity": {
+        "status": "PASS",
+        "payload_family": "kite-candle-1m@1",
+        "source_identity_preserved": true,
+        "duplicate_free": true,
+        "missing_events": 0,
+        "extra_events": 0
+      }
+    }
+  ]
 }
 ~~~
 
-The existing scripts/offloads/verify_silver_parity.py emits this shape for
-kite_decoded_tick_json@1. It is not a universal candle or option-stream
-parity verifier. For other payload families, use their own acceptance
-contract and only persist a report after the family-specific parity has
-passed. Do not relabel a tick-only report as proof for a different family.
+The planner requires a durable Silver receipt, a terminal/closed session, a PASS
+parity result scoped to a named payload family, preserved source identity, no
+duplicates, and zero missing/extra events. Missing or incomplete evidence blocks
+archival eligibility. This JSON is an evidence hand-off contract, not a replacement
+for the receipt store or verifier; its producer must retain the source report IDs
+and provenance used to construct it. Duplicate receipt records are rejected.
 
-Example for a tick session, from the repository root:
+## Run
+
+From the repository root, first run an inventory without evidence:
 
 ~~~powershell
-$sid = "REPLACE_WITH_SESSION_ID"
-$reportDir = "data\medallion\parity_reports\capture_ingestion"
-New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
-$reportText = uv run python scripts\offloads\verify_silver_parity.py --db data\medallion\medallion.duckdb --session-id $sid --parquet-root data\medallion\bronze_parquet
-if ($LASTEXITCODE -ne 0) {
-    throw "Silver parity failed; retain the canonical manifests."
+uv run python scripts/offloads/plan_manifest_lifecycle.py --manifests-dir data/medallion/manifests
+~~~
+
+Then provide a reviewed evidence index:
+
+~~~powershell
+uv run python scripts/offloads/plan_manifest_lifecycle.py --manifests-dir data/medallion/manifests --evidence-index reports/manifest-evidence-index.json --archive-root data/medallion/archive/manifests
+~~~
+
+The report is written beneath data/medallion/lifecycle_plans by default.
+Review each row and reason. A successful command means only that a report was
+written; it does not authorize a file operation.
+
+## Actions
+
+- KEEP_ACTIVE: status is active, failed, unrecognized or non-terminal.
+- KEEP_CANONICAL: canonical lineage/recovery record, referenced by another
+  manifest, no explicit disposable marker, or conservative default.
+- BLOCKED: explicitly disposable but receipt/parity evidence is absent or fails,
+  IDs are ambiguous, or the archive index is invalid.
+- READY_TO_ARCHIVE: explicit disposable candidate with complete evidence and
+  no inbound reference found within this manifest tree.
+- ARCHIVED_VERIFIED: a byte-for-byte archive copy is listed in the archive
+  index and its byte count and SHA-256 match on this run.
+- QUARANTINE: unreadable or invalid JSON; retain for investigation.
+
+The planner does not issue READY_TO_PRUNE_LOCAL. A local copy must not be
+deleted merely because a Silver receipt and parity report exist. External code,
+DuckDB tables, replay bundles, scheduler state and audit stores may also reference
+the manifest. A separate dependency audit and a tested retrieval path are required
+before a distinct pruning implementation is considered.
+
+## Archive index contract
+
+The planner can verify a previously-created byte-for-byte archive copy using
+manifest_archive_index.json beneath the archive root:
+
+~~~json
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "manifest_id": "temporary-build-123",
+      "source_sha256": "SHA256_OF_ORIGINAL_BYTES",
+      "archive_path": "sha256/ab/original-filename.json",
+      "archive_bytes": 1234
+    }
+  ]
 }
-$reportPath = Join-Path $reportDir "$sid.json"
-[System.IO.File]::WriteAllText((Join-Path (Get-Location) $reportPath), $reportText, [System.Text.UTF8Encoding]::new($false))
 ~~~
 
-## Run the planner
+The archive path must remain beneath the archive root. A mismatched digest, size,
+missing target, ambiguous index entry or invalid path does not count as verified.
+A malformed index blocks archival candidates. This version only verifies archive
+copies; it does not create them or remove local copies.
 
-Stop the Medallion owner before offline maintenance, or work from a consistent
-isolated snapshot. The planner never creates or modifies DuckDB objects.
-
-Read-only plan:
+## Tests
 
 ~~~powershell
-uv run python scripts\offloads\plan_manifest_lifecycle.py --db-path data\medallion\medallion.duckdb --manifest-root data\medallion\manifests\capture_ingestion --parity-report-root data\medallion\parity_reports\capture_ingestion
+uv run python -m pytest -q tests/scripts/test_plan_manifest_lifecycle.py
+uv run ruff check scripts/offloads/plan_manifest_lifecycle.py tests/scripts/test_plan_manifest_lifecycle.py
 ~~~
 
-Copy eligible manifests to the cold archive and verify their content-addressed
-readback:
-
-~~~powershell
-uv run python scripts\offloads\plan_manifest_lifecycle.py --db-path data\medallion\medallion.duckdb --manifest-root data\medallion\manifests\capture_ingestion --parity-report-root data\medallion\parity_reports\capture_ingestion --archive-root data\medallion\archive\manifests\capture_ingestion --archive-verified
-~~~
-
-Both commands write a point-in-time JSON report under
-data/medallion/lifecycle_plans/. A nonzero exit means at least one manifest or
-session is blocked; review the report and do not bypass its reason codes.
-
-## What this workflow does not do
-
-- It does not unlink or move anything from the canonical ManifestStore root.
-- It does not mutate capture_session_receipts, audit jobs, Bronze batches,
-  input artifacts, Silver tables or Gold artifacts.
-- It does not infer a Silver receipt from a filesystem manifest alone.
-- It does not treat the tick parity verifier as proof for candle, native
-  option-chain or other payload families.
-- It does not authorize local manifest pruning.
-
-The canonical manifests remain in place because current ManifestStore.read
-resolves them directly from the configured hot root. Archiving is an exact
-content-addressed copy, not a reader cutover. A separate future change must
-introduce and test archive-aware reads, replay/recovery compatibility and
-retention governance before any canonical copy can be removed.
-
-## Focused tests
-
-~~~powershell
-uv run python -m pytest -o "addopts=-q" tests/data_platform/test_manifest_lifecycle.py
-uv run ruff check src/nse_quant/data_platform/manifest_lifecycle.py scripts/offloads/plan_manifest_lifecycle.py tests/data_platform/test_manifest_lifecycle.py
-~~~
+Treat every report as point-in-time. Rerun after any receipt, manifest, reference
+or archive-index change. Keep the authoritative source reports and evidence index
+under the repository's normal audit/backup policy.
