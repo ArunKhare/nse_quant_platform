@@ -57,6 +57,12 @@ For a focused list of sessions that are not ready for ingestion:
 uv run python scripts/utility-on-demand/journal-recovery.py failed
 ~~~
 
+Include sessions that passed capture validation but still lack Bronze/Silver reconciliation:
+
+~~~powershell
+uv run python scripts/utility-on-demand/journal-recovery.py failed --deep
+~~~
+
 For a full read-only journal → Bronze → Silver reconciliation:
 
 ~~~powershell
@@ -140,7 +146,11 @@ To reconcile every session:
 uv run python scripts/utility-on-demand/journal-recovery.py reconcile --all
 ~~~
 
-The result is read-only. A missing central session receipt or partially committed segment set is not repaired by inventing a receipt. Restart the normal MedallionCaptureConsumer owner so it can replay the deterministic segment batch identities, re-use valid committed segment receipts, complete remaining Bronze ingestion and publish the session receipt. Run reconciliation again after the owner reports completion.
+The result is read-only. A missing central session receipt or partially committed segment set is not repaired by inventing a receipt. When the original session parent is still resumable and the journal source is present, the normal MedallionCaptureConsumer can replay deterministic segment batch identities and complete the session receipt.
+
+A special case is a cold-archived session whose session receipt has subsequently disappeared. The archive is pinned to the original parent job and child segment receipts. The consumer now reports ARCHIVED_SESSION_RECEIPT_MISSING and refuses to create a new parent over those child jobs. Rehydrating the journal restores the source files, but does not repair this lost parent/session receipt. That case requires controlled reconstruction of the original receipt from the pinned archive, plan, parent audit, segment receipts and post-prune Silver parity; do not rerun ingestion under a new parent or manually insert a receipt without verifying all of those invariants.
+
+For an existing receipt whose Silver projection is incomplete, the owner validates the original parent audit and replays core tick/candle Silver from the unified Bronze/Parquet view when source counts show a gap. A replay conflict or unexplained excess in Silver remains blocked. Run reconciliation again after the owner reports completion.
 
 ### 5. Inspect orphaned Medallion parent attempts
 
@@ -156,7 +166,7 @@ Apply to one explicitly selected job only after the owner is stopped:
 uv run python scripts/utility-on-demand/journal-recovery.py repair-audit --job-id <JOB_ID> --apply --owner-stopped --stale-after-minutes 30
 ~~~
 
-The command probes the canonical Medallion owner advisory lock and blocks while it is held. It rechecks the job history, stale timestamp, receipt absence and child-job states inside the write transaction before appending CANCELLED (INTERRUPTED). It does not update Bronze rows or session receipts.
+The command resolves and hashes the content-addressed session-plan manifest before marking a candidate eligible. It probes and holds the canonical Medallion owner advisory lock across the write transaction, then rechecks parent identity, exact PLANNED → RUNNING history, stale timestamp, receipt absence, duplicate-scope absence and child-job states before appending CANCELLED (INTERRUPTED). It does not update Bronze rows, segment receipts or session receipts. Cancelling an orphan audit parent does not by itself repair its ingestion lineage.
 
 ### 6. Clean only empty, unreferenced session directories
 
@@ -222,7 +232,9 @@ uv run python scripts/utility-on-demand/journal-recovery.py progress
 | Invalid source/origin, instrument manifest hash/token mismatch or payload contract failure | BLOCK source identity |
 | Missing/corrupt/ambiguous capture audit or invalid transition history | BLOCK capture audit |
 | Existing segment batch with mismatched artifact hash, input count, conflicting variants or unsuccessful child audit | Normal owner replay/reconciliation must investigate; do not synthesize receipt |
-| Session receipt missing while some batches exist | PARTIAL_INGESTION; normal owner replays deterministic batch identities |
+| Session receipt missing while some batches exist and journal source is present | PARTIAL_INGESTION; normal owner reuses only verifiable committed segment receipts and reports any parent/child lineage conflict |
+| Session receipt missing after cold archive pruning | ARCHIVED_SESSION_RECEIPT_MISSING; do not create a new parent or fabricate a receipt |
+| Existing session receipt with missing core Silver observations/candles | Owner replays supported core Silver from unified Bronze/Parquet if exact source counts show a gap; conflicts/excess rows remain blocked |
 | Bronze rows exist but Silver is missing/mismatched | NOT_RECONCILED; repair through the governed Silver normalization owner, then reconcile again |
 | Duplicate same-scope parent jobs, active child jobs, or active Medallion owner lock | BLOCK orphan repair |
 | Non-empty or referenced journal directory | KEEP |
