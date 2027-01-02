@@ -606,6 +606,7 @@ def normalize_historical_candle_session(
     parent_job_id: str,
     actor_id: str,
     code_revision: str,
+    allow_unified_fallback: bool = False,
 ) -> dict[str, object]:
     """Normalize a sealed Kite 1m-candle session, preserving exact source pins."""
     return normalize_candle_session(
@@ -615,4 +616,5 @@ def normalize_historical_candle_session(
         parent_job_id=parent_job_id,
         actor_id=actor_id,
         code_revision=code_revision,
+        allow_unified_fallback=allow_unified_fallback,
     )
