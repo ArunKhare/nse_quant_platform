@@ -60,6 +60,7 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, Bronze
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.json_codec import (
+    dumps_pretty,
     sha256_file,
     sha256_hex,
 )
@@ -939,6 +940,38 @@ class MedallionCaptureConsumer:
         offload_verdict = self._get_offload_manifest_verdict(session_id, cycle_token=cycle_token)
         if not offload_verdict[0]:
             return _memoize((False, offload_verdict[1]))
+        offload_matches = self._offload_manifests_for_session(session_id, cycle_token=cycle_token)
+        if len(offload_matches) != 1:
+            return _memoize((False, "OFFLOAD_MANIFEST_MISSING_OR_AMBIGUOUS"))
+        offload_path, offload_payload = offload_matches[0]
+        expected_offload_sha = offload_payload.get("manifest_sha256")
+        unsigned_offload = dict(offload_payload)
+        unsigned_offload.pop("manifest_sha256", None)
+        actual_offload_sha = sha256_hex(
+            dumps_pretty(unsigned_offload, sort_keys=True, indent=2).encode("utf-8")
+        )
+        offload_evidence = offload_payload.get("parity_evidence")
+        if (
+            not isinstance(expected_offload_sha, str)
+            or actual_offload_sha != expected_offload_sha
+            or not isinstance(offload_evidence, dict)
+            or offload_payload.get("parity_evidence_sha256") != parity_digest
+            or offload_evidence != parity_evidence
+            or offload_payload.get("duckdb_pruned") is not True
+        ):
+            return _memoize((False, "OFFLOAD_AND_ARCHIVE_EVIDENCE_MISMATCH"))
+        try:
+            offload_pruned_at = datetime.fromisoformat(
+                str(offload_payload.get("pruned_at_utc")).replace("Z", "+00:00")
+            )
+        except ValueError:
+            return _memoize((False, "OFFLOAD_PRUNE_TIMESTAMP_INVALID"))
+        if (
+            offload_pruned_at.tzinfo is None
+            or offload_pruned_at != pruned_at
+            or verified_at > offload_pruned_at
+        ):
+            return _memoize((False, "OFFLOAD_PRUNE_EVIDENCE_CLOCK_MISMATCH"))
 
         try:
             receipt_rows = conn.execute(
