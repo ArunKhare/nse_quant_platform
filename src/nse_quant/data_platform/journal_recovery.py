@@ -1207,7 +1207,7 @@ def _load_session_plan_from_scope(
         if (
             not isinstance(segment, dict)
             or not isinstance(segment.get("file"), str)
-            or re.fullmatch(r"segment-[0-9]{6}\\.jsonl", str(segment["file"])) is None
+            or re.fullmatch(r"segment-[0-9]{6}\.jsonl", str(segment["file"])) is None
             or segment["file"] in segment_names
             or not isinstance(segment.get("sha256"), str)
             or len(segment["sha256"]) != 64
