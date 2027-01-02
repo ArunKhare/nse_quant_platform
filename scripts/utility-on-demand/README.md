@@ -93,9 +93,10 @@ ingestion receipt or Silver parity result.
 
 The operation requires a valid per-session archive_manifest.json, a verified
 segments.tar.gz, matching member inventory, intact session_start/session_final
-metadata, original ACK files and their content-addressed manifest copies. A
-conflicting existing segment or seal blocks the complete restore; it is never
-overwritten.
+metadata, original ACK files and their content-addressed manifest copies. If an
+older consumer rejection memo exists, the rehydrated source-file fingerprint
+invalidates that memo so the normal owner can retry. A conflicting existing
+segment or seal blocks the complete restore; it is never overwritten.
 
 ### 3. Recover a failed but fully sealed session (dry-run first)
 
@@ -172,6 +173,17 @@ uv run python scripts/utility-on-demand/journal-recovery.py cleanup --session <E
 ~~~
 
 No file is ever deleted by this cleanup operation.
+
+The separate Bronze journal-archive command has an additional destructive gate:
+--delete-archived-segments is allowed only after the archive has been round-trip
+verified against the preserved session start/final metadata, per-session audit
+database, complete ACK chain and sealed segment identities; the exact
+content-addressed session ingestion plan and durable capture_session_receipts
+row must match; the parent Medallion ingestion job must be SUCCEEDED; and the
+post-prune unified Bronze/Parquet-to-Silver parity attestation must be hash-pinned
+in both offload and archive manifests. Native option-chain sessions also require
+their Silver session receipt. A valid TAR and zero remaining DuckDB rows alone
+are not enough.
 
 ### 7. Progress summary
 
