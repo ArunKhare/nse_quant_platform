@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tarfile
 from datetime import UTC, datetime, timedelta
@@ -191,19 +192,33 @@ def test_stale_running_capture_audit_is_cancelled_not_succeeded(tmp_path: Path) 
     assert final["status"] == "INTERRUPTED"
 
 
-def _create_journal_archive(session_dir: Path, archive_root: Path) -> tuple[Path, list[Path]]:
+def _create_journal_archive(
+    session_dir: Path,
+    archive_root: Path,
+    manifest_root: Path,
+) -> tuple[Path, list[Path]]:
     session_id = session_dir.name
     archive_dir = archive_root / session_id
     archive_dir.mkdir(parents=True)
+    segments = verify_sealed_session(
+        session_dir,
+        acknowledgement_manifest_root=manifest_root,
+        allow_failed_status=True,
+    )
     source_files = sorted(
-        list(session_dir.glob("segment-*.jsonl"))
-        + list(session_dir.glob("segment-*.jsonl.seal.json"))
+        [item.path for item in segments]
+        + [session_dir / f"{item.path.name}.seal.json" for item in segments]
     )
     archive_path = archive_dir / "segments.tar.gz"
     with tarfile.open(archive_path, mode="w:gz") as archive:
         for path in source_files:
             archive.add(path, arcname=path.name, recursive=False)
     members = [path.name for path in source_files]
+    final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
+    acknowledgement_sha256s = {
+        path.name: sha256_hex(path.read_bytes())
+        for path in sorted(session_dir.glob("ack-*.json"))
+    }
     archive_manifest = {
         "capture_session_id": session_id,
         "archive_file": str(archive_path.resolve()),
@@ -211,10 +226,21 @@ def _create_journal_archive(session_dir: Path, archive_root: Path) -> tuple[Path
         "archive_sha256": sha256_hex(archive_path.read_bytes()),
         "file_count": len(members),
         "members": members,
-        "segment_count": sum(name.endswith(".jsonl") for name in members),
-        "seal_count": sum(name.endswith(".seal.json") for name in members),
+        "segment_count": len(segments),
+        "seal_count": len(segments),
         "originals_deleted": True,
         "deleted_file_count": len(members),
+        "capture_audit_job_id": final["audit_job_id"],
+        "capture_audit_sha256": sha256_hex((session_dir / "audit.duckdb").read_bytes()),
+        "session_start_sha256": sha256_hex((session_dir / "session_start.json").read_bytes()),
+        "session_final_sha256": sha256_hex((session_dir / "session_final.json").read_bytes()),
+        "acknowledgement_sha256s": acknowledgement_sha256s,
+        "verified_segments": [
+            {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+            for item in segments
+        ],
+        "verified_segment_count": len(segments),
+        "verified_record_count": sum(item.records for item in segments),
     }
     archive_manifest["manifest_sha256"] = sha256_hex(
         dumps_pretty(archive_manifest, sort_keys=True, indent=2).encode("utf-8")
@@ -229,7 +255,7 @@ def _create_journal_archive(session_dir: Path, archive_root: Path) -> tuple[Path
 def test_verified_archive_rehydrates_missing_segments_without_rewriting_journal_metadata(tmp_path: Path) -> None:
     session_dir, manifest_root, job_id = _capture_fixture(tmp_path)
     archive_root = tmp_path / "archive" / "journals"
-    archive_dir, source_files = _create_journal_archive(session_dir, archive_root)
+    archive_dir, source_files = _create_journal_archive(session_dir, archive_root, manifest_root)
     original = {path.name: path.read_bytes() for path in source_files}
     for path in source_files:
         path.unlink()
