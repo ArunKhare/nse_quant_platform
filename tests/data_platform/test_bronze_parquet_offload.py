@@ -13,6 +13,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
     read_offload_parity_report,
+    store_offload_parity_report,
     update_offload_prune_status,
 )
 from nse_quant.data_platform.bronze_parquet_reader import (
@@ -228,14 +229,14 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
     parity_report = check_session_parity(conn, session_id, parquet_root)
     assert parity_report["compaction_safe"] is True
     parity_verified_at_utc = datetime.now(UTC).isoformat()
-    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
-    assert update_offload_prune_status(
-        conn,
-        session_id=session_id,
-        parquet_root=parquet_root,
-        parity_report=parity_report,
-        parity_verified_at_utc=parity_verified_at_utc,
+    store_offload_parity_report(
+        parquet_root,
+        session_id,
+        parity_report,
+        verified_at_utc=parity_verified_at_utc,
     )
+    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
+    assert update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
     archive_root = tmp_path / "archive" / "journals"
 
     archived = archive_session_journals(
@@ -350,17 +351,17 @@ def test_pre_prune_parity_receipt_survives_interrupted_prune(tmp_path: Path) -> 
     parity = check_session_parity(conn, session_id, parquet_root)
     assert parity["compaction_safe"] is True
     verified_at = datetime.now(UTC).isoformat()
+    store_offload_parity_report(
+        parquet_root,
+        session_id,
+        parity,
+        verified_at_utc=verified_at,
+    )
     conn.execute(
         "DELETE FROM bronze.event_variants WHERE capture_session_id = ? AND ingest_sequence = 1",
         [session_id],
     )
-    assert not update_offload_prune_status(
-        conn,
-        session_id=session_id,
-        parquet_root=parquet_root,
-        parity_report=parity,
-        parity_verified_at_utc=verified_at,
-    )
+    assert not update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
     [offload_path] = list(parquet_root.rglob("_offload_manifest.json"))
     partial = json.loads(offload_path.read_text(encoding="utf-8"))
     assert partial["duckdb_pruned"] is False
