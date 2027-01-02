@@ -8,7 +8,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from nse_quant.data_platform.json_codec import sha256_file
+from nse_quant.data_platform.json_codec import dumps_pretty, sha256_file, sha256_hex
 from scripts.offloads import plan_bronze_lifecycle as planner
 
 
@@ -96,18 +96,45 @@ def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case:
         member = "segment-000002.jsonl" if case == "wrong_members" else segment.name
         with tarfile.open(tar_path, "w:gz") as tf:
             tf.add(segment, arcname=member)
-        (archive / "archive_manifest.json").write_text(
-            json.dumps(
+        archive_manifest = {
+            "capture_session_id": "other" if case == "wrong_session" else "demo",
+            "archive_sha256": "0" * 64 if case == "bad_digest" else sha256_file(tar_path),
+            "archive_bytes": tar_path.stat().st_size,
+            "members": [member],
+            "file_count": 1,
+            "segment_count": 1,
+            "seal_count": 0,
+            "originals_deleted": case in {"done", "deleted_with_files"},
+        }
+        if case == "done":
+            parity_report = {
+                "session_id": "demo",
+                "payload_format": "kite_decoded_tick_json@1",
+                "parity_ok": True,
+                "duplicate_free": True,
+                "source_identity_preserved": True,
+                "compaction_safe": True,
+                "diff": {
+                    "missing_in_silver_distinct_events": 0,
+                    "extra_in_silver_distinct_events": 0,
+                },
+            }
+            parity_evidence = {
+                "session_id": "demo",
+                "verified_at_utc": "2027-01-01T00:00:00+00:00",
+                "report": parity_report,
+            }
+            archive_manifest.update(
                 {
-                    "capture_session_id": "other" if case == "wrong_session" else "demo",
-                    "archive_sha256": "0" * 64 if case == "bad_digest" else sha256_file(tar_path),
-                    "archive_bytes": tar_path.stat().st_size,
-                    "members": [member],
-                    "file_count": 1,
-                    "originals_deleted": case in {"done", "deleted_with_files"},
+                    "deleted_file_count": 1,
+                    "last_unlink_at_utc": "2027-01-01T00:01:00+00:00",
+                    "parity_evidence": parity_evidence,
+                    "parity_evidence_sha256": sha256_hex(
+                        dumps_pretty(parity_evidence, sort_keys=True, indent=2).encode("utf-8")
+                    ),
                 }
             )
-        )
+        (archive / "archive_manifest.json").write_text(json.dumps(archive_manifest))
     if case == "done":
         segment.unlink()
     argv = [
