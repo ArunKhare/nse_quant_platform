@@ -289,6 +289,47 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
         assert len(archive.getmembers()) == 2
 
 
+def test_legacy_deleted_archive_backfill_does_not_rewrite_historical_unlink_time(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
+    assert update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
+    archive_root = tmp_path / "archive" / "journals"
+    first = archive_session_journals(
+        session_id=session_id,
+        session_dir=session_dir,
+        archive_root=archive_root,
+        parquet_root=parquet_root,
+        conn=conn,
+    )
+    assert first.status == "ARCHIVED"
+    for source in session_dir.iterdir():
+        if source.is_file() and source.name.startswith("segment-"):
+            source.unlink()
+    manifest_path = archive_root / session_id / "archive_manifest.json"
+    legacy = json.loads(manifest_path.read_text(encoding="utf-8"))
+    legacy["originals_deleted"] = True
+    legacy["deleted_file_count"] = legacy["file_count"]
+    legacy["last_unlink_at_utc"] = "2027-01-01T00:00:00+00:00"
+    manifest_path.write_text(json.dumps(legacy), encoding="utf-8")
+    ensure_event_variants_union_view(conn, parquet_root=parquet_root)
+
+    verified = archive_session_journals(
+        session_id=session_id,
+        session_dir=session_dir,
+        archive_root=archive_root,
+        parquet_root=parquet_root,
+        conn=conn,
+        delete_originals=True,
+    )
+
+    assert verified.status == "VERIFIED_EXISTING"
+    updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert updated["last_unlink_at_utc"] == "2027-01-01T00:00:00+00:00"
+    assert updated["parity_evidence"]["verified_at_utc"] > updated["last_unlink_at_utc"]
+    assert updated["originals_deleted"] is True
+
 def test_archive_rejects_partial_prune_and_overlapping_paths(tmp_path: Path) -> None:
     conn = _make_duckdb_with_bronze(tmp_path)
     session_id = "sess_closed"
