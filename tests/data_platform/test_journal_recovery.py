@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from nse_quant.data_platform.journal_recovery import (
     assess_session,
     inspect_medallion_orphan_attempts,
     plan_empty_directory_cleanup,
+    rehydrate_archived_segments,
     repair_failed_session,
     repair_medallion_orphan_attempt,
 )
@@ -187,6 +189,104 @@ def test_stale_running_capture_audit_is_cancelled_not_succeeded(tmp_path: Path) 
     assert _audit_state(session_dir, job_id) == "CANCELLED"
     final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
     assert final["status"] == "INTERRUPTED"
+
+
+def _create_journal_archive(session_dir: Path, archive_root: Path) -> tuple[Path, list[Path]]:
+    session_id = session_dir.name
+    archive_dir = archive_root / session_id
+    archive_dir.mkdir(parents=True)
+    source_files = sorted(
+        list(session_dir.glob("segment-*.jsonl"))
+        + list(session_dir.glob("segment-*.jsonl.seal.json"))
+    )
+    archive_path = archive_dir / "segments.tar.gz"
+    with tarfile.open(archive_path, mode="w:gz") as archive:
+        for path in source_files:
+            archive.add(path, arcname=path.name, recursive=False)
+    members = [path.name for path in source_files]
+    archive_manifest = {
+        "capture_session_id": session_id,
+        "archive_file": str(archive_path.resolve()),
+        "archive_bytes": archive_path.stat().st_size,
+        "archive_sha256": sha256_hex(archive_path.read_bytes()),
+        "file_count": len(members),
+        "members": members,
+        "segment_count": sum(name.endswith(".jsonl") for name in members),
+        "seal_count": sum(name.endswith(".seal.json") for name in members),
+        "originals_deleted": True,
+        "deleted_file_count": len(members),
+    }
+    (archive_dir / "archive_manifest.json").write_text(
+        json.dumps(archive_manifest, sort_keys=True),
+        encoding="utf-8",
+    )
+    return archive_dir, source_files
+
+
+def test_verified_archive_rehydrates_missing_segments_without_rewriting_journal_metadata(tmp_path: Path) -> None:
+    session_dir, manifest_root, job_id = _capture_fixture(tmp_path)
+    archive_root = tmp_path / "archive" / "journals"
+    archive_dir, source_files = _create_journal_archive(session_dir, archive_root)
+    original = {path.name: path.read_bytes() for path in source_files}
+    for path in source_files:
+        path.unlink()
+
+    dry_run = rehydrate_archived_segments(
+        session_dir,
+        archive_root=archive_root,
+        manifest_root=manifest_root,
+    )
+    assert dry_run["status"] == "DRY_RUN_READY_TO_REHYDRATE"
+    assert not any((session_dir / name).exists() for name in original)
+
+    restored = rehydrate_archived_segments(
+        session_dir,
+        archive_root=archive_root,
+        manifest_root=manifest_root,
+        apply=True,
+        owner_stopped=True,
+    )
+
+    assert restored["status"] == "REHYDRATED_FROM_VERIFIED_ARCHIVE"
+    assert restored["restored_file_count"] == 2
+    assert {name: (session_dir / name).read_bytes() for name in original} == original
+    final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
+    assert final["status"] == "FAILED"
+    assert _audit_state(session_dir, job_id) == "FAILED"
+    assert verify_sealed_session(
+        session_dir,
+        acknowledgement_manifest_root=manifest_root,
+        allow_failed_status=True,
+    )
+    recovered = repair_failed_session(
+        session_dir,
+        manifest_root=manifest_root,
+        owner_stopped=True,
+    )
+    assert recovered["status"] == "RECOVERED_TO_INTERRUPTED"
+    assert json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))["status"] == "INTERRUPTED"
+
+
+def test_archive_rehydration_never_overwrites_conflicting_journal_files(tmp_path: Path) -> None:
+    session_dir, manifest_root, _ = _capture_fixture(tmp_path)
+    archive_root = tmp_path / "archive" / "journals"
+    _, source_files = _create_journal_archive(session_dir, archive_root)
+    segment_path = next(path for path in source_files if path.name.endswith(".jsonl"))
+    segment_path.write_bytes(b"conflicting-current-segment")
+    seal_path = next(path for path in source_files if path.name.endswith(".seal.json"))
+    seal_path.unlink()
+
+    with pytest.raises(JournalRecoveryError, match="EXISTING_SESSION_FILE_CONFLICT"):
+        rehydrate_archived_segments(
+            session_dir,
+            archive_root=archive_root,
+            manifest_root=manifest_root,
+            apply=True,
+            owner_stopped=True,
+        )
+
+    assert segment_path.read_bytes() == b"conflicting-current-segment"
+    assert not seal_path.exists()
 
 
 def _central_medallion_db(db_path: Path) -> duckdb.DuckDBPyConnection:
