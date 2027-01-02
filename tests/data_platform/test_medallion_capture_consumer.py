@@ -660,7 +660,7 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
         segment_count=int(session_b_pins["segment_count"]),
         record_count=int(session_b_pins["record_count"]),
     )
-    raw_conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
+    raw_conn.execute("CREATE OR REPLACE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
     conn = _CountingConnection(raw_conn)
     walks = _count_manifest_walks(monkeypatch)
     hashed = _count_hashes(monkeypatch)
