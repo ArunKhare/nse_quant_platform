@@ -210,8 +210,8 @@ def reconcile_capture_session(
         raise ValueError("CAPTURE_SESSION_DIRECTORY_MISSING_OR_UNSAFE")
     if database.is_symlink() or not database.is_file():
         raise ValueError("MEDALLION_DATABASE_MISSING_OR_UNSAFE")
-    if manifest_root.is_symlink():
-        raise ValueError("ACKNOWLEDGEMENT_MANIFEST_ROOT_UNSAFE")
+    if manifest_root.is_symlink() or not manifest_root.is_dir():
+        raise ValueError("ACKNOWLEDGEMENT_MANIFEST_ROOT_MISSING_OR_UNSAFE")
 
     health = inspect_capture(source)
     interrupted_recovery = False
