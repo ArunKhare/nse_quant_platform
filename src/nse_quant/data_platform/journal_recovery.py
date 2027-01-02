@@ -1769,7 +1769,11 @@ def main(argv: list[str] | None = None) -> int:
 
     repair_audit_parser = sub.add_parser("repair-audit", help="Cancel one explicitly selected stale parent attempt")
     repair_audit_parser.add_argument("--db-path", type=Path, default=Path("data/medallion/medallion.duckdb"))
-    repair_audit_parser.add_argument("--manifest-root", type=Path, default=Path("data/medallion/manifests/capture_ingestion"))
+    repair_audit_parser.add_argument(
+        "--manifest-root",
+        type=Path,
+        default=Path("data/medallion/manifests/capture_ingestion"),
+    )
     repair_audit_parser.add_argument("--job-id", required=True)
     repair_audit_parser.add_argument("--apply", action="store_true")
     repair_audit_parser.add_argument("--owner-stopped", action="store_true")
