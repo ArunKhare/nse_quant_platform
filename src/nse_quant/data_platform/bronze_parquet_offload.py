@@ -833,7 +833,8 @@ def archive_session_journals(
         )
         manifest_payload["originals_deleted"] = originals_deleted
         manifest_payload["deleted_file_count"] = cumulative_deleted_count
-        manifest_payload["last_unlink_at_utc"] = datetime.now(UTC).isoformat()
+        if deleted_count > 0 or manifest_payload.get("originals_deleted") is not True:
+            manifest_payload["last_unlink_at_utc"] = datetime.now(UTC).isoformat()
         if failed_unlinks:
             manifest_payload["failed_unlink_sample"] = failed_unlinks[:20]
         _atomic_write_json(manifest_path, manifest_payload)
