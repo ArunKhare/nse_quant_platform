@@ -1047,7 +1047,7 @@ class MedallionCaptureConsumer:
         try:
             receipt_rows = conn.execute(
                 """
-                SELECT ingestion_job_id, manifest_sha256
+                SELECT ingestion_job_id, manifest_sha256, segment_count, record_count
                 FROM medallion_audit.capture_session_receipts
                 WHERE capture_session_id=?
                 """,
@@ -1055,7 +1055,7 @@ class MedallionCaptureConsumer:
             ).fetchall()
             if len(receipt_rows) != 1:
                 return _memoize((False, "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE"))
-            ingestion_job_id, session_manifest_sha256 = receipt_rows[0]
+            ingestion_job_id, session_manifest_sha256, receipt_segment_count, receipt_record_count = receipt_rows[0]
             if (
                 not isinstance(ingestion_job_id, str)
                 or not ingestion_job_id
@@ -1064,8 +1064,12 @@ class MedallionCaptureConsumer:
             ):
                 return _memoize((False, "DURABLE_SESSION_RECEIPT_INVALID"))
             if (
-                archive_manifest.get("ingestion_job_id") != ingestion_job_id
+                type(receipt_segment_count) is not int
+                or type(receipt_record_count) is not int
+                or archive_manifest.get("ingestion_job_id") != ingestion_job_id
                 or archive_manifest.get("session_manifest_sha256") != session_manifest_sha256
+                or archive_manifest.get("ingestion_receipt_segment_count") != receipt_segment_count
+                or archive_manifest.get("ingestion_receipt_record_count") != receipt_record_count
             ):
                 return _memoize((False, "ARCHIVE_INGESTION_RECEIPT_IDENTITY_MISMATCH"))
             manifest_path = self.manifest_root / f"{session_manifest_sha256}.json"
@@ -1085,19 +1089,26 @@ class MedallionCaptureConsumer:
                 not isinstance(session_plan, dict)
                 or session_plan.get("command") != "medallion.ingest_kite_session@1"
                 or session_plan.get("session_id") != session_id
+                or not isinstance(archived_segments, list)
                 or session_plan.get("segments") != archived_segments
+                or any(
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("file"), str)
+                    or not isinstance(item.get("sha256"), str)
+                    or len(item["sha256"]) != 64
+                    or type(item.get("records")) is not int
+                    or item["records"] <= 0
+                    for item in archived_segments
+                )
                 or type(archived_segment_count) is not int
                 or archived_segment_count <= 0
-                or archived_segment_count != archive_manifest.get("ingestion_receipt_segment_count")
+                or archived_segment_count != receipt_segment_count
                 or type(archived_record_count) is not int
                 or archived_record_count <= 0
-                or archived_record_count != archive_manifest.get("ingestion_receipt_record_count")
-                or len(archived_segments) != archived_segment_count
-                or sum(
-                    int(item.get("records", 0))
-                    for item in archived_segments
-                    if isinstance(item, dict)
-                ) != archived_record_count
+                or archived_record_count != receipt_record_count
+                or archived_segment_count != len(archived_segments)
+                or sum(item["records"] for item in archived_segments) != archived_record_count
+                or not isinstance(session_plan.get("acknowledgements"), list)
             ):
                 return _memoize((False, "ARCHIVE_SESSION_PLAN_SEGMENT_IDENTITY_MISMATCH"))
             expected_ack_hashes = {
