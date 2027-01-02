@@ -223,7 +223,6 @@ def reconcile_capture_session(
             and isinstance(final_for_health, dict)
             and final_for_health.get("status") == "INTERRUPTED"
             and health.audit_state in {"SUCCEEDED", "FAILED", "CANCELLED"}
-            and bool(health.issues)
             and set(health.issues).issubset(allowed_recovery_issues)
         )
         if not interrupted_recovery:
