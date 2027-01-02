@@ -58,7 +58,17 @@ def _make_session_dir(root: Path, session_id: str, *, sealed: bool) -> Path:
     session_dir = root / session_id
     session_dir.mkdir(parents=True, exist_ok=True)
     if sealed:
-        (session_dir / "session_final.json").write_text('{"status":"CLOSED"}', encoding="utf-8")
+        (session_dir / "session_final.json").write_text(
+            json.dumps(
+                {
+                    "journal_version": 1,
+                    "capture_session_id": session_id,
+                    "status": "CLOSED",
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
     return session_dir
 
 
