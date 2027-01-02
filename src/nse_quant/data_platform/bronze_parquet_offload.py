@@ -267,6 +267,10 @@ def offload_closed_session(
     sealed, reason = is_session_sealed(session_dir, active_session_id=active_session_id)
     if not sealed:
         return OffloadResult(session_id=session_id, status="SKIPPED", reason=reason)
+    if delete_from_duckdb:
+        raise RuntimeError(
+            "Direct DuckDB deletion is disabled; use the verified offload prune workflow"
+        )
 
     partition_dir = (
         parquet_root
@@ -896,6 +900,111 @@ def _verify_durable_session_receipt(
         "ingestion_receipt_segment_count": segment_count,
         "ingestion_receipt_record_count": record_count,
         "native_option_chain_session_receipt": native_silver_receipt,
+    }
+
+
+def verify_session_for_offload_prune(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    session_id: str,
+    session_dir: Path,
+    parquet_root: Path,
+    manifest_root: Path,
+) -> dict[str, object]:
+    """Prove clean capture, preserved ACKs, durable ingestion and Silver parity before Bronze prune."""
+    if session_dir.is_symlink() or not session_dir.is_dir() or session_dir.name != session_id:
+        return {"status": "BLOCKED", "reason": "SESSION_DIRECTORY_IDENTITY_OR_PATH_INVALID"}
+    if manifest_root.is_symlink() or not manifest_root.is_dir():
+        return {"status": "BLOCKED", "reason": "CAPTURE_MANIFEST_ROOT_MISSING_OR_UNSAFE"}
+    sealed, reason = is_session_sealed(session_dir)
+    if not sealed:
+        return {"status": "BLOCKED", "reason": reason}
+
+    from nse_quant.data_platform.capture_health import inspect_capture
+    from nse_quant.data_platform.native_kite_capture import verify_sealed_session
+
+    health = inspect_capture(session_dir)
+    if not health.automatic_ingestion_allowed:
+        return {
+            "status": "BLOCKED",
+            "reason": "CAPTURE_HEALTH_NOT_CLEAN",
+            "capture_health_status": health.status,
+            "capture_audit_state": health.audit_state,
+            "capture_issues": list(health.issues),
+        }
+    try:
+        segments = verify_sealed_session(
+            session_dir,
+            acknowledgement_manifest_root=manifest_root,
+        )
+    except Exception as exc:
+        return {
+            "status": "BLOCKED",
+            "reason": f"SEALED_JOURNAL_VERIFICATION_FAILED:{type(exc).__name__}",
+            "detail": str(exc)[:512],
+        }
+    if not segments:
+        return {"status": "BLOCKED", "reason": "EMPTY_SESSION_CANNOT_BE_PRUNED"}
+
+    ack_hashes = {
+        path.name: sha256_file(path)
+        for path in sorted(session_dir.glob("ack-*.json"))
+        if not path.is_symlink() and path.is_file()
+    }
+    journal_pins: dict[str, object] = {
+        "verified_segments": [
+            {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+            for item in segments
+        ],
+        "verified_segment_count": len(segments),
+        "verified_record_count": sum(item.records for item in segments),
+        "acknowledgement_sha256s": ack_hashes,
+    }
+    try:
+        from nse_quant.data_platform.bronze_parquet_reader import ensure_event_variants_union_view
+        from nse_quant.data_platform.bronze_parity import check_session_parity
+
+        routed = ensure_event_variants_union_view(conn, parquet_root=parquet_root, cutover_session=session_id)
+        parity_report = check_session_parity(conn, session_id, parquet_root)
+    except (duckdb.Error, OSError, RuntimeError, ValueError) as exc:
+        return {
+            "status": "BLOCKED",
+            "reason": f"BRONZE_SILVER_PARITY_CHECK_FAILED:{type(exc).__name__}",
+            "detail": str(exc)[:512],
+        }
+    if parity_report.get("compaction_safe") is not True:
+        return {
+            "status": "BLOCKED",
+            "reason": "BRONZE_SILVER_PARITY_NOT_COMPACTION_SAFE",
+            "parity_report": parity_report,
+        }
+
+    receipt_ok, receipt_reason, receipt_pins = _verify_durable_session_receipt(
+        conn,
+        session_id=session_id,
+        manifest_root=manifest_root,
+        journal_pins=journal_pins,
+    )
+    if not receipt_ok:
+        return {
+            "status": "BLOCKED",
+            "reason": receipt_reason,
+            "parity_report": parity_report,
+        }
+    return {
+        "status": "PASS",
+        "session_id": session_id,
+        "capture_health_status": health.status,
+        "capture_audit_state": health.audit_state,
+        "capture_source_fingerprint": health.source_fingerprint,
+        "verified_segment_count": len(segments),
+        "verified_record_count": sum(item.records for item in segments),
+        "acknowledgement_count": len(ack_hashes),
+        "ingestion_receipt": receipt_pins,
+        "parity_report": parity_report,
+        "union_view_routed_sessions": routed,
+        "decision_eligibility_asserted": False,
+        "live_trading_authority": False,
     }
 
 
