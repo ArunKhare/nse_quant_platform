@@ -387,11 +387,13 @@ def _add_pruned_session_receipt(
     *,
     manifest_sha256: str = "a" * 64,
     ingestion_job_id: str | None = None,
+    segment_count: int = 1,
+    record_count: int = 1,
 ) -> None:
     job_id = ingestion_job_id or f"ingestion-{session_id}"
     conn.execute(
-        "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, 1, 1)",
-        [session_id, job_id, manifest_sha256],
+        "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, ?, ?)",
+        [session_id, job_id, manifest_sha256, segment_count, record_count],
     )
     conn.execute(
         "INSERT INTO medallion_audit.jobs VALUES (?, ?, NULL, ?)",
@@ -409,6 +411,36 @@ def _add_pruned_session_receipt(
     conn.execute(
         "INSERT INTO silver.native_option_chain_session_receipts VALUES (?, ?, FALSE, FALSE)",
         [session_id, job_id],
+    )
+
+
+def _archive_receipt_pins(consumer: MedallionCaptureConsumer, session_id: str) -> dict[str, object]:
+    archive_manifest_path = (
+        consumer.medallion_db.parent / "archive" / "journals" / session_id / "archive_manifest.json"
+    )
+    archive_manifest = json.loads(archive_manifest_path.read_text(encoding="utf-8"))
+    return {
+        "manifest_sha256": archive_manifest["session_manifest_sha256"],
+        "ingestion_job_id": archive_manifest["ingestion_job_id"],
+        "segment_count": archive_manifest["ingestion_receipt_segment_count"],
+        "record_count": archive_manifest["ingestion_receipt_record_count"],
+    }
+
+
+def _make_pruned_archive_conn_for_consumer(
+    consumer: MedallionCaptureConsumer,
+    *,
+    session_id: str,
+    bronze_rows: int = 0,
+) -> duckdb.DuckDBPyConnection:
+    pins = _archive_receipt_pins(consumer, session_id)
+    return _make_pruned_archive_conn(
+        session_id=session_id,
+        bronze_rows=bronze_rows,
+        manifest_sha256=str(pins["manifest_sha256"]),
+        ingestion_job_id=str(pins["ingestion_job_id"]),
+        segment_count=int(pins["segment_count"]),
+        record_count=int(pins["record_count"]),
     )
 
 
