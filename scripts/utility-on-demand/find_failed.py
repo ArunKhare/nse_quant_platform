@@ -8,4 +8,4 @@ from nse_quant.data_platform.journal_recovery import main
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(["inspect", *sys.argv[1:]]))
+    raise SystemExit(main(["failed", *sys.argv[1:]]))
