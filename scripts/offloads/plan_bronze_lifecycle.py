@@ -69,13 +69,15 @@ def _archive_parity_evidence_valid(manifest: dict[str, object], session_id: str)
         return False
     try:
         verified_at = datetime.fromisoformat(str(evidence.get("verified_at_utc")))
+        pruned_at = datetime.fromisoformat(str(manifest.get("bronze_pruned_at_utc")))
         unlinked_at = datetime.fromisoformat(str(manifest.get("last_unlink_at_utc")))
     except ValueError:
         return False
     return (
         verified_at.tzinfo is not None
+        and pruned_at.tzinfo is not None
         and unlinked_at.tzinfo is not None
-        and verified_at <= unlinked_at
+        and verified_at <= pruned_at <= unlinked_at
     )
 
 
