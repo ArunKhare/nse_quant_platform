@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import os
+import orjson
 import re
 import shutil
 import tarfile
@@ -837,9 +838,12 @@ def _verify_durable_session_receipt(
         ("medallion_audit", "capture_session_receipts"),
         ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
+        ("bronze", "ingest_batches"),
+        ("bronze", "input_artifacts"),
+        ("bronze", "event_variants_unified"),
     }
     if not required.issubset(tables):
-        return False, "MEDALLION_SESSION_RECEIPT_SCHEMA_MISSING", {}
+        return False, "MEDALLION_SESSION_OR_SEGMENT_RECEIPT_SCHEMA_MISSING", {}
     receipts = conn.execute(
         """
         SELECT ingestion_job_id, manifest_sha256, segment_count, record_count
@@ -906,6 +910,108 @@ def _verify_durable_session_receipt(
     ).fetchone()
     if parent_audit != ("medallion.ingest_kite_session@1", "SUCCEEDED"):
         return False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED", {}
+
+    if not isinstance(expected_segments, list) or len(expected_segments) != segment_count:
+        return False, "SESSION_PLAN_SEGMENT_INVENTORY_INVALID", {}
+    expected_batch_keys: set[str] = set()
+    for segment in expected_segments:
+        if (
+            not isinstance(segment, dict)
+            or not isinstance(segment.get("file"), str)
+            or not isinstance(segment.get("sha256"), str)
+            or len(segment["sha256"]) != 64
+            or type(segment.get("records")) is not int
+            or segment["records"] <= 0
+        ):
+            return False, "SESSION_PLAN_SEGMENT_IDENTITY_INVALID", {}
+        segment_name = segment["file"]
+        segment_sha = segment["sha256"]
+        segment_records = segment["records"]
+        batch_key = f"kite:{session_id}:{segment_name}:{segment_sha}"
+        expected_batch_keys.add(batch_key)
+        batch_rows = conn.execute(
+            """
+            SELECT batch_fingerprint, input_file_hash, input_events, inserted_variants,
+                   exact_retries, conflict_variants, job_id
+            FROM bronze.ingest_batches
+            WHERE batch_key=?
+            """,
+            [batch_key],
+        ).fetchall()
+        if len(batch_rows) != 1:
+            return False, f"SEGMENT_BATCH_RECEIPT_MISSING_OR_DUPLICATE:{segment_name}", {}
+        fingerprint, input_hash, input_events, inserted, retries, conflicts, child_job_id = batch_rows[0]
+        if (
+            not isinstance(fingerprint, str)
+            or len(fingerprint) != 64
+            or input_hash != segment_sha
+            or input_events != segment_records
+            or type(inserted) is not int
+            or type(retries) is not int
+            or type(conflicts) is not int
+            or inserted < 0
+            or retries < 0
+            or conflicts != 0
+            or inserted + retries + conflicts != segment_records
+            or not isinstance(child_job_id, str)
+            or not child_job_id
+        ):
+            return False, f"SEGMENT_BATCH_RECEIPT_INVALID:{segment_name}", {}
+        artifact = conn.execute(
+            """
+            SELECT sha256(artifact_bytes)
+            FROM bronze.input_artifacts
+            WHERE artifact_hash=?
+            """,
+            [segment_sha],
+        ).fetchone()
+        if artifact is None or artifact[0] != segment_sha:
+            return False, f"SEGMENT_INPUT_ARTIFACT_MISSING_OR_MISMATCHED:{segment_name}", {}
+        segment_plan = {
+            "session_id": session_id,
+            "segment": segment_name,
+            "sha256": segment_sha,
+        }
+        expected_scope = "sha256:" + sha256_hex(orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS))
+        child_audit = conn.execute(
+            """
+            SELECT j.command_name, j.parent_job_id, j.scope_ref,
+                   (SELECT e.state FROM medallion_audit.job_events AS e
+                    WHERE e.job_id=j.job_id
+                    ORDER BY e.event_index DESC LIMIT 1)
+            FROM medallion_audit.jobs AS j
+            WHERE j.job_id=?
+            """,
+            [child_job_id],
+        ).fetchone()
+        if child_audit != (
+            "medallion.ingest_kite_segment@1",
+            ingestion_job_id,
+            expected_scope,
+            "SUCCEEDED",
+        ):
+            return False, f"SEGMENT_INGESTION_AUDIT_INVALID:{segment_name}", {}
+        first_write_count = conn.execute(
+            """
+            SELECT count(*)
+            FROM bronze.event_variants_unified
+            WHERE capture_session_id=? AND first_batch_key=?
+            """,
+            [session_id, batch_key],
+        ).fetchone()
+        if first_write_count is None or first_write_count[0] != inserted:
+            return False, f"SEGMENT_FIRST_WRITE_COUNT_MISMATCH:{segment_name}", {}
+
+    session_batch_rows = conn.execute(
+        """
+        SELECT batch_key
+        FROM bronze.ingest_batches
+        WHERE starts_with(batch_key, ?)
+        """,
+        [f"kite:{session_id}:"],
+    ).fetchall()
+    if {str(row[0]) for row in session_batch_rows} != expected_batch_keys:
+        return False, "SESSION_SEGMENT_BATCH_SET_MISMATCH", {}
 
     native_option_chain_rows = int(
         conn.execute(
