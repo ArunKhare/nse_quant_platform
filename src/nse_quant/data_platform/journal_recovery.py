@@ -139,28 +139,40 @@ def _safe_session_directory(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink() and path.name not in {"", ".", ".."}
 
 
-def _file_inventory_fingerprint(session_dir: Path) -> str:
+def _file_inventory_fingerprint(
+    session_dir: Path,
+    *,
+    verified_segments: tuple[VerifiedSegment, ...] = (),
+) -> str:
+    """Fingerprint all session files without redundantly rehashing verified JSONL."""
+    verified_by_path = {item.path.resolve(): item.sha256 for item in verified_segments}
     rows: list[dict[str, object]] = []
-    for path in sorted(session_dir.iterdir(), key=lambda item: item.name):
+    for path in sorted(session_dir.rglob("*"), key=lambda item: item.relative_to(session_dir).as_posix()):
+        relative = path.relative_to(session_dir).as_posix()
         if path.is_symlink():
-            rows.append({"name": path.name, "kind": "SYMLINK"})
-            continue
-        if not path.is_file():
-            rows.append({"name": path.name, "kind": "DIRECTORY"})
-            continue
-        stat = path.stat()
+            raise JournalRecoveryError(f"SOURCE_CONTAINS_SYMLINK:{relative}")
+        before = path.stat()
         row: dict[str, object] = {
-            "name": path.name,
-            "bytes": stat.st_size,
-            "mtime_ns": stat.st_mtime_ns,
+            "path": relative,
+            "kind": "DIRECTORY" if path.is_dir() else "FILE",
+            "bytes": before.st_size,
+            "mtime_ns": before.st_mtime_ns,
         }
-        # Hash source/control files that determine ingestion. The audit DuckDB
-        # is represented by stat metadata; its exact job history is separately
-        # included in the assessment and re-read immediately before mutation.
-        if path.name != "audit.duckdb" and path.name != "audit.failed.bak.duckdb":
-            row["sha256"] = _sha256_path(path)
+        if path.is_file():
+            if path.resolve() in verified_by_path:
+                row["sha256"] = verified_by_path[path.resolve()]
+            elif path.name not in {"audit.duckdb", "audit.failed.bak.duckdb"}:
+                row["sha256"] = _sha256_path(path)
+            after = path.stat()
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise JournalRecoveryError(f"SOURCE_CHANGED_DURING_INVENTORY:{relative}")
         rows.append(row)
     return sha256_hex(canonical_hash_bytes(rows))
+
+
+def _validate_stale_after_minutes(value: int) -> None:
+    if type(value) is not int or not 0 <= value <= 100_000:
+        raise JournalRecoveryError("STALE_AFTER_MINUTES_OUT_OF_RANGE")
 
 
 def _audit_database_snapshot(audit_path: Path, job_id: str | None) -> dict[str, Any]:
@@ -438,6 +450,7 @@ def assess_session(
     stale_after_minutes: int = 30,
 ) -> dict[str, Any]:
     """Read-only assessment of journal, capture audit, Bronze receipts and optional Silver parity."""
+    _validate_stale_after_minutes(stale_after_minutes)
     if not _safe_session_directory(session_dir):
         return {
             "session_id": session_dir.name,
@@ -547,7 +560,7 @@ def assess_session(
         )
         if session_id is not None else {"status": "SESSION_ID_UNAVAILABLE"}
     )
-    inventory_fingerprint = _file_inventory_fingerprint(session_dir)
+    inventory_fingerprint = _file_inventory_fingerprint(session_dir, verified_segments=segments)
     report = {
         "session_id": session_id or session_dir.name,
         "session_directory": str(session_dir.resolve()),
@@ -680,6 +693,7 @@ def repair_failed_session(
         raise JournalRecoveryError(f"SESSION_NOT_RECOVERABLE:{before['action']}")
     if before["action"] == "RECOVERABLE_WITH_STALE_AUDIT_TERMINALIZATION" and not terminalize_stale_audit:
         raise JournalRecoveryError("STALE_CAPTURE_AUDIT_REQUIRES_EXPLICIT_TERMINALIZATION")
+    _validate_stale_after_minutes(stale_after_minutes)
     session_dir = session_dir.expanduser()
     final_path = session_dir / "session_final.json"
     final, final_error = _read_object(final_path)
@@ -694,6 +708,22 @@ def repair_failed_session(
     audit_state = audit.get("latest_state")
     audit_job_id = audit.get("job_id")
     audit_transition: dict[str, Any] | None = None
+    if audit.get("legacy_audit_backup_mismatch"):
+        raise JournalRecoveryError("LEGACY_AUDIT_SUCCESS_REWRITE_DETECTED")
+    verified_segments = verify_sealed_session(
+        session_dir,
+        acknowledgement_manifest_root=manifest_root,
+        allow_failed_status=True,
+    )
+    if not verified_segments:
+        raise JournalRecoveryError("EMPTY_SEALED_SESSION_CANNOT_BE_RECOVERED")
+    if before["source_inventory_fingerprint"] != _file_inventory_fingerprint(
+        session_dir, verified_segments=verified_segments
+    ):
+        raise JournalRecoveryError("SOURCE_CHANGED_AFTER_RECOVERY_PLAN")
+    current_audit = _audit_database_snapshot(audit_db_path, str(audit_job_id))
+    if current_audit.get("status") != "VALID" or current_audit.get("events") != audit.get("events"):
+        raise JournalRecoveryError("CAPTURE_AUDIT_CHANGED_AFTER_RECOVERY_PLAN")
     if audit_state in _NONTERMINAL_AUDIT_STATES:
         if not terminalize_stale_audit:
             raise JournalRecoveryError("CAPTURE_AUDIT_IS_NONTERMINAL")
@@ -715,18 +745,6 @@ def repair_failed_session(
         audit = _audit_database_snapshot(audit_db_path, str(audit_job_id))
         if audit.get("latest_state") != "CANCELLED" or audit.get("status") != "VALID":
             raise JournalRecoveryError("CAPTURE_AUDIT_TERMINALIZATION_READBACK_FAILED")
-    if audit.get("legacy_audit_backup_mismatch"):
-        raise JournalRecoveryError("LEGACY_AUDIT_SUCCESS_REWRITE_DETECTED")
-
-    # Re-verify the complete source under the strict normal verifier semantics
-    # after the original FAILED status has been handled by the forensic check.
-    verified_segments = verify_sealed_session(
-        session_dir,
-        acknowledgement_manifest_root=manifest_root,
-        allow_failed_status=True,
-    )
-    if not verified_segments:
-        raise JournalRecoveryError("EMPTY_SEALED_SESSION_CANNOT_BE_RECOVERED")
     if old_final_sha256 != sha256_hex(final_path.read_bytes()):
         raise JournalRecoveryError("SESSION_FINAL_CHANGED_DURING_RECOVERY")
 
@@ -743,7 +761,7 @@ def repair_failed_session(
     previous_status = str(updated.get("status"))
     updated["status"] = "INTERRUPTED"
     updated_bytes = _canonical_json(updated)
-    updated_sha256 = sha256_hex(updated_bytes.rstrip(b"\n"))
+    updated_sha256 = sha256_hex(updated_bytes)
     _atomic_write(final_path, updated_bytes, replace=True)
 
     try:
@@ -754,9 +772,16 @@ def repair_failed_session(
     except Exception:
         _atomic_write(final_path, old_final_bytes, replace=True)
         raise
-    if len(post_segments) != len(verified_segments):
+    if [
+        (item.path.name, item.sha256, item.records) for item in post_segments
+    ] != [
+        (item.path.name, item.sha256, item.records) for item in verified_segments
+    ]:
         _atomic_write(final_path, old_final_bytes, replace=True)
-        raise JournalRecoveryError("POST_RECOVERY_SEGMENT_COUNT_MISMATCH")
+        raise JournalRecoveryError("POST_RECOVERY_SEGMENT_CONTENT_MISMATCH")
+    if sha256_hex(final_path.read_bytes()) != updated_sha256:
+        _atomic_write(final_path, old_final_bytes, replace=True)
+        raise JournalRecoveryError("RECOVERED_SESSION_FINAL_READBACK_MISMATCH")
 
     receipt = {
         "schema_version": "journal-recovery-receipt@1",
@@ -782,7 +807,11 @@ def repair_failed_session(
         "decision_eligibility_asserted": False,
     }
     receipt_path = recovery_dir / f"recovery-{receipt['recovery_id']}.json"
-    _atomic_write(receipt_path, _canonical_json(receipt), replace=False)
+    try:
+        _atomic_write(receipt_path, _canonical_json(receipt), replace=False)
+    except BaseException:
+        _atomic_write(final_path, old_final_bytes, replace=True)
+        raise
     return {
         "status": "RECOVERED_TO_INTERRUPTED",
         "session_id": session_dir.name,
