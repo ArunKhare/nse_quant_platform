@@ -5,7 +5,6 @@ from pathlib import Path
 
 import duckdb
 
-from nse_quant.data_platform.bronze_parity import check_session_parity
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     delete_session_rows_by_sequence_chunks,
@@ -13,6 +12,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     offload_closed_session,
     update_offload_prune_status,
     verify_offload_manifest,
+    verify_session_for_offload_prune,
 )
 from nse_quant.data_platform.bronze_parquet_reader import ensure_event_variants_union_view
 from nse_quant.data_platform.json_codec import dumps_pretty
@@ -114,13 +114,21 @@ def main(argv: list[str] | None = None) -> int:
             )
             if not manifest_verified:
                 raise RuntimeError(f"Refusing to prune session {args.session_id}: {manifest_reason}")
-            parity = check_session_parity(conn, args.session_id, args.parquet_root)
-            if parity["compaction_safe"] is not True:
-                raise RuntimeError("Blocked unsafe compaction; inspect parity before pruning")
-            routed = ensure_event_variants_union_view(
-                conn, parquet_root=args.parquet_root, cutover_session=args.session_id
+            prune_gate = verify_session_for_offload_prune(
+                conn,
+                session_id=args.session_id,
+                session_dir=session_dir,
+                parquet_root=args.parquet_root,
+                manifest_root=args.parquet_root.parent / "manifests" / "capture_ingestion",
             )
-            payload["union_view_offloaded_session_count"] = len(routed)
+            if prune_gate.get("status") != "PASS":
+                raise RuntimeError(
+                    f"Blocked unsafe compaction for {args.session_id}: {prune_gate.get('reason')}"
+                )
+            payload["prune_gate"] = prune_gate
+            payload["union_view_offloaded_session_count"] = len(
+                prune_gate.get("union_view_routed_sessions", [])
+            )
             prune_stats = delete_session_rows_by_sequence_chunks(
                 conn,
                 session_id=args.session_id,
