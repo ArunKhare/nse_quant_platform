@@ -88,6 +88,40 @@ def _set_manifest_sha256(payload: dict[str, object]) -> None:
     payload["manifest_sha256"] = sha256_hex(dumps_pretty(unsigned, sort_keys=True, indent=2).encode("utf-8"))
 
 
+def _manifest_hash_valid(payload: dict[str, object]) -> bool:
+    expected = payload.get("manifest_sha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        return False
+    unsigned = dict(payload)
+    unsigned.pop("manifest_sha256", None)
+    actual = sha256_hex(dumps_pretty(unsigned, sort_keys=True, indent=2).encode("utf-8"))
+    return actual == expected
+
+
+def _build_parity_evidence(session_id: str, report: dict[str, object]) -> tuple[dict[str, object], str]:
+    if report.get("session_id") != session_id:
+        raise RuntimeError("Parity report session identity mismatch")
+    if any(
+        report.get(flag) is not True
+        for flag in ("parity_ok", "duplicate_free", "source_identity_preserved", "compaction_safe")
+    ):
+        raise RuntimeError(f"Unsafe session parity for {session_id}")
+    diff = report.get("diff")
+    if (
+        not isinstance(diff, dict)
+        or diff.get("missing_in_silver_distinct_events") != 0
+        or diff.get("extra_in_silver_distinct_events") != 0
+    ):
+        raise RuntimeError(f"Non-zero Silver parity event diff for {session_id}")
+    envelope: dict[str, object] = {
+        "session_id": session_id,
+        "verified_at_utc": datetime.now(UTC).isoformat(),
+        "report": report,
+    }
+    digest = sha256_hex(dumps_pretty(envelope, sort_keys=True, indent=2).encode("utf-8"))
+    return envelope, digest
+
+
 def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None) -> tuple[bool, str]:
     session_id = session_dir.name
     if active_session_id and session_id == active_session_id:
@@ -491,6 +525,8 @@ def _verify_offload_manifest(
 
 def verify_manifest_files(manifest_path: Path, payload: dict[str, object], *, require_pruned: bool) -> tuple[bool, str]:
     """Validate the exact snapshot selected by a unique session lookup."""
+    if not _manifest_hash_valid(payload):
+        return False, "OFFLOAD_MANIFEST_HASH_MISMATCH"
     if require_pruned and payload.get("duckdb_pruned") is not True:
         return False, "OFFLOAD_NOT_MARKED_PRUNED"
 
@@ -535,10 +571,12 @@ def update_offload_prune_status(
     session_id: str,
     parquet_root: Path,
 ) -> bool:
-    """Record full-prune status only when the verified offload has no live rows."""
+    """Record full-prune status and a read-back-verifiable Silver parity attestation."""
     manifest_paths = sorted((parquet_root / "event_variants").rglob("_offload_manifest.json"))
     matches: list[tuple[Path, dict[str, object]]] = []
     for path in manifest_paths:
+        if path.is_symlink():
+            continue
         try:
             payload = loads(path.read_bytes())
         except (OSError, ValueError):
@@ -549,6 +587,8 @@ def update_offload_prune_status(
         return False
 
     manifest_path, payload = matches[0]
+    if not _manifest_hash_valid(payload):
+        return False
     pq_ok, _ = _verify_offload_manifest(parquet_root, session_id, require_pruned=False)
     if not pq_ok:
         return False
@@ -561,11 +601,30 @@ def update_offload_prune_status(
     row_count = payload.get("row_count")
     if type(row_count) is not int or row_count < 0:
         return False
+
     remaining_count = remaining[0]
     fully_pruned = remaining_count == 0
     payload["duckdb_pruned"] = fully_pruned
     payload["pruned_rows"] = row_count - remaining_count
     payload["pruned_at_utc"] = datetime.now(UTC).isoformat() if fully_pruned else None
+    payload.pop("parity_evidence", None)
+    payload.pop("parity_evidence_sha256", None)
+
+    if fully_pruned:
+        from nse_quant.data_platform.bronze_parity import check_session_parity
+
+        try:
+            parity_report = check_session_parity(conn, session_id, parquet_root)
+            evidence, evidence_sha256 = _build_parity_evidence(session_id, parity_report)
+        except (duckdb.Error, OSError, RuntimeError, ValueError):
+            # Physical pruning is recorded truthfully, but archive/consumer
+            # authorization remains blocked until parity can be proved.
+            evidence = None
+            evidence_sha256 = None
+        if evidence is not None and evidence_sha256 is not None:
+            payload["parity_evidence"] = evidence
+            payload["parity_evidence_sha256"] = evidence_sha256
+
     _set_manifest_sha256(payload)
     _atomic_write_json(manifest_path, payload)
     return fully_pruned
