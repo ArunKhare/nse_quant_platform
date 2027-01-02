@@ -387,14 +387,6 @@ def _stage_pruned_session(
         [session_id],
     )
     store = BronzeEventStore(conn)
-    conn.execute(
-        "DELETE FROM bronze.event_variants WHERE capture_session_id=?",
-        [session_id],
-    )
-    conn.execute(
-        "DELETE FROM silver.market_observations WHERE capture_session_id=?",
-        [session_id],
-    )
     source_record_index = 0
     for segment in segments:
         raw = segment.path.read_bytes()
