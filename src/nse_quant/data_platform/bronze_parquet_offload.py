@@ -900,7 +900,7 @@ def _verify_durable_session_receipt(
 
     parent_audit = conn.execute(
         """
-        SELECT j.command_name,
+        SELECT j.command_name, j.parent_job_id, j.scope_ref,
                (SELECT e.state FROM medallion_audit.job_events AS e
                 WHERE e.job_id=j.job_id
                 ORDER BY e.event_index DESC LIMIT 1)
@@ -909,8 +909,13 @@ def _verify_durable_session_receipt(
         """,
         [ingestion_job_id],
     ).fetchone()
-    if parent_audit != ("medallion.ingest_kite_session@1", "SUCCEEDED"):
-        return False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED", {}
+    if parent_audit != (
+        "medallion.ingest_kite_session@1",
+        None,
+        "sha256:" + manifest_sha256,
+        "SUCCEEDED",
+    ):
+        return False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED_OR_SCOPE_MISMATCH", {}
 
     if not isinstance(expected_segments, list) or len(expected_segments) != segment_count:
         return False, "SESSION_PLAN_SEGMENT_INVENTORY_INVALID", {}
