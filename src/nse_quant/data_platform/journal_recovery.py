@@ -1160,9 +1160,85 @@ def repair_failed_session(
 
 @contextmanager
 
+def _load_session_plan_from_scope(
+    manifest_root: Path | None,
+    scope_ref: str,
+) -> tuple[dict[str, Any] | None, str]:
+    if manifest_root is None:
+        return None, "MANIFEST_ROOT_NOT_CONFIGURED"
+    if _has_symlink_component(manifest_root) or not manifest_root.is_dir():
+        return None, "MANIFEST_ROOT_MISSING_OR_UNSAFE"
+    if not scope_ref.startswith("sha256:"):
+        return None, "SCOPE_REF_NOT_CONTENT_ADDRESSED"
+    digest = scope_ref.removeprefix("sha256:")
+    if (
+        len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        return None, "SCOPE_REF_SHA256_INVALID"
+    path = manifest_root / f"{digest}.json"
+    if _has_symlink_component(path) or not path.is_file():
+        return None, "SESSION_PLAN_MISSING_OR_UNSAFE"
+    try:
+        if path.stat().st_size > 4_194_304:
+            return None, "SESSION_PLAN_SIZE_LIMIT"
+        raw = path.read_bytes()
+        if sha256_hex(raw) != digest:
+            return None, "SESSION_PLAN_HASH_MISMATCH"
+        plan = loads(raw)
+    except (OSError, ValueError, TypeError):
+        return None, "SESSION_PLAN_UNREADABLE_OR_INVALID"
+    if not isinstance(plan, dict) or plan.get("command") != _SESSION_INGEST_COMMAND:
+        return None, "SESSION_PLAN_COMMAND_MISMATCH"
+    session_id = plan.get("session_id")
+    segments = plan.get("segments")
+    acknowledgements = plan.get("acknowledgements")
+    if (
+        not isinstance(session_id, str)
+        or _SESSION_ID_RE.fullmatch(session_id) is None
+        or not isinstance(segments, list)
+        or not segments
+        or not isinstance(acknowledgements, list)
+        or not acknowledgements
+    ):
+        return None, "SESSION_PLAN_IDENTITY_OR_INVENTORY_INVALID"
+    segment_names: set[str] = set()
+    for segment in segments:
+        if (
+            not isinstance(segment, dict)
+            or not isinstance(segment.get("file"), str)
+            or re.fullmatch(r"segment-[0-9]{6}\\.jsonl", str(segment["file"])) is None
+            or segment["file"] in segment_names
+            or not isinstance(segment.get("sha256"), str)
+            or len(segment["sha256"]) != 64
+            or any(character not in "0123456789abcdef" for character in segment["sha256"])
+            or type(segment.get("records")) is not int
+            or segment["records"] <= 0
+        ):
+            return None, "SESSION_PLAN_SEGMENT_INVENTORY_INVALID"
+        segment_names.add(str(segment["file"]))
+    acknowledgement_names: set[str] = set()
+    for acknowledgement in acknowledgements:
+        if (
+            not isinstance(acknowledgement, dict)
+            or not isinstance(acknowledgement.get("file"), str)
+            or Path(acknowledgement["file"]).name != acknowledgement["file"]
+            or not acknowledgement["file"].startswith("ack-")
+            or not acknowledgement["file"].endswith(".json")
+            or acknowledgement["file"] in acknowledgement_names
+            or not isinstance(acknowledgement.get("manifest_sha256"), str)
+            or len(acknowledgement["manifest_sha256"]) != 64
+            or any(character not in "0123456789abcdef" for character in acknowledgement["manifest_sha256"])
+        ):
+            return None, "SESSION_PLAN_ACKNOWLEDGEMENT_INVENTORY_INVALID"
+        acknowledgement_names.add(str(acknowledgement["file"]))
+    return plan, "VALID"
+
+
 def inspect_medallion_orphan_attempts(
     db_path: Path,
     *,
+    manifest_root: Path | None = None,
     stale_after_minutes: int = 30,
 ) -> dict[str, Any]:
     if db_path.is_symlink() or not db_path.is_file():
@@ -1271,11 +1347,8 @@ def inspect_medallion_orphan_attempts(
                 ).fetchone()[0]
             )
             scope_ref = str(row[3])
-            scope_valid = (
-                scope_ref.startswith("sha256:")
-                and len(scope_ref.removeprefix("sha256:")) == 64
-                and all(character in "0123456789abcdef" for character in scope_ref.removeprefix("sha256:"))
-            )
+            scope_plan, scope_plan_status = _load_session_plan_from_scope(manifest_root, scope_ref)
+            scope_valid = scope_plan is not None
             eligible = (
                 history_valid
                 and row[1] is None
@@ -1293,6 +1366,8 @@ def inspect_medallion_orphan_attempts(
                     "created_at": _aware(row[2]).isoformat() if _aware(row[2]) else None,
                     "scope_ref": scope_ref,
                     "scope_identity_valid": scope_valid,
+                    "scope_plan_status": scope_plan_status,
+                    "session_id": scope_plan.get("session_id") if scope_plan is not None else None,
                     "event_count": int(row[4]),
                     "latest_state": str(row[6]) if row[6] is not None else None,
                     "latest_recorded_at": latest.isoformat() if latest else None,
@@ -1313,6 +1388,7 @@ def inspect_medallion_orphan_attempts(
         "schema_version": "medallion-orphan-attempt-plan@1",
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "database_path": str(db_path.resolve()),
+        "manifest_root": str(manifest_root.resolve()) if manifest_root is not None else None,
         "stale_after_minutes": stale_after_minutes,
         "candidates": result,
         "decision_eligibility_asserted": False,
@@ -1323,6 +1399,7 @@ def repair_medallion_orphan_attempt(
     db_path: Path,
     job_id: str,
     *,
+    manifest_root: Path | None,
     owner_stopped: bool,
     stale_after_minutes: int = 30,
 ) -> dict[str, Any]:
@@ -1335,7 +1412,7 @@ def repair_medallion_orphan_attempt(
     # The lock is held across both the final re-plan and mutation so a normal
     # Medallion owner cannot start between the safety check and the audit write.
     with medallion_store_owner_lock(db_path):
-        plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=stale_after_minutes)
+        plan = inspect_medallion_orphan_attempts(\n            db_path, manifest_root=manifest_root, stale_after_minutes=stale_after_minutes\n        )
         candidates = [row for row in plan["candidates"] if row["job_id"] == job_id]
         if len(candidates) != 1 or candidates[0]["action"] != "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT":
             raise JournalRecoveryError("JOB_NOT_A_SAFE_STALE_PARENT_ATTEMPT")
@@ -1655,10 +1732,12 @@ def main(argv: list[str] | None = None) -> int:
 
     audit_parser = sub.add_parser("audit", help="Read-only inventory of orphaned Medallion session-attempt jobs")
     audit_parser.add_argument("--db-path", type=Path, default=Path("data/medallion/medallion.duckdb"))
+    audit_parser.add_argument("--manifest-root", type=Path, default=Path("data/medallion/manifests/capture_ingestion"))
     audit_parser.add_argument("--stale-after-minutes", type=int, default=30)
 
     repair_audit_parser = sub.add_parser("repair-audit", help="Cancel one explicitly selected stale parent attempt")
     repair_audit_parser.add_argument("--db-path", type=Path, default=Path("data/medallion/medallion.duckdb"))
+    repair_audit_parser.add_argument("--manifest-root", type=Path, default=Path("data/medallion/manifests/capture_ingestion"))
     repair_audit_parser.add_argument("--job-id", required=True)
     repair_audit_parser.add_argument("--apply", action="store_true")
     repair_audit_parser.add_argument("--owner-stopped", action="store_true")
@@ -1885,7 +1964,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if all_recovered else 2
 
         if args.command == "audit":
-            report = inspect_medallion_orphan_attempts(args.db_path, stale_after_minutes=args.stale_after_minutes)
+            report = inspect_medallion_orphan_attempts(\n                args.db_path, manifest_root=args.manifest_root, stale_after_minutes=args.stale_after_minutes\n            )
             output = Path("reports/medallion/journal-recovery/audit.json")
             report_path = _write_report(report, output)
             targets = [row for row in report["candidates"] if row["action"] == "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"]
@@ -1895,13 +1974,14 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "repair-audit":
             if not args.apply:
-                report = inspect_medallion_orphan_attempts(args.db_path, stale_after_minutes=args.stale_after_minutes)
+                report = inspect_medallion_orphan_attempts(\n                    args.db_path, manifest_root=args.manifest_root, stale_after_minutes=args.stale_after_minutes\n                )
                 selected = [row for row in report["candidates"] if row["job_id"] == args.job_id]
                 output = {"mode": "DRY_RUN", "selected": selected}
             else:
                 output = repair_medallion_orphan_attempt(
                     args.db_path,
                     args.job_id,
+                    manifest_root=args.manifest_root,
                     owner_stopped=args.owner_stopped,
                     stale_after_minutes=args.stale_after_minutes,
                 )
