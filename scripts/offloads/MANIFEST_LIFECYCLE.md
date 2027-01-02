@@ -127,3 +127,91 @@ uv run ruff check scripts/offloads/plan_manifest_lifecycle.py tests/scripts/test
 Treat every report as point-in-time. Rerun after any receipt, manifest, reference
 or archive-index change. Keep the authoritative source reports and evidence index
 under the repository's normal audit/backup policy.
+
+
+## Capture-ingestion lifecycle using the existing Bronze/journal receipts
+
+For the canonical capture-ingestion store, use
+`scripts/offloads/plan_capture_manifest_lifecycle.py`. It consumes the
+versioned Bronze lifecycle plan and the per-session journal archive manifests
+already produced by the Bronze offload workflow. It does not generate a second
+Bronze/Silver parity scan and does not re-open the large journal TAR files.
+
+The default paths are the repository's actual Medallion paths:
+
+- Medallion database: `data/medallion/medallion.duckdb`
+- Bronze lifecycle plans: `data/medallion/lifecycle_plans/bronze_lifecycle_plan_*.json`
+- Journal archives and receipts: `data/medallion/archive/journals/<session_id>/`
+- Canonical capture-ingestion manifests:
+  `data/medallion/manifests/capture_ingestion/`
+- Compressed manifest archive:
+  `data/medallion/archive/manifests/capture_ingestion/`
+
+Run the final Bronze lifecycle planner after pruning and journal offload have
+finished. The final plan must be schema `bronze-lifecycle-plan@2` with evidence
+contract `bronze-prune-parity-archive@1`. A session is accepted only when its
+row is `DONE`, sealed, has zero Bronze rows, has a durable prune marker, has
+zero remaining segment files, and has a verified journal archive receipt with
+the full original deletion count and parity receipt.
+
+~~~powershell
+uv run python scripts/offloads/plan_bronze_lifecycle.py --db-path data/medallion/medallion.duckdb --journals-dir data/medallion/bronze/journals --parquet-root data/medallion/bronze_parquet --archive-root data/medallion/archive/journals
+~~~
+
+Create a read-only capture manifest plan using the newest versioned Bronze
+plan in `data/medallion/lifecycle_plans`:
+
+~~~powershell
+uv run python scripts/offloads/plan_capture_manifest_lifecycle.py
+~~~
+
+Only after reviewing the plan, copy ready capture manifests to gzip cold
+storage and verify each compressed object's decompressed bytes against the
+canonical SHA-256 identity:
+
+~~~powershell
+uv run python scripts/offloads/plan_capture_manifest_lifecycle.py --archive-eligible
+~~~
+
+An exact plan can be selected with `--bronze-plan`; paths can be overridden
+with `--manifest-root`, `--journal-archive-root`, `--archive-root`,
+`--db-path`, and `--bronze-plan-dir`.
+
+### Evidence reuse and scan reduction
+
+The hand-off is built from these existing source contracts:
+
+1. `plan_bronze_lifecycle.py` performs the full live/offload/archive assessment
+   once and emits the final versioned session status.
+2. The prune operation performs the current strict parity check and stores its
+   content-hashed receipt in the Parquet `_offload_manifest.json`.
+3. `archive_session_journals` reuses that receipt when unlinking journal
+   segments, then copies the parity receipt and digest into
+   `archive_manifest.json`.
+4. The final Bronze plan verifies the archive hash, byte size, TAR member
+   inventory and completion state before marking the session `DONE`.
+5. Capture manifest lifecycle validates the plan and small archive receipt,
+   then checks the canonical capture manifest SHA-256 identities, session
+   receipt, job audit graph, acknowledgement references and manifest-to-manifest
+   dependencies. It skips `bronze.ingest_batches`,
+   `bronze.input_artifacts` and `bronze.event_variants` scans, and does not
+   re-run per-session Silver parity or rehash the journal TAR.
+
+The parity ZIP `parity_20270102_005800` is a legacy report shape: it does not
+carry the current `duplicate_free` and `source_identity_preserved` flags
+required by the strict verifier. It is not accepted as a prune or unlink
+receipt. The new receipt is emitted by the current prune path and pinned by
+SHA-256 into both the offload manifest and journal archive manifest.
+
+Manifest archive objects use `<manifest_sha256>.json.gz`, gzip level 6.
+Every write is read back, decompressed and rehashed before it is recorded as
+`ARCHIVED_VERIFIED`. The canonical JSON files remain in the hot
+`capture_ingestion` directory; this work does not authorize their deletion
+or change `ManifestStore.read` to fetch from cold storage. Archive-aware
+retrieval and replay/recovery acceptance remain a separate cutover.
+
+A missing current parity receipt, stale Bronze plan, `READY_TO_PRUNE` row,
+partial journal unlink, missing archive member, or mismatched archive digest
+blocks the relevant session and its referenced manifests. The archived
+`8f4a8cde2c0e417b93d80352045c7452` session must have its prune marker
+reconciled and a final `DONE` plan produced before it can pass this gate.
