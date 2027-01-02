@@ -916,6 +916,13 @@ def verify_session_for_offload_prune(
         return {"status": "BLOCKED", "reason": "SESSION_DIRECTORY_IDENTITY_OR_PATH_INVALID"}
     if manifest_root.is_symlink() or not manifest_root.is_dir():
         return {"status": "BLOCKED", "reason": "CAPTURE_MANIFEST_ROOT_MISSING_OR_UNSAFE"}
+    offload_ok, offload_reason = verify_offload_manifest(
+        parquet_root,
+        session_id,
+        require_pruned=False,
+    )
+    if not offload_ok:
+        return {"status": "BLOCKED", "reason": f"OFFLOAD_PARQUET_NOT_VERIFIED:{offload_reason}"}
     sealed, reason = is_session_sealed(session_dir)
     if not sealed:
         return {"status": "BLOCKED", "reason": reason}
