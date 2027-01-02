@@ -279,7 +279,7 @@ def main() -> int:
                 else:
                     journal_archive_manifest_sha256 = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
                     journal_archive_tar_sha256 = archive_sha
-                    journal_archive_manifest_path = str(receipt_path)
+                    journal_archive_manifest_path = str(receipt_path.resolve())
 
         plan.append(
             {
