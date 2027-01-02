@@ -1541,27 +1541,36 @@ def apply_empty_directory_cleanup(
         raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
     if not session_ids:
         raise JournalRecoveryError("EXPLICIT_EMPTY_SESSION_SELECTION_REQUIRED")
-    plan = plan_empty_directory_cleanup(
-        journals_dir,
-        medallion_db=medallion_db,
-        manifest_root=manifest_root,
-    )
-    selected = [row for row in plan["candidates"] if row["session_id"] in session_ids]
-    if len(selected) != len(session_ids) or any(row["action"] != "READY_TO_REMOVE_EMPTY_DIRECTORY" for row in selected):
-        raise JournalRecoveryError("SELECTED_DIRECTORY_NOT_SAFE_TO_REMOVE")
-    removed: list[str] = []
-    for row in selected:
-        session_dir = journals_dir / row["session_id"]
-        if session_dir.is_symlink() or not session_dir.is_dir() or any(session_dir.iterdir()):
-            raise JournalRecoveryError(f"SESSION_DIRECTORY_CHANGED_AFTER_PLAN:{row['session_id']}")
-        session_dir.rmdir()
-        removed.append(row["session_id"])
-    return {
-        "status": "EMPTY_DIRECTORIES_REMOVED",
-        "removed_session_ids": removed,
-        "deleted_file_count": 0,
-        "decision_eligibility_asserted": False,
-    }
+    if medallion_db is None:
+        raise JournalRecoveryError("MEDALLION_DATABASE_REQUIRED_FOR_JOURNAL_CLEANUP")
+
+    # Serialize cleanup with the same owner lock used for database publication.
+    with _medallion_owner_lock_guard(medallion_db):
+        plan = plan_empty_directory_cleanup(
+            journals_dir,
+            medallion_db=medallion_db,
+            manifest_root=manifest_root,
+        )
+        selected = [row for row in plan["candidates"] if row["session_id"] in session_ids]
+        if len(selected) != len(session_ids) or any(
+            row["action"] != "READY_TO_REMOVE_EMPTY_DIRECTORY" for row in selected
+        ):
+            raise JournalRecoveryError("SELECTED_DIRECTORY_NOT_SAFE_TO_REMOVE")
+        root = journals_dir.expanduser()
+        removed: list[str] = []
+        for row in selected:
+            session_dir = _safe_session_child(root, str(row["session_id"]))
+            if any(session_dir.iterdir()):
+                raise JournalRecoveryError(f"SESSION_DIRECTORY_CHANGED_AFTER_PLAN:{row['session_id']}")
+            session_dir.rmdir()
+            removed.append(str(row["session_id"]))
+        return {
+            "status": "EMPTY_DIRECTORIES_REMOVED",
+            "removed_session_ids": removed,
+            "deleted_file_count": 0,
+            "owner_lock_held_during_cleanup": True,
+            "decision_eligibility_asserted": False,
+        }
 
 
 def print_progress(report: dict[str, Any]) -> None:
