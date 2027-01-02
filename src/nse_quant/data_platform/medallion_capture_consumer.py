@@ -2400,14 +2400,6 @@ class MedallionCaptureConsumer:
                             }
                         )
                         continue
-                    if medallion_native_option_chain_silver.native_option_chain_session_normalized(
-                        conn,
-                        capture_session_id=session_id,
-                        parent_job_id=ingestion_job_id,
-                    ):
-                        self._completed_session_ids.add(session_id)
-                        already_completed_count += 1
-                        continue
                     if silver_replays_this_cycle >= max_silver_replays_this_cycle:
                         outcomes.append(
                             {
@@ -2419,32 +2411,78 @@ class MedallionCaptureConsumer:
                         continue
                     silver_replays_this_cycle += 1
                     replay_started = time.perf_counter()
-                    native_silver = self._normalize_native_option_chain_silver(
-                        conn,
-                        capture_session_id=session_id,
-                        parent_job_id=ingestion_job_id,
-                    )
-                    replay_status = (
-                        "SILVER_REPLAYED" if native_silver.get("status") != "FAILED" else "SILVER_RETRY_PENDING"
-                    )
+                    try:
+                        core_silver = self._normalize_core_capture_silver(
+                            conn,
+                            session_dir=session_dir,
+                            session_id=session_id,
+                            parent_job_id=ingestion_job_id,
+                            cycle_token=cycle_token,
+                        )
+                        if core_silver.get("status") == "FAILED":
+                            raise CaptureFailure("CORE_SILVER_REPLAY_FAILED")
+                        native_already_normalized = (
+                            medallion_native_option_chain_silver.native_option_chain_session_normalized(
+                                conn,
+                                capture_session_id=session_id,
+                                parent_job_id=ingestion_job_id,
+                            )
+                        )
+                        native_silver = (
+                            {"status": "ALREADY_NORMALIZED"}
+                            if native_already_normalized
+                            else self._normalize_native_option_chain_silver(
+                                conn,
+                                capture_session_id=session_id,
+                                parent_job_id=ingestion_job_id,
+                            )
+                        )
+                        if native_silver.get("status") == "FAILED":
+                            raise CaptureFailure("NATIVE_OPTION_CHAIN_SILVER_REPLAY_FAILED")
+                    except Exception as exc:
+                        logger.error(
+                            "Capture session Silver replay failed session=%s error=%s: %s",
+                            session_id,
+                            type(exc).__name__,
+                            str(exc)[:240],
+                        )
+                        _emit_consumer_event(
+                            "CAPTURE_SESSION_SILVER_REPLAY_FAILED",
+                            session_id=session_id,
+                            parent_job_id=ingestion_job_id,
+                            error_type=type(exc).__name__,
+                            reason=str(exc)[:512],
+                            decision_eligibility_asserted=False,
+                        )
+                        outcomes.append(
+                            {
+                                "status": "SILVER_RETRY_PENDING",
+                                "session_id": session_id,
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
+                        continue
                     _emit_consumer_event(
                         "CAPTURE_SESSION_SILVER_REPLAYED",
                         session_id=session_id,
                         parent_job_id=ingestion_job_id,
-                        status=replay_status,
-                        silver_status=native_silver.get("status"),
+                        status="SILVER_REPLAYED",
+                        core_silver_status=core_silver.get("status"),
+                        native_silver_status=native_silver.get("status"),
                         duration_ms=round((time.perf_counter() - replay_started) * 1000, 2),
                     )
                     outcomes.append(
                         {
-                            "status": replay_status,
+                            "status": "SILVER_REPLAYED",
                             "session_id": session_id,
+                            "core_silver": core_silver,
                             "native_option_chain_silver": native_silver,
                             "decision_eligibility_asserted": False,
                         }
                     )
-                    if native_silver.get("status") != "FAILED":
-                        self._completed_session_ids.add(session_id)
+                    self._completed_session_ids.add(session_id)
                     continue
 
                 if (
