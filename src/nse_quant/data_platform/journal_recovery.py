@@ -1569,6 +1569,16 @@ def main(argv: list[str] | None = None) -> int:
     reconcile_parser.add_argument("--all", action="store_true")
     reconcile_parser.add_argument("--allow-interrupted-recovery", action="store_true")
 
+    rehydrate_parser = sub.add_parser(
+        "rehydrate",
+        parents=[common],
+        help="Verify a cold journal archive and restore missing segment/seal files",
+    )
+    rehydrate_parser.add_argument("--session", required=True)
+    rehydrate_parser.add_argument("--archive-root", type=Path, default=None)
+    rehydrate_parser.add_argument("--apply", action="store_true")
+    rehydrate_parser.add_argument("--owner-stopped", action="store_true")
+
     recover_parser = sub.add_parser("recover", parents=[common], help="Plan/apply safe FAILED-to-INTERRUPTED recovery")
     recover_parser.add_argument("--session", action="append", required=True)
     recover_parser.add_argument("--apply", action="store_true")
@@ -1718,6 +1728,29 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{row.get('session_id','-')}: {row.get('status','UNKNOWN')}")
             print(f"Report written: {report_path}")
             return 0 if report["summary"]["blocked"] == 0 else 2
+
+        if args.command == "rehydrate":
+            archive_root = args.archive_root or (args.medallion_db.parent / "archive" / "journals")
+            result = rehydrate_archived_segments(
+                args.journals_dir / args.session,
+                archive_root=archive_root,
+                manifest_root=args.manifest_root,
+                apply=args.apply,
+                owner_stopped=args.owner_stopped,
+            )
+            report_path = _write_report(
+                result,
+                args.report or Path("reports/medallion/journal-recovery/rehydrate.json"),
+            )
+            print(f"{result['session_id']}: {result['status']}")
+            if result.get("restored_file_count") is not None:
+                print(f"  restored files: {result['restored_file_count']}")
+            print(f"Report written: {report_path}")
+            return 0 if result["status"] in {
+                "ALREADY_PRESENT_VERIFIED",
+                "DRY_RUN_READY_TO_REHYDRATE",
+                "REHYDRATED_FROM_VERIFIED_ARCHIVE",
+            } else 2
 
         if args.command == "recover":
             if not args.apply:
