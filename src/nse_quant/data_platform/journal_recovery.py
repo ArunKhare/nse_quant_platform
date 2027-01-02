@@ -50,6 +50,11 @@ _AUDIT_TRANSITIONS = {
 }
 _METADATA_LIMIT = 1_048_576
 _REPORT_VERSION = "journal-recovery-report@1"
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_MAX_ARCHIVE_MEMBERS = 8192
+_MAX_SEGMENT_BYTES = 8_388_608
+_MAX_SEAL_BYTES = 1_048_576
+_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 1_073_741_824
 
 
 class JournalRecoveryError(RuntimeError):
@@ -143,7 +148,7 @@ def _canonical_json(value: object) -> bytes:
 
 
 def _safe_session_directory(path: Path) -> bool:
-    return path.is_dir() and not _has_symlink_component(path) and path.name not in {"", ".", ".."}
+    return path.is_dir() and not _has_symlink_component(path) and _SESSION_ID_RE.fullmatch(path.name) is not None
 
 
 def _file_inventory_fingerprint(
@@ -551,7 +556,7 @@ def assess_session(
             action = "READY_FOR_INGESTION"
         elif final_status in {"FAILED", "CLOSED"} and audit_state in {"FAILED", "CANCELLED", "SUCCEEDED"}:
             action = "RECOVERABLE_TO_INTERRUPTED"
-        elif final_status in {"FAILED", "CLOSED"} and audit_state in _NONTERMINAL_AUDIT_STATES:
+        elif final_status in {"FAILED", "CLOSED", "INTERRUPTED"} and audit_state in _NONTERMINAL_AUDIT_STATES:
             action = "RECOVERABLE_WITH_STALE_AUDIT_TERMINALIZATION" if audit_stale else "WAIT_FOR_CAPTURE_AUDIT_TO_STOP"
         else:
             action = "BLOCKED_CAPTURE_AUDIT_STATE"
@@ -757,17 +762,27 @@ def rehydrate_archived_segments(
 
         with tarfile.open(archive_path, mode="r:gz") as archive:
             archive_members = archive.getmembers()
+            if len(archive_members) > _MAX_ARCHIVE_MEMBERS:
+                raise JournalRecoveryError("JOURNAL_ARCHIVE_MEMBER_COUNT_LIMIT")
             archive_names: set[str] = set()
+            total_uncompressed_bytes = 0
             for member in archive_members:
                 name = member.name
+                member_limit = _MAX_SEAL_BYTES if name.endswith(".seal.json") else _MAX_SEGMENT_BYTES
                 if (
                     not member.isfile()
                     or Path(name).name != name
-                    or name.startswith(("/", "\\\\"))
+                    or name.startswith(("/", "\\"))
                     or _ARCHIVED_SEGMENT_RE.fullmatch(name) is None
                     or name in archive_names
+                    or type(member.size) is not int
+                    or member.size < 0
+                    or member.size > member_limit
                 ):
-                    raise JournalRecoveryError("JOURNAL_ARCHIVE_CONTAINS_UNSAFE_MEMBER")
+                    raise JournalRecoveryError("JOURNAL_ARCHIVE_CONTAINS_UNSAFE_OR_OVERSIZE_MEMBER")
+                total_uncompressed_bytes += member.size
+                if total_uncompressed_bytes > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                    raise JournalRecoveryError("JOURNAL_ARCHIVE_UNCOMPRESSED_SIZE_LIMIT")
                 archive_names.add(name)
                 source = archive.extractfile(member)
                 if source is None:
