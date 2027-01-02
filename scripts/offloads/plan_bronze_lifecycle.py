@@ -55,10 +55,14 @@ def _archive_parity_evidence_valid(manifest: dict[str, object], session_id: str)
     ):
         return False
     file_count = manifest.get("file_count")
+    segment_count = manifest.get("segment_count")
+    seal_count = manifest.get("seal_count")
     deleted_count = manifest.get("deleted_file_count")
     if (
         manifest.get("originals_deleted") is not True
         or type(file_count) is not int or file_count <= 0
+        or type(segment_count) is not int or type(seal_count) is not int
+        or segment_count + seal_count != file_count
         or type(deleted_count) is not int or deleted_count != file_count
     ):
         return False
