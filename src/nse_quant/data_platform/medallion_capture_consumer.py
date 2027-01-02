@@ -60,6 +60,7 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, Bronze
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.json_codec import (
+    loads_strict_object,
     sha256_file,
     sha256_hex,
 )
@@ -791,8 +792,8 @@ class MedallionCaptureConsumer:
         if manifest_path.is_symlink() or not manifest_path.is_file():
             return False, "MISSING_ARCHIVE_MANIFEST"
         try:
-            archive_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            archive_manifest = loads_strict_object(manifest_path.read_bytes())
+        except (OSError, ValueError):
             return False, "INVALID_ARCHIVE_MANIFEST"
         if not isinstance(archive_manifest, dict) or archive_manifest.get("capture_session_id") != session_id:
             return False, "INVALID_ARCHIVE_MANIFEST"
@@ -875,15 +876,30 @@ class MedallionCaptureConsumer:
                 'SELECT COUNT(*) FROM "bronze"."event_variants" WHERE capture_session_id = ?',
                 [session_id],
             ).fetchone()
+            if remaining_bronze is None or int(remaining_bronze[0] or 0) != 0:
+                return _memoize((False, "BRONZE_ROWS_REMAIN"))
+            # Historical-only stores need not have a tick observations table.
+            start_path = session_dir / "session_start.json"
+            if start_path.is_symlink():
+                return _memoize((False, "INVALID_SESSION_START"))
+            if start_path.is_file():
+                from nse_quant.data_platform.bronze_parity import check_candle_parity
+
+                start = loads_strict_object(start_path.read_bytes())
+                if not isinstance(start, dict) or start.get("capture_session_id") != session_id:
+                    return _memoize((False, "INVALID_SESSION_START"))
+                if start.get("source") == "kite_rest_historical":
+                    report = check_candle_parity(conn, session_id, medallion_root / "bronze_parquet")
+                    if report["compaction_safe"] is not True:
+                        return _memoize((False, "CANDLE_PARITY_FAILED"))
+                    return _memoize((True, "PRUNED_AND_ARCHIVED"))
             silver_rows = conn.execute(
                 'SELECT COUNT(*) FROM "silver"."market_observations" WHERE capture_session_id = ?',
                 [session_id],
             ).fetchone()
-        except duckdb.Error:
+        except (OSError, ValueError, duckdb.Error):
             return _memoize((False, "MEDALLION_TABLES_UNAVAILABLE"))
-        if remaining_bronze is None or int(remaining_bronze[0] or 0) != 0:
-            verdict = (False, "BRONZE_ROWS_REMAIN")
-        elif silver_rows is None or int(silver_rows[0] or 0) <= 0:
+        if silver_rows is None or int(silver_rows[0] or 0) <= 0:
             verdict = (False, "SILVER_ROWS_MISSING")
         else:
             verdict = (True, "PRUNED_AND_ARCHIVED")
@@ -1989,20 +2005,26 @@ class MedallionCaptureConsumer:
                             segments=len(segments),
                         )
                     else:
+
+                        def trusted_receipt(
+                            segment: VerifiedSegment,
+                            session_id: str = session_id,
+                            rows: dict[str, list[tuple[Any, ...]]] | None = preloaded_session_rows,
+                        ) -> bool:
+                            return (
+                                self._committed_segment_receipt(
+                                    conn,
+                                    session_id=session_id,
+                                    segment=segment,
+                                    preloaded_session_rows=rows,
+                                    cycle_token=cycle_token,
+                                )
+                                is not None
+                            )
+
                         segments = verify_sealed_session(
                             session_dir,
-                            trusted_segment_receipt=(
-                                lambda segment, session_id=session_id, rows=preloaded_session_rows: (
-                                    self._committed_segment_receipt(
-                                        conn,
-                                        session_id=session_id,
-                                        segment=segment,
-                                        preloaded_session_rows=rows,
-                                        cycle_token=cycle_token,
-                                    )
-                                    is not None
-                                )
-                            ),
+                            trusted_segment_receipt=trusted_receipt,
                             acknowledgement_manifest_root=manifests.root,
                             include_parsed_events=True,
                         )
@@ -2273,7 +2295,7 @@ class MedallionCaptureConsumer:
                         )
                         for timeframe, policy in timeframe_policies.items()
                     }
-                    result = evaluate_medallion_multi_timeframe_warmup(
+                    mtf_result = evaluate_medallion_multi_timeframe_warmup(
                         conn,
                         symbol=instrument.symbol,
                         instrument_token=instrument.instrument_token,
@@ -2292,7 +2314,7 @@ class MedallionCaptureConsumer:
                             "checkpoint_persistence": item.checkpoint_persistence,
                             "decision_eligible": False,
                         }
-                        for timeframe, item in result.timeframes.items()
+                        for timeframe, item in mtf_result.timeframes.items()
                     }
                 instrument_outcome["families"] = family_results
                 logger.debug("Evaluated warmup instrument=%s families=%s", instrument.symbol, list(family_results))
@@ -5673,7 +5695,7 @@ def configured_consumer(
     )
     if settings.evidence_policy.enabled and len(active_strategy_ids) > 1:
         raise ValueError("Evidence policy snapshot requires one active strategy, matching paper-loop selection")
-    evidence_policy = None
+    evidence_policy: dict[str, object] | None = None
     if settings.evidence_policy.enabled and active_strategy_ids:
         strategy_id = active_strategy_ids[0]
         evidence_policy = {

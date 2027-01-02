@@ -1,0 +1,15 @@
+# Optional: pass --policy scripts/offloads/lifecycle.example.toml.
+# This is not part of the store owner's settings. No switches bypass integrity checks.
+max_sessions = 10
+max_runtime_minutes = 180
+chunk_rows = 250000
+checkpoint_every_chunks = 4
+max_chunks = 0                 # per session, 0 = no cap
+minimum_archive_age_days = 7
+minimum_free_gib = 40          # additional headroom beyond new copies
+memory_limit_gib = 8           # DuckDB buffer manager, not a hard process RSS limit
+plan_ttl_hours = 24
+threads = 4
+compare_workers = 2           # independent SELECT cursors, one shared DuckDB thread/memory budget
+window_rows = 100000          # bound on sequence values per exact comparison task
+hash_workers = 4              # journal/seal verification; never runs SQL or deletes files

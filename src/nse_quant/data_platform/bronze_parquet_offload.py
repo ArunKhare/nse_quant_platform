@@ -5,6 +5,7 @@ import re
 import shutil
 import tarfile
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,6 +109,7 @@ def delete_session_rows_by_sequence_chunks(
     require_manifest_verified: bool = True,
     manifest_verified: bool = False,
     dry_run: bool = False,
+    before_chunk: Callable[[], None] | None = None,
 ) -> PruneStats:
     """Delete offloaded rows for one session in bounded ingest_sequence windows."""
     if chunk_rows <= 0:
@@ -156,6 +158,8 @@ def delete_session_rows_by_sequence_chunks(
         slice_max = int(bounds[2])
 
         if not dry_run:
+            if before_chunk is not None:
+                before_chunk()
             conn.execute("BEGIN TRANSACTION")
             try:
                 deleted_row = conn.execute(
@@ -579,6 +583,10 @@ def archive_session_journals(
     parquet_root: Path,
     conn: duckdb.DuckDBPyConnection,
     delete_originals: bool = False,
+    approved_archive_sha256: str | None = None,
+    approved_manifest_sha256: str | None = None,
+    approved_members: dict[str, str] | None = None,
+    before_unlink: Callable[[], None] | None = None,
 ) -> ArchiveStats:
     """Atomically archive verified segment/seal journals and optionally unlink originals."""
     src_resolved = session_dir.resolve()
@@ -612,9 +620,14 @@ def archive_session_journals(
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="DUCKDB_NOT_FULLY_PRUNED")
 
     if delete_originals:
-        from nse_quant.data_platform.bronze_parity import check_session_parity
+        from nse_quant.data_platform.bronze_parity import check_candle_parity, check_session_parity
 
-        if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
+        start = loads((session_dir / "session_start.json").read_bytes()) if approved_members is not None else {}
+        if start.get("source") == "kite_rest_historical":
+            parity = check_candle_parity(conn, session_id, parquet_root)
+        else:
+            parity = check_session_parity(conn, session_id, parquet_root)
+        if parity["compaction_safe"] is not True:
             return ArchiveStats(session_id=session_id, status="SKIPPED", reason="UNSAFE_COMPACTION")
 
     if session_dir.is_symlink() or not session_dir.is_dir():
@@ -660,6 +673,21 @@ def archive_session_journals(
         )
 
     existing_ok, _ = _verify_archive_against_manifest(archive_path, manifest_path, expected_names)
+
+    if any(p is not None for p in (approved_archive_sha256, approved_manifest_sha256, approved_members, before_unlink)):
+        if (
+            not delete_originals
+            or not existing_ok
+            or not approved_members
+            or sha256_file(archive_path) != approved_archive_sha256
+            or sha256_file(manifest_path) != approved_manifest_sha256
+            or set(approved_members) != expected_names
+            or source_names != expected_names
+        ):
+            raise ValueError("APPROVED_ARCHIVE_CHANGED")
+        # Finish all comparisons before unlinking even the first file.
+        if any(sha256_file(p) != approved_members[p.name] for p in files):
+            raise ValueError("APPROVED_ORIGINAL_CHANGED")
 
     if not existing_ok:
         if not files or (manifest_names is not None and source_names != manifest_names):
@@ -721,12 +749,27 @@ def archive_session_journals(
     deleted_count = 0
     failed_unlinks: list[str] = []
     if delete_originals:
+        if approved_members is not None and (
+            manifest_payload.get("capture_session_id") != session_id
+            or manifest_payload.get("originals_deleted") is not False
+            or type(manifest_payload.get("deleted_file_count")) is not int
+            or manifest_payload.get("deleted_file_count") != 0
+            or manifest_payload.get("archive_sha256") != approved_archive_sha256
+            or sha256_file(manifest_path) != approved_manifest_sha256
+        ):
+            raise ValueError("APPROVED_METADATA_CHANGED")
+        if before_unlink is not None:
+            before_unlink()
         for p in files:
+            if approved_members is not None and (p.is_symlink() or sha256_file(p) != approved_members[p.name]):
+                raise RuntimeError("ORIGINAL_CHANGED_DURING_UNLINK")
             try:
                 p.unlink()
                 deleted_count += 1
             except OSError:
                 failed_unlinks.append(p.name)
+                if approved_members is not None:
+                    break
 
         manifest_payload["originals_deleted"] = len(failed_unlinks) == 0 and deleted_count == len(files)
         deleted_file_count = manifest_payload.get("deleted_file_count", 0)

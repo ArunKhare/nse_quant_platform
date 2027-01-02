@@ -1,5 +1,10 @@
 # Bronze lifecycle planner
 
+This remains a compatibility report, not an approval or execution command.
+For current end-to-end operations use the [Bronze lifecycle runbook](BRONZE_LIFECYCLE.md).
+The new runner can read legacy `READY_TO_PRUNE` IDs and counts for verification
+only. A legacy plan can never authorize cleanup.
+
 Run against an offline store or isolated snapshot with corresponding Parquet,
 journals and archive roots. Do not open the owner’s live DuckDB during capture.
 The planner reads the store and writes a plan, never prunes rows or unlinks files.
