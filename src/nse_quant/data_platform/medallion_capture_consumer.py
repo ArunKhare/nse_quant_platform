@@ -1041,7 +1041,8 @@ class MedallionCaptureConsumer:
         if (
             offload_pruned_at.tzinfo is None
             or offload_pruned_at != pruned_at
-            or verified_at > offload_pruned_at
+            or verified_at < offload_pruned_at
+            or verified_at > unlinked_at
         ):
             return _memoize((False, "OFFLOAD_PRUNE_EVIDENCE_CLOCK_MISMATCH"))
 
