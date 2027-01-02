@@ -1344,8 +1344,14 @@ def main(argv: list[str] | None = None) -> int:
                 row for row in report["sessions"]
                 if row.get("action") != "READY_FOR_INGESTION"
             ]
+            filtered_counts: dict[str, int] = {}
+            for row in failures:
+                action = str(row.get("action", "UNKNOWN"))
+                filtered_counts[action] = filtered_counts.get(action, 0) + 1
             filtered = {
                 **report,
+                "session_count": len(failures),
+                "action_counts": filtered_counts,
                 "filtered_view": "NOT_READY_FOR_INGESTION",
                 "failed_or_blocked_count": len(failures),
                 "sessions": failures,
