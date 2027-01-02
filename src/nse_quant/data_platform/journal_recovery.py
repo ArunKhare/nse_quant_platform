@@ -727,13 +727,10 @@ def rehydrate_archived_segments(
     audit_path = session_dir / "audit.duckdb"
     if audit_path.is_symlink() or not audit_path.is_file():
         raise JournalRecoveryError("SESSION_CAPTURE_AUDIT_MISSING_OR_UNSAFE")
-    source_ack_hashes = {
-        path.name: _sha256_path(path)
-        for path in sorted(session_dir.glob("ack-*.json"))
-        if path.is_file() and not path.is_symlink()
-    }
-    if len(source_ack_hashes) == 0:
-        raise JournalRecoveryError("SESSION_ACKNOWLEDGEMENTS_MISSING")
+    ack_paths = sorted(session_dir.glob("ack-*.json"))
+    if not ack_paths or any(path.is_symlink() or not path.is_file() for path in ack_paths):
+        raise JournalRecoveryError("SESSION_ACKNOWLEDGEMENTS_MISSING_OR_UNSAFE")
+    source_ack_hashes = {path.name: _sha256_path(path) for path in ack_paths}
 
     archive_dir = archive_root.expanduser() / session_id
     archive_manifest_path = archive_dir / "archive_manifest.json"
@@ -746,14 +743,15 @@ def rehydrate_archived_segments(
     if archive_manifest.get("capture_session_id") != session_id:
         raise JournalRecoveryError("JOURNAL_ARCHIVE_SESSION_ID_MISMATCH")
     archive_manifest_sha = archive_manifest.get("manifest_sha256")
-    if archive_manifest_sha is not None:
-        unsigned_archive_manifest = dict(archive_manifest)
-        unsigned_archive_manifest.pop("manifest_sha256", None)
-        actual_archive_manifest_sha = sha256_hex(
-            dumps_pretty(unsigned_archive_manifest, sort_keys=True, indent=2).encode("utf-8")
-        )
-        if not isinstance(archive_manifest_sha, str) or actual_archive_manifest_sha != archive_manifest_sha:
-            raise JournalRecoveryError("JOURNAL_ARCHIVE_MANIFEST_HASH_MISMATCH")
+    if not isinstance(archive_manifest_sha, str) or len(archive_manifest_sha) != 64:
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_MANIFEST_HASH_MISSING_OR_INVALID")
+    unsigned_archive_manifest = dict(archive_manifest)
+    unsigned_archive_manifest.pop("manifest_sha256", None)
+    actual_archive_manifest_sha = sha256_hex(
+        dumps_pretty(unsigned_archive_manifest, sort_keys=True, indent=2).encode("utf-8")
+    )
+    if actual_archive_manifest_sha != archive_manifest_sha:
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_MANIFEST_HASH_MISMATCH")
     if (
         archive_path.is_symlink()
         or not archive_path.is_file()
@@ -890,6 +888,15 @@ def rehydrate_archived_segments(
 
         if sha256_hex((session_dir / "session_final.json").read_bytes()) != original_final_sha:
             raise JournalRecoveryError("SESSION_FINAL_CHANGED_DURING_REHYDRATION")
+        deleted_file_count = archive_manifest.get("deleted_file_count")
+        originals_deleted = archive_manifest.get("originals_deleted")
+        if type(deleted_file_count) is not int or not 0 <= deleted_file_count <= len(members):
+            raise JournalRecoveryError("JOURNAL_ARCHIVE_DELETED_FILE_COUNT_INVALID")
+        if type(originals_deleted) is not bool or originals_deleted != (deleted_file_count == len(members)):
+            raise JournalRecoveryError("JOURNAL_ARCHIVE_DELETION_RECEIPT_INCONSISTENT")
+        if len(missing) != deleted_file_count:
+            raise JournalRecoveryError("JOURNAL_ARCHIVE_MISSING_FILE_COUNT_MISMATCH")
+
         if not missing:
             return {
                 "status": "ALREADY_PRESENT_VERIFIED",
@@ -1678,8 +1685,13 @@ def main(argv: list[str] | None = None) -> int:
                 row for row in report["sessions"]
                 if (
                     row.get("action") != "READY_FOR_INGESTION"
-                    or not isinstance(row.get("medallion"), dict)
-                    or row["medallion"].get("status") != "INGESTED_AND_RECONCILED"
+                    or (
+                        args.deep
+                        and (
+                            not isinstance(row.get("medallion"), dict)
+                            or row["medallion"].get("status") != "INGESTED_AND_RECONCILED"
+                        )
+                    )
                 )
             ]
             filtered_counts: dict[str, int] = {}
