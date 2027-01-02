@@ -403,37 +403,10 @@ def offload_closed_session(
         _set_manifest_sha256(manifest_payload)
         _atomic_write_json(manifest_path, manifest_payload)
 
-        pruned = False
-        if delete_from_duckdb:
-            from nse_quant.data_platform.bronze_parity import check_session_parity
-
-            if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
-                raise RuntimeError("Blocked unsafe compaction")
-            ensure_event_variants_union_view(conn, parquet_root=parquet_root, cutover_session=session_id)
-            prune_stats = delete_session_rows_by_sequence_chunks(
-                conn,
-                session_id=session_id,
-                table_name="bronze.event_variants",
-                chunk_rows=prune_chunk_rows,
-                checkpoint_every_chunks=checkpoint_every_chunks,
-                require_manifest_verified=True,
-                manifest_verified=manifest_path.exists(),
-            )
-            remaining = conn.execute(
-                "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id = ?",
-                [session_id],
-            ).fetchone()
-            pruned = remaining is not None and int(remaining[0] or 0) == 0
-            manifest_payload["duckdb_pruned"] = pruned
-            manifest_payload["pruned_rows"] = prune_stats.rows_deleted
-            manifest_payload["prune_chunks"] = prune_stats.chunks_executed
-            _set_manifest_sha256(manifest_payload)
-            _atomic_write_json(manifest_path, manifest_payload)
-
         return OffloadResult(
             session_id=session_id,
-            status="OFFLOADED" if pruned else "VERIFIED_STAGED",
-            reason="PRUNED_AND_CHECKPOINTED" if pruned else "PARQUET_VERIFIED_NO_DELETE",
+            status="VERIFIED_STAGED",
+            reason="PARQUET_VERIFIED_NO_DELETE",
             manifest_path=manifest_path,
             row_count=row_count,
         )
