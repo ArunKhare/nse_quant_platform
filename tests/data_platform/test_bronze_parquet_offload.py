@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
 import pytest
 
+from nse_quant.data_platform.bronze_parity import check_session_parity
 from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     offload_closed_session,
@@ -222,8 +224,17 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
     conn = _make_duckdb_with_bronze(tmp_path)
     session_id = "sess_closed"
     session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    parity_report = check_session_parity(conn, session_id, parquet_root)
+    assert parity_report["compaction_safe"] is True
+    parity_verified_at_utc = datetime.now(UTC).isoformat()
     conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
-    assert update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
+    assert update_offload_prune_status(
+        conn,
+        session_id=session_id,
+        parquet_root=parquet_root,
+        parity_report=parity_report,
+        parity_verified_at_utc=parity_verified_at_utc,
+    )
     archive_root = tmp_path / "archive" / "journals"
 
     archived = archive_session_journals(
@@ -289,7 +300,7 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
         assert len(archive.getmembers()) == 2
 
 
-def test_legacy_deleted_archive_backfill_does_not_rewrite_historical_unlink_time(tmp_path: Path) -> None:
+def test_legacy_deleted_archive_without_pre_prune_receipt_stays_blocked(tmp_path: Path) -> None:
     conn = _make_duckdb_with_bronze(tmp_path)
     session_id = "sess_closed"
     session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
@@ -324,10 +335,11 @@ def test_legacy_deleted_archive_backfill_does_not_rewrite_historical_unlink_time
         delete_originals=True,
     )
 
-    assert verified.status == "VERIFIED_EXISTING"
+    assert verified.status == "SKIPPED"
+    assert verified.reason == "MISSING_PRE_PRUNE_PARITY_RECEIPT"
     updated = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert updated["last_unlink_at_utc"] == "2027-01-01T00:00:00+00:00"
-    assert updated["parity_evidence"]["verified_at_utc"] > updated["last_unlink_at_utc"]
+    assert "parity_evidence" not in updated
     assert updated["originals_deleted"] is True
 
 def test_archive_rejects_partial_prune_and_overlapping_paths(tmp_path: Path) -> None:
