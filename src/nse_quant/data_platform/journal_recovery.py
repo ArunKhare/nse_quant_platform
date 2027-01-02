@@ -1659,7 +1659,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             failures = [
                 row for row in report["sessions"]
-                if row.get("action") != "READY_FOR_INGESTION"
+                if (
+                    row.get("action") != "READY_FOR_INGESTION"
+                    or not isinstance(row.get("medallion"), dict)
+                    or row["medallion"].get("status") != "INGESTED_AND_RECONCILED"
+                )
             ]
             filtered_counts: dict[str, int] = {}
             for row in failures:
