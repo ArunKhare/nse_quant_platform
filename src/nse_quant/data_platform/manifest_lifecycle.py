@@ -7,8 +7,11 @@ canonical manifests: ManifestStore readers still resolve them from the hot root.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import os
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -533,6 +536,40 @@ def _validate_session(
     }
 
 
+def _archive_compressed_manifest(archive_root: Path, identity: str, raw: bytes) -> tuple[Path, str, int, float]:
+    if hashlib.sha256(raw).hexdigest() != identity:
+        raise ValueError("SOURCE_CONTENT_ADDRESS_MISMATCH")
+    archive_root.mkdir(parents=True, exist_ok=True)
+    target = archive_root / f"{identity}.json.gz"
+    if _has_symlink_component(target):
+        raise ValueError("ARCHIVE_TARGET_IS_SYMLINK")
+    compressed = gzip.compress(raw, compresslevel=6, mtime=0)
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".manifest-", dir=archive_root)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(compressed)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            pass
+    finally:
+        temporary.unlink(missing_ok=True)
+    if _has_symlink_component(target) or not target.is_file():
+        raise ValueError("ARCHIVE_TARGET_MISSING_OR_UNSAFE")
+    stored = target.read_bytes()
+    try:
+        restored = gzip.decompress(stored)
+    except (OSError, EOFError) as exc:
+        raise ValueError("ARCHIVE_GZIP_READBACK_FAILED") from exc
+    if restored != raw or hashlib.sha256(restored).hexdigest() != identity:
+        raise ValueError("ARCHIVE_READBACK_MISMATCH")
+    archive_digest = hashlib.sha256(stored).hexdigest()
+    compression_ratio = (len(raw) / len(stored)) if stored else 0.0
+    return target, archive_digest, len(stored), round(compression_ratio, 4)
+
 def plan_manifest_lifecycle(
     *,
     db_path: Path,
@@ -718,7 +755,6 @@ def plan_manifest_lifecycle(
     archived_count = 0
     archive_errors: list[str] = []
     if archive_verified and resolved_archive_root is not None:
-        archive_store = ManifestStore(resolved_archive_root)
         for item in manifest_items:
             if item["action"] != "READY_TO_ARCHIVE":
                 continue
@@ -728,16 +764,15 @@ def plan_manifest_lifecycle(
                 raw = source_path.read_bytes()
                 if hashlib.sha256(raw).hexdigest() != identity:
                     raise ValueError("SOURCE_CHANGED_AFTER_PLAN")
-                archived_target = resolved_archive_root / f"{identity}.json"
-                if archived_target.is_symlink():
-                    raise ValueError("ARCHIVE_TARGET_IS_SYMLINK")
-                archived_path = archive_store.put(raw)
-                if archived_path.is_symlink():
-                    raise ValueError("ARCHIVE_TARGET_IS_SYMLINK")
-                verified = archive_store.read(identity)
-                if verified != raw or hashlib.sha256(verified).hexdigest() != identity:
-                    raise ValueError("ARCHIVE_READBACK_MISMATCH")
+                archived_path, archive_sha256, archive_bytes, ratio = _archive_compressed_manifest(
+                    resolved_archive_root, identity, raw
+                )
                 item["archive_path"] = str(archived_path)
+                item["archive_format"] = "gzip"
+                item["archive_sha256"] = archive_sha256
+                item["archive_bytes"] = archive_bytes
+                item["compression_ratio"] = ratio
+                item["source_bytes"] = len(raw)
                 item["action"] = "ARCHIVED_VERIFIED"
                 item["reason_codes"] = []
                 archived_count += 1
@@ -758,7 +793,11 @@ def plan_manifest_lifecycle(
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "database_path": str(db_path.resolve()),
         "manifest_root": str(resolved_manifest_root),
-        "parity_report_root": str(resolved_parity_root),
+        "parity_report_root": str(resolved_parity_root) if resolved_parity_root is not None else None,
+        "bronze_lifecycle_plan": bronze_snapshot["path"] if bronze_snapshot is not None else None,
+        "bronze_lifecycle_plan_sha256": bronze_snapshot["sha256"] if bronze_snapshot is not None else None,
+        "bronze_lifecycle_plan_generated_at_utc": bronze_snapshot["generated_at_utc"] if bronze_snapshot is not None else None,
+        "journal_archive_root": str(journal_archive_root.resolve()) if journal_archive_root is not None else None,
         "archive_root": str(resolved_archive_root) if resolved_archive_root is not None else None,
         "archive_requested": archive_verified,
         "local_pruning_authorized": False,
