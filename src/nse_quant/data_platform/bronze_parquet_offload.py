@@ -877,6 +877,7 @@ def archive_session_journals(
             "compression_ratio": round(original_bytes / archive_bytes, 2) if archive_bytes else None,
             "originals_deleted": False,
             "deleted_file_count": 0,
+            "bronze_pruned_at_utc": offload_payload.get("pruned_at_utc"),
         }
         _atomic_write_json(manifest_path, manifest_payload)
 
@@ -901,6 +902,7 @@ def archive_session_journals(
             return ArchiveStats(session_id=session_id, status="SKIPPED", reason="PARITY_EVIDENCE_UNAVAILABLE")
         manifest_payload["parity_evidence"] = parity_evidence
         manifest_payload["parity_evidence_sha256"] = parity_evidence_sha256
+        manifest_payload["bronze_pruned_at_utc"] = offload_payload.get("pruned_at_utc")
         for p in files:
             try:
                 p.unlink()
