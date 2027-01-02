@@ -323,3 +323,35 @@ plan_manifest_lifecycle.py for inventory and evidence-gated archive candidates.
 The default run is read-only. Explicit `--archive-eligible` creates and verifies
 byte-for-byte cold copies; canonical source files are retained and local pruning
 is not implemented or authorized.
+
+
+## Capture manifest lifecycle hand-off
+
+After Bronze pruning and journal offload have completed, write a fresh final
+Bronze lifecycle plan and then use the capture-manifest adapter. It consumes
+`data/medallion/lifecycle_plans/bronze_lifecycle_plan_*.json` and the
+`data/medallion/archive/journals/<session_id>/archive_manifest.json`
+receipts. It avoids a second Bronze/Silver parity scan and does not re-read the
+journal TAR files.
+
+~~~powershell
+uv run python scripts/offloads/plan_bronze_lifecycle.py --db-path data/medallion/medallion.duckdb --journals-dir data/medallion/bronze/journals --parquet-root data/medallion/bronze_parquet --archive-root data/medallion/archive/journals
+uv run python scripts/offloads/plan_capture_manifest_lifecycle.py
+~~~
+
+After reviewing the plan, archive eligible capture-ingestion manifests with
+gzip and verified decompression/readback:
+
+~~~powershell
+uv run python scripts/offloads/plan_capture_manifest_lifecycle.py --archive-eligible
+~~~
+
+The canonical source path is
+`data/medallion/manifests/capture_ingestion`; compressed objects are written
+to `data/medallion/archive/manifests/capture_ingestion`. Canonical manifests
+are retained. The adapter requires the versioned Bronze lifecycle contract,
+completed journal unlink, exact archive/parity receipt and the manifest
+audit/reference graph. It does not authorize hot-manifest deletion or change
+archive retrieval semantics. See
+[MANIFEST_LIFECYCLE.md](MANIFEST_LIFECYCLE.md) for the evidence contract and
+failure gates.
