@@ -56,6 +56,7 @@ _MAX_ARCHIVE_MEMBERS = 8192
 _MAX_SEGMENT_BYTES = 8_388_608
 _MAX_SEAL_BYTES = 1_048_576
 _MAX_ARCHIVE_UNCOMPRESSED_BYTES = 1_073_741_824
+_MAX_ARCHIVE_BYTES = 1_073_741_824
 
 
 class JournalRecoveryError(RuntimeError):
@@ -507,6 +508,13 @@ def assess_session(
     if final_status not in {"CLOSED", "INTERRUPTED", "FAILED"}:
         issues.append("SESSION_NOT_FINALIZED_OR_UNSUPPORTED_STATUS")
 
+    manifest_root_ready = (
+        manifest_root is not None
+        and not _has_symlink_component(manifest_root)
+        and manifest_root.is_dir()
+    )
+    if not manifest_root_ready:
+        issues.append("ACKNOWLEDGEMENT_MANIFEST_ROOT_MISSING_OR_UNSAFE")
     try:
         health: CaptureHealth | None = inspect_capture(session_dir)
         issues.extend(health.issues)
@@ -526,7 +534,7 @@ def assess_session(
         "segment_count": 0,
         "record_count": 0,
     }
-    if final is not None and final_status in {"CLOSED", "INTERRUPTED", "FAILED"}:
+    if manifest_root_ready and final is not None and final_status in {"CLOSED", "INTERRUPTED", "FAILED"}:
         try:
             segments = verify_sealed_session(
                 session_dir,
@@ -550,7 +558,9 @@ def assess_session(
             }
             issues.append(f"SEALED_JOURNAL_{type(exc).__name__}:{str(exc)[:160]}")
 
-    if sealed_verification["status"] != "PASS":
+    if not manifest_root_ready:
+        action = "BLOCKED_ACKNOWLEDGEMENT_MANIFEST_ROOT"
+    elif sealed_verification["status"] != "PASS":
         action = "BLOCKED_SOURCE_OR_ACKNOWLEDGEMENT_INTEGRITY"
     elif audit.get("legacy_audit_backup_mismatch"):
         action = "BLOCKED_LEGACY_AUDIT_REWRITE"
@@ -721,6 +731,12 @@ def rehydrate_archived_segments(
         raise JournalRecoveryError("SESSION_DIRECTORY_IDENTITY_MISMATCH")
     if final.get("status") not in {"CLOSED", "INTERRUPTED", "FAILED"}:
         raise JournalRecoveryError("SESSION_STATUS_NOT_REHYDRATABLE")
+    if (
+        manifest_root is None
+        or _has_symlink_component(manifest_root)
+        or not manifest_root.is_dir()
+    ):
+        raise JournalRecoveryError("ACKNOWLEDGEMENT_MANIFEST_ROOT_MISSING_OR_UNSAFE")
     start, start_error = _read_object(session_dir / "session_start.json")
     if start_error or start is None or start.get("capture_session_id") != session_id:
         raise JournalRecoveryError(f"SESSION_START_UNAVAILABLE_OR_MISMATCHED:{start_error}")
@@ -753,12 +769,14 @@ def rehydrate_archived_segments(
     if actual_archive_manifest_sha != archive_manifest_sha:
         raise JournalRecoveryError("JOURNAL_ARCHIVE_MANIFEST_HASH_MISMATCH")
     if (
-        archive_path.is_symlink()
+        _has_symlink_component(archive_path)
         or not archive_path.is_file()
+        or archive_path.stat().st_size <= 0
+        or archive_path.stat().st_size > _MAX_ARCHIVE_BYTES
         or not isinstance(archive_manifest.get("archive_file"), str)
         or Path(str(archive_manifest.get("archive_file"))).resolve() != archive_path.resolve()
     ):
-        raise JournalRecoveryError("JOURNAL_ARCHIVE_PATH_INVALID")
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_PATH_INVALID_OR_SIZE_LIMIT")
     required_control_pins = {
         "capture_audit_job_id": final.get("audit_job_id"),
         "capture_audit_sha256": _sha256_path(audit_path),
