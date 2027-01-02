@@ -299,6 +299,9 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
         json.dumps(archive_manifest),
         encoding="utf-8",
     )
+    for item in segments:
+        item.path.unlink()
+        (session_dir / f"{item.path.name}.seal.json").unlink()
     return archive_path
 
 
