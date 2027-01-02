@@ -91,6 +91,7 @@ def _set_manifest_sha256(payload: dict[str, object]) -> None:
 def _build_parity_evidence(
     session_id: str,
     report: dict[str, object],
+    verified_at_utc: str | None = None,
 ) -> tuple[dict[str, object], str] | None:
     """Create a content-pinned receipt only from the current strict parity contract."""
     if report.get("session_id") != session_id:
@@ -105,9 +106,16 @@ def _build_parity_evidence(
         return None
     if diff.get("missing_in_silver_distinct_events") != 0 or diff.get("extra_in_silver_distinct_events") != 0:
         return None
+    verified_at = verified_at_utc or str(report.get("verified_at_utc") or datetime.now(UTC).isoformat())
+    try:
+        verified_clock = datetime.fromisoformat(verified_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if verified_clock.tzinfo is None:
+        return None
     evidence: dict[str, object] = {
         "session_id": session_id,
-        "verified_at_utc": datetime.now(UTC).isoformat(),
+        "verified_at_utc": verified_clock.isoformat(),
         "report": report,
     }
     digest = sha256_hex(dumps_pretty(evidence, sort_keys=True, indent=2).encode("utf-8"))
@@ -451,7 +459,7 @@ def offload_closed_session(
             from nse_quant.data_platform.bronze_parity import check_session_parity
 
             parity_report = check_session_parity(conn, session_id, parquet_root)
-            evidence = _build_parity_evidence(session_id, parity_report)
+            evidence = _build_parity_evidence(session_id, parity_report, parity_verified_at_utc)
             if evidence is None:
                 raise RuntimeError("Blocked unsafe compaction")
             manifest_payload["parity_evidence"], manifest_payload["parity_evidence_sha256"] = evidence
@@ -636,6 +644,7 @@ def update_offload_prune_status(
     session_id: str,
     parquet_root: Path,
     parity_report: dict[str, object] | None = None,
+    parity_verified_at_utc: str | None = None,
 ) -> bool:
     """Record full-prune status and the parity receipt used to authorize pruning."""
     manifest_paths = sorted((parquet_root / "event_variants").rglob("_offload_manifest.json"))
