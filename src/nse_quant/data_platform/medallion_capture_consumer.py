@@ -995,7 +995,10 @@ class MedallionCaptureConsumer:
             expected_sha,
             expected_count,
         )
-        cached_archive = (\n            self._pruned_archive_cache.get(session_id)\n            if cycle_token is not None and require_complete_receipts else None\n        )
+        cached_archive = (
+            self._pruned_archive_cache.get(session_id)
+            if cycle_token is not None and require_complete_receipts else None
+        )
         if cached_archive is not None and cached_archive[0] == fingerprint:
             return cached_archive[1]
 
