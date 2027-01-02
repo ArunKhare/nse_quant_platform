@@ -1128,6 +1128,100 @@ class MedallionCaptureConsumer:
             seal_names = {f"{name}.seal.json" for name in segment_names}
             if segment_names | seal_names != set(member_list):
                 return _memoize((False, "ARCHIVE_MEMBER_SET_NOT_PINNED_TO_SESSION_PLAN"))
+
+            expected_batch_keys: set[str] = set()
+            for segment in archived_segments:
+                segment_name = str(segment["file"])
+                segment_sha = str(segment["sha256"])
+                segment_records = int(segment["records"])
+                batch_key = f"kite:{session_id}:{segment_name}:{segment_sha}"
+                expected_batch_keys.add(batch_key)
+                batch_rows = conn.execute(
+                    """
+                    SELECT batch_fingerprint, input_file_hash, input_events,
+                           inserted_variants, exact_retries, conflict_variants, job_id
+                    FROM bronze.ingest_batches
+                    WHERE batch_key=?
+                    """,
+                    [batch_key],
+                ).fetchall()
+                if len(batch_rows) != 1:
+                    return _memoize((False, f"ARCHIVE_SEGMENT_BATCH_MISSING_OR_DUPLICATE:{segment_name}"))
+                fingerprint, input_hash, input_events, inserted, retries, conflicts, child_job_id = batch_rows[0]
+                if (
+                    not isinstance(fingerprint, str)
+                    or len(fingerprint) != 64
+                    or input_hash != segment_sha
+                    or input_events != segment_records
+                    or type(inserted) is not int
+                    or type(retries) is not int
+                    or type(conflicts) is not int
+                    or inserted < 0
+                    or retries < 0
+                    or conflicts != 0
+                    or inserted + retries + conflicts != segment_records
+                    or not isinstance(child_job_id, str)
+                    or not child_job_id
+                ):
+                    return _memoize((False, f"ARCHIVE_SEGMENT_BATCH_INVALID:{segment_name}"))
+                artifact = conn.execute(
+                    """
+                    SELECT sha256(artifact_bytes)
+                    FROM bronze.input_artifacts
+                    WHERE artifact_hash=?
+                    """,
+                    [segment_sha],
+                ).fetchone()
+                if artifact is None or artifact[0] != segment_sha:
+                    return _memoize((False, f"ARCHIVE_SEGMENT_ARTIFACT_MISSING_OR_MISMATCHED:{segment_name}"))
+                segment_plan = {
+                    "session_id": session_id,
+                    "segment": segment_name,
+                    "sha256": segment_sha,
+                }
+                expected_scope = "sha256:" + sha256_hex(
+                    orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
+                )
+                child_audit = conn.execute(
+                    """
+                    SELECT j.command_name, j.parent_job_id, j.scope_ref,
+                           (SELECT e.state FROM medallion_audit.job_events AS e
+                            WHERE e.job_id=j.job_id
+                            ORDER BY e.event_index DESC LIMIT 1)
+                    FROM medallion_audit.jobs AS j
+                    WHERE j.job_id=?
+                    """,
+                    [child_job_id],
+                ).fetchone()
+                if child_audit != (
+                    "medallion.ingest_kite_segment@1",
+                    ingestion_job_id,
+                    expected_scope,
+                    "SUCCEEDED",
+                ):
+                    return _memoize((False, f"ARCHIVE_SEGMENT_AUDIT_INVALID:{segment_name}"))
+                first_write_count = conn.execute(
+                    """
+                    SELECT count(*)
+                    FROM bronze.event_variants_unified
+                    WHERE capture_session_id=? AND first_batch_key=?
+                    """,
+                    [session_id, batch_key],
+                ).fetchone()
+                if first_write_count is None or first_write_count[0] != inserted:
+                    return _memoize((False, f"ARCHIVE_SEGMENT_FIRST_WRITE_COUNT_MISMATCH:{segment_name}"))
+
+            session_batch_rows = conn.execute(
+                """
+                SELECT batch_key
+                FROM bronze.ingest_batches
+                WHERE starts_with(batch_key, ?)
+                """,
+                [f"kite:{session_id}:"],
+            ).fetchall()
+            if {str(row[0]) for row in session_batch_rows} != expected_batch_keys:
+                return _memoize((False, "ARCHIVE_SESSION_SEGMENT_BATCH_SET_MISMATCH"))
+
             parent_audit = conn.execute(
                 """
                 SELECT j.command_name,
