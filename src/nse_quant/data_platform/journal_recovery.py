@@ -11,6 +11,10 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
+import shutil
+import tarfile
+import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +25,7 @@ import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
+from nse_quant.data_platform.bronze_parquet_offload import verify_archive_manifest
 from nse_quant.data_platform.capture_health import CaptureHealth, inspect_capture
 from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads, sha256_hex
 from nse_quant.data_platform.native_kite_capture import CaptureFailure, VerifiedSegment, verify_sealed_session
@@ -663,6 +668,235 @@ def _write_report(report: dict[str, Any], path: Path) -> Path:
     parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(target, _canonical_json(report), replace=True)
     return target
+
+
+_ARCHIVED_SEGMENT_RE = re.compile(r"^segment-[0-9]{6}\\.jsonl(?:\\.seal\\.json)?$")
+
+
+def rehydrate_archived_segments(
+    session_dir: Path,
+    *,
+    archive_root: Path,
+    manifest_root: Path | None,
+    apply: bool = False,
+    owner_stopped: bool = False,
+) -> dict[str, Any]:
+    """Verify an archived journal, then restore only missing segment/seal files.
+
+    A valid archive is reconstructed in a temporary directory and passed through
+    the canonical sealed-session verifier, including acknowledgement coverage.
+    Existing files are never overwritten: an identical file is retained, while
+    a conflicting file blocks the entire operation.
+    """
+    if apply and not owner_stopped:
+        raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
+    if not _safe_session_directory(session_dir):
+        raise JournalRecoveryError("SESSION_DIRECTORY_MISSING_OR_UNSAFE")
+    session_dir = session_dir.expanduser()
+    session_id = session_dir.name
+    final, final_error = _read_object(session_dir / "session_final.json")
+    if final_error or final is None:
+        raise JournalRecoveryError(f"SESSION_FINAL_UNAVAILABLE:{final_error}")
+    if final.get("capture_session_id") != session_id:
+        raise JournalRecoveryError("SESSION_DIRECTORY_IDENTITY_MISMATCH")
+    if final.get("status") not in {"CLOSED", "INTERRUPTED", "FAILED"}:
+        raise JournalRecoveryError("SESSION_STATUS_NOT_REHYDRATABLE")
+
+    archive_dir = archive_root.expanduser() / session_id
+    archive_manifest_path = archive_dir / "archive_manifest.json"
+    archive_path = archive_dir / "segments.tar.gz"
+    if _has_symlink_component(archive_dir) or not archive_dir.is_dir():
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_DIRECTORY_MISSING_OR_UNSAFE")
+    archive_manifest, manifest_error = _read_object(archive_manifest_path)
+    if manifest_error or archive_manifest is None:
+        raise JournalRecoveryError(f"JOURNAL_ARCHIVE_MANIFEST_UNAVAILABLE:{manifest_error}")
+    if archive_manifest.get("capture_session_id") != session_id:
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_SESSION_ID_MISMATCH")
+    if (
+        archive_path.is_symlink()
+        or not archive_path.is_file()
+        or not isinstance(archive_manifest.get("archive_file"), str)
+        or Path(str(archive_manifest.get("archive_file"))).resolve() != archive_path.resolve()
+    ):
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_PATH_INVALID")
+    members = archive_manifest.get("members")
+    file_count = archive_manifest.get("file_count")
+    segment_count = archive_manifest.get("segment_count")
+    seal_count = archive_manifest.get("seal_count")
+    if (
+        not isinstance(members, list)
+        or not members
+        or any(not isinstance(name, str) or _ARCHIVED_SEGMENT_RE.fullmatch(name) is None for name in members)
+        or len(members) != len(set(members))
+        or type(file_count) is not int
+        or file_count != len(members)
+        or type(segment_count) is not int
+        or type(seal_count) is not int
+        or segment_count + seal_count != file_count
+    ):
+        raise JournalRecoveryError("JOURNAL_ARCHIVE_MEMBER_INVENTORY_INVALID")
+    valid_archive, archive_reason = verify_archive_manifest(archive_dir, expected_names=set(members))
+    if not valid_archive:
+        raise JournalRecoveryError(f"JOURNAL_ARCHIVE_VERIFICATION_FAILED:{archive_reason}")
+
+    original_final = (session_dir / "session_final.json").read_bytes()
+    original_final_sha = sha256_hex(original_final)
+    temporary_context = tempfile.TemporaryDirectory(prefix=f"journal-rehydrate-{session_id}-")
+    restored: list[dict[str, Any]] = []
+    try:
+        scratch_session = Path(temporary_context.name) / session_id
+        scratch_session.mkdir(parents=True)
+        control_names = {"session_start.json", "session_final.json", "instrument_manifest.json"}
+        for control_path in sorted(session_dir.iterdir(), key=lambda item: item.name):
+            is_control = control_path.name in control_names or control_path.name.startswith("ack-")
+            if not is_control:
+                continue
+            if control_path.is_symlink() or not control_path.is_file():
+                raise JournalRecoveryError(f"SESSION_CONTROL_FILE_UNSAFE:{control_path.name}")
+            shutil.copyfile(control_path, scratch_session / control_path.name)
+
+        with tarfile.open(archive_path, mode="r:gz") as archive:
+            archive_members = archive.getmembers()
+            archive_names: set[str] = set()
+            for member in archive_members:
+                name = member.name
+                if (
+                    not member.isfile()
+                    or Path(name).name != name
+                    or name.startswith(("/", "\\\\"))
+                    or _ARCHIVED_SEGMENT_RE.fullmatch(name) is None
+                    or name in archive_names
+                ):
+                    raise JournalRecoveryError("JOURNAL_ARCHIVE_CONTAINS_UNSAFE_MEMBER")
+                archive_names.add(name)
+                source = archive.extractfile(member)
+                if source is None:
+                    raise JournalRecoveryError(f"JOURNAL_ARCHIVE_MEMBER_UNREADABLE:{name}")
+                target = scratch_session / name
+                with source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+                if target.stat().st_size != member.size:
+                    raise JournalRecoveryError(f"JOURNAL_ARCHIVE_MEMBER_SIZE_MISMATCH:{name}")
+            if archive_names != set(members):
+                raise JournalRecoveryError("JOURNAL_ARCHIVE_MEMBER_SET_MISMATCH")
+
+        verified = verify_sealed_session(
+            scratch_session,
+            acknowledgement_manifest_root=manifest_root,
+            allow_failed_status=True,
+        )
+        verified_by_name = {item.path.name: item for item in verified}
+        expected_member_names = set(members)
+        if set(verified_by_name) - expected_member_names:
+            raise JournalRecoveryError("VERIFIED_SEGMENTS_NOT_PRESENT_IN_ARCHIVE")
+        seal_names = {
+            f"{item.path.name}.seal.json"
+            for item in verified
+        }
+        if set(verified_by_name) | seal_names != expected_member_names:
+            raise JournalRecoveryError("ARCHIVE_DOES_NOT_MATCH_VERIFIED_SEGMENT_SEALS")
+
+        missing: list[str] = []
+        for name in sorted(members):
+            source_path = scratch_session / name
+            target_path = session_dir / name
+            if _has_symlink_component(target_path):
+                raise JournalRecoveryError(f"SESSION_TARGET_PATH_UNSAFE:{name}")
+            if target_path.exists():
+                if not target_path.is_file() or _sha256_path(target_path) != _sha256_path(source_path):
+                    raise JournalRecoveryError(f"EXISTING_SESSION_FILE_CONFLICT:{name}")
+            else:
+                missing.append(name)
+            restored.append({
+                "file": name,
+                "sha256": _sha256_path(source_path),
+                "bytes": source_path.stat().st_size,
+                "already_present": target_path.exists(),
+            })
+
+        if sha256_hex((session_dir / "session_final.json").read_bytes()) != original_final_sha:
+            raise JournalRecoveryError("SESSION_FINAL_CHANGED_DURING_REHYDRATION")
+        if not missing:
+            return {
+                "status": "ALREADY_PRESENT_VERIFIED",
+                "session_id": session_id,
+                "archive_manifest_sha256": sha256_hex(archive_manifest_path.read_bytes()),
+                "archive_sha256": archive_manifest.get("archive_sha256"),
+                "segment_count": len(verified),
+                "restored_file_count": 0,
+                "verified_files": restored,
+                "decision_eligibility_asserted": False,
+            }
+        if not apply:
+            return {
+                "status": "DRY_RUN_READY_TO_REHYDRATE",
+                "session_id": session_id,
+                "archive_manifest_sha256": sha256_hex(archive_manifest_path.read_bytes()),
+                "archive_sha256": archive_manifest.get("archive_sha256"),
+                "segment_count": len(verified),
+                "missing_files": missing,
+                "verified_files": restored,
+                "decision_eligibility_asserted": False,
+            }
+
+        restored_files: list[str] = []
+        for name in missing:
+            source_path = scratch_session / name
+            raw = source_path.read_bytes()
+            target_path = session_dir / name
+            _atomic_write(target_path, raw, replace=False)
+            if not target_path.is_file() or target_path.is_symlink() or sha256_hex(target_path.read_bytes()) != sha256_hex(raw):
+                raise JournalRecoveryError(f"REHYDRATED_FILE_READBACK_FAILED:{name}")
+            restored_files.append(name)
+
+        final_after = (session_dir / "session_final.json").read_bytes()
+        if final_after != original_final:
+            raise JournalRecoveryError("SESSION_FINAL_CHANGED_DURING_REHYDRATION")
+        post_verified = verify_sealed_session(
+            session_dir,
+            acknowledgement_manifest_root=manifest_root,
+            allow_failed_status=True,
+        )
+        if [
+            (item.path.name, item.sha256, item.records) for item in post_verified
+        ] != [
+            (item.path.name, item.sha256, item.records) for item in verified
+        ]:
+            raise JournalRecoveryError("REHYDRATED_SESSION_VERIFICATION_MISMATCH")
+
+        receipt = {
+            "schema_version": "journal-rehydration-receipt@1",
+            "recovery_id": str(uuid4()),
+            "session_id": session_id,
+            "action": "RESTORED_FROM_VERIFIED_JOURNAL_ARCHIVE",
+            "archive_manifest_sha256": sha256_hex(archive_manifest_path.read_bytes()),
+            "archive_sha256": archive_manifest.get("archive_sha256"),
+            "original_session_final_sha256": original_final_sha,
+            "restored_files": restored_files,
+            "verified_segments": [
+                {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+                for item in post_verified
+            ],
+            "restored_at_utc": datetime.now(UTC).isoformat(),
+            "existing_files_overwritten": False,
+            "acknowledgements_mutated": False,
+            "decision_eligibility_asserted": False,
+        }
+        recovery_dir = session_dir / "recovery"
+        if _has_symlink_component(recovery_dir):
+            raise JournalRecoveryError("RECOVERY_DIRECTORY_IS_SYMLINK")
+        receipt_path = recovery_dir / f"rehydration-{receipt['recovery_id']}.json"
+        _atomic_write(receipt_path, _canonical_json(receipt), replace=False)
+        return {
+            "status": "REHYDRATED_FROM_VERIFIED_ARCHIVE",
+            "session_id": session_id,
+            "receipt_path": str(receipt_path),
+            "restored_file_count": len(restored_files),
+            "recovery_receipt": receipt,
+            "decision_eligibility_asserted": False,
+        }
+    finally:
+        temporary_context.cleanup()
 
 
 def repair_failed_session(
