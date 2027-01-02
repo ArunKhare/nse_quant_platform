@@ -1267,13 +1267,14 @@ class MedallionCaptureConsumer:
             ):
                 return _memoize((False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED_OR_SCOPE_MISMATCH"))
 
-            if not require_complete_receipts:
-                return _memoize((True, "ARCHIVE_READ_SOURCE_VERIFIED"))
-
             remaining_bronze = conn.execute(
                 'SELECT COUNT(*) FROM "bronze"."event_variants" WHERE capture_session_id = ?',
                 [session_id],
             ).fetchone()
+            if not require_complete_receipts:
+                if remaining_bronze is None or int(remaining_bronze[0] or 0) != 0:
+                    return _memoize((False, "BRONZE_ROWS_REMAIN"))
+                return _memoize((True, "ARCHIVE_READ_SOURCE_VERIFIED"))
             silver_rows = conn.execute(
                 'SELECT COUNT(*) FROM "silver"."market_observations" WHERE capture_session_id = ?',
                 [session_id],
@@ -2113,6 +2114,104 @@ class MedallionCaptureConsumer:
                 session_dir.name,
                 type(exc).__name__,
             )
+
+    def _normalize_core_capture_silver(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        session_dir: Path,
+        session_id: str,
+        parent_job_id: str,
+        cycle_token: object,
+    ) -> dict[str, object]:
+        """Idempotently replay the core Silver projection from governed Bronze/Parquet lineage."""
+        start_path = session_dir / "session_start.json"
+        if start_path.is_symlink() or not start_path.is_file():
+            raise CaptureFailure("CAPTURE_SILVER_REPLAY_SESSION_START_MISSING")
+        start = orjson.loads(start_path.read_bytes())
+        if not isinstance(start, dict) or start.get("capture_session_id") != session_id:
+            raise CaptureFailure("CAPTURE_SILVER_REPLAY_SESSION_IDENTITY_INVALID")
+        source = start.get("source", "kite_websocket")
+        source_table = self._session_receipt_variants_table(
+            conn,
+            session_id=session_id,
+            cycle_token=cycle_token,
+        )
+        if source == "kite_websocket":
+            final = orjson.loads((session_dir / "session_final.json").read_bytes())
+            segments: list[dict[str, object]] = []
+            archive_manifest_path = (
+                self.medallion_db.parent / "archive" / "journals" / session_id / "archive_manifest.json"
+            )
+            if archive_manifest_path.is_file() and not archive_manifest_path.is_symlink():
+                archive_manifest = orjson.loads(archive_manifest_path.read_bytes())
+                archived_segments = archive_manifest.get("verified_segments")
+                if isinstance(archived_segments, list):
+                    segments = [item for item in archived_segments if isinstance(item, dict)]
+            if not segments:
+                verified = verify_sealed_session(
+                    session_dir,
+                    acknowledgement_manifest_root=self.manifest_root,
+                )
+                segments = [
+                    {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+                    for item in verified
+                ]
+            ends: list[tuple[int, str]] = []
+            total = 0
+            for item in segments:
+                records = item.get("records")
+                name = item.get("file")
+                if type(records) is not int or records <= 0 or not isinstance(name, str):
+                    raise CaptureFailure("CAPTURE_SILVER_REPLAY_SEGMENT_PINS_INVALID")
+                total += records
+                ends.append((total, name))
+            if total != final.get("records"):
+                raise CaptureFailure("CAPTURE_SILVER_REPLAY_RECORD_COUNT_MISMATCH")
+            return normalize_kite_session(
+                conn,
+                capture_session_id=session_id,
+                parent_job_id=parent_job_id,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+                segment_record_ends=tuple(ends),
+                replay_unified_fallback=True,
+                replay_allow_kite_source=True,
+            )
+        if source == "kite_rest_historical":
+            intervals = {
+                row[0]
+                for row in conn.execute(
+                    f"""
+                    SELECT DISTINCT json_extract_string(decode(payload), '$.interval')
+                    FROM {source_table}
+                    WHERE capture_session_id=? AND source=?
+                      AND payload_format='kite_historical_candle_json@1'
+                    """,
+                    [session_id, source],
+                ).fetchall()
+                if row[0] is not None
+            }
+            if intervals == {"day"}:
+                return normalize_historical_daily_candle_session(
+                    conn,
+                    capture_session_id=session_id,
+                    parent_job_id=parent_job_id,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    allow_unified_fallback=True,
+                )
+            if intervals == {"1m"}:
+                return normalize_historical_candle_session(
+                    conn,
+                    capture_session_id=session_id,
+                    parent_job_id=parent_job_id,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    allow_unified_fallback=True,
+                )
+            raise CaptureFailure("CAPTURE_SILVER_REPLAY_HISTORICAL_INTERVAL_MISSING_OR_MIXED")
+        raise CaptureFailure("CAPTURE_SILVER_REPLAY_SOURCE_UNSUPPORTED")
 
     def _consume_ready_sessions(
         self,
