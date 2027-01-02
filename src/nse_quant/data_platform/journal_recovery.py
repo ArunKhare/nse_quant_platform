@@ -8,6 +8,7 @@ after the complete sealed-segment and acknowledgement contract passes.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 from datetime import UTC, datetime, timedelta
@@ -826,6 +827,7 @@ def inspect_medallion_orphan_attempts(
 ) -> dict[str, Any]:
     if db_path.is_symlink() or not db_path.is_file():
         raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{db_path}")
+    _validate_stale_after_minutes(stale_after_minutes)
     cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
     with duckdb.connect(str(db_path), read_only=True) as conn:
         required = {
@@ -899,16 +901,58 @@ def inspect_medallion_orphan_attempts(
                 """,
                 [job_id],
             ).fetchone()
-            if history_valid and row[1] is None and stale and receipt_count == 0:
-                action = "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"
-            else:
-                action = "BLOCKED_OR_NOT_AN_ORPHAN"
+            child_state_rows = conn.execute(
+                """
+                WITH latest AS (
+                    SELECT job_id, state,
+                           row_number() OVER (PARTITION BY job_id ORDER BY event_index DESC) AS rn
+                    FROM medallion_audit.job_events
+                )
+                SELECT c.job_id, latest.state
+                FROM medallion_audit.jobs AS c
+                LEFT JOIN latest ON latest.job_id=c.job_id AND latest.rn=1
+                WHERE c.parent_job_id=?
+                ORDER BY c.job_id
+                """,
+                [job_id],
+            ).fetchall()
+            nonterminal_children = [
+                str(child[0])
+                for child in child_state_rows
+                if child[1] not in _TERMINAL_AUDIT_STATES
+            ]
+            same_scope_attempts = int(
+                conn.execute(
+                    """
+                    SELECT count(*) FROM medallion_audit.jobs
+                    WHERE scope_ref=? AND job_id<>? AND command_name=?
+                    """,
+                    [str(row[3]), job_id, _SESSION_INGEST_COMMAND],
+                ).fetchone()[0]
+            )
+            scope_ref = str(row[3])
+            scope_valid = (
+                scope_ref.startswith("sha256:")
+                and len(scope_ref.removeprefix("sha256:")) == 64
+                and all(character in "0123456789abcdef" for character in scope_ref.removeprefix("sha256:"))
+            )
+            eligible = (
+                history_valid
+                and row[1] is None
+                and stale
+                and receipt_count == 0
+                and not nonterminal_children
+                and same_scope_attempts == 0
+                and scope_valid
+            )
+            action = "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT" if eligible else "BLOCKED_OR_NOT_AN_ORPHAN"
             result.append(
                 {
                     "job_id": job_id,
                     "parent_job_id": str(row[1]) if row[1] is not None else None,
                     "created_at": _aware(row[2]).isoformat() if _aware(row[2]) else None,
-                    "scope_ref": str(row[3]),
+                    "scope_ref": scope_ref,
+                    "scope_identity_valid": scope_valid,
                     "event_count": int(row[4]),
                     "latest_state": str(row[6]) if row[6] is not None else None,
                     "latest_recorded_at": latest.isoformat() if latest else None,
@@ -916,6 +960,9 @@ def inspect_medallion_orphan_attempts(
                     "history_valid": history_valid,
                     "stale": stale,
                     "session_receipt_count": receipt_count,
+                    "child_job_count": len(child_state_rows),
+                    "nonterminal_child_jobs": nonterminal_children,
+                    "same_scope_attempt_count": same_scope_attempts,
                     "batch_count": int(batch_info[0] or 0),
                     "batch_input_events": int(batch_info[1] or 0),
                     "batch_inserted_variants": int(batch_info[2] or 0),
