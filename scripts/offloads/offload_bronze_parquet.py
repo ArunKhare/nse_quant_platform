@@ -11,6 +11,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     delete_session_rows_by_sequence_chunks,
     is_session_sealed,
     offload_closed_session,
+    read_offload_parity_report,
     update_offload_prune_status,
     verify_offload_manifest,
 )
@@ -114,7 +115,19 @@ def main(argv: list[str] | None = None) -> int:
             )
             if not manifest_verified:
                 raise RuntimeError(f"Refusing to prune session {args.session_id}: {manifest_reason}")
-            parity = check_session_parity(conn, args.session_id, args.parquet_root)
+            parity = read_offload_parity_report(args.parquet_root, args.session_id)
+            new_parity_receipt = parity is None
+            if parity is None:
+                remaining_before = conn.execute(
+                    "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id = ?",
+                    [args.session_id],
+                ).fetchone()
+                if remaining_before is None or int(remaining_before[0] or 0) == 0:
+                    raise RuntimeError(
+                        "Refusing to create a prune parity receipt after Bronze rows are already gone; "
+                        "independent pre-prune evidence is required"
+                    )
+                parity = check_session_parity(conn, args.session_id, args.parquet_root)
             if parity["compaction_safe"] is not True:
                 raise RuntimeError("Blocked unsafe compaction; inspect parity before pruning")
             routed = ensure_event_variants_union_view(
@@ -140,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
                 conn,
                 session_id=args.session_id,
                 parquet_root=args.parquet_root,
-                parity_report=parity,
+                parity_report=parity if new_parity_receipt else None,
             )
             payload["prune"] = prune_payload
 
