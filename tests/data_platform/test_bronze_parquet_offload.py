@@ -504,6 +504,30 @@ def test_verified_offload_prune_gate_blocks_missing_durable_session_receipt(tmp_
     ).fetchone()[0] == 3
 
 
+def test_verified_offload_prune_gate_blocks_missing_segment_batch_receipt(tmp_path: Path) -> None:
+    conn = _make_duckdb_with_bronze(tmp_path)
+    session_id = "sess_closed"
+    session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
+    segment = verify_sealed_session(session_dir)[0]
+    batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+    conn.execute("DELETE FROM bronze.ingest_batches WHERE batch_key=?", [batch_key])
+
+    result = verify_session_for_offload_prune(
+        conn,
+        session_id=session_id,
+        session_dir=session_dir,
+        parquet_root=parquet_root,
+        manifest_root=tmp_path / "manifests" / "capture_ingestion",
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["reason"].startswith("SEGMENT_BATCH_RECEIPT_MISSING_OR_DUPLICATE")
+    assert conn.execute(
+        "SELECT COUNT(*) FROM bronze.event_variants WHERE capture_session_id=?",
+        [session_id],
+    ).fetchone()[0] == 3
+
+
 def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp_path: Path) -> None:
     conn = _make_duckdb_with_bronze(tmp_path)
     session_id = "sess_closed"
