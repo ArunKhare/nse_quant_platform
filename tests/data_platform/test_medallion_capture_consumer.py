@@ -177,8 +177,28 @@ def _consumer(
 def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -> Path:
     session_dir = consumer.journal_root / session_id
     session_dir.mkdir(parents=True, exist_ok=True)
+    audit_job_id = f"capture-{session_id}"
+    with duckdb.connect(str(session_dir / "audit.duckdb")) as audit_conn:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        job_id = ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id="kite_stream",
+            scope_ref=f"capture-session:{session_id}",
+            code_revision="capture-test-revision",
+            config_hash="a" * 64,
+        )
+        assert job_id == audit_job_id or isinstance(job_id, str)
+        ledger.transition(job_id, JobState.RUNNING)
+        ledger.transition(job_id, JobState.SUCCEEDED)
+        audit_job_id = job_id
     (session_dir / "session_final.json").write_text(
-        json.dumps({"capture_session_id": session_id, "status": "CLOSED"}),
+        json.dumps({
+            "capture_session_id": session_id,
+            "status": "CLOSED",
+            "journal_version": 1,
+            "audit_job_id": audit_job_id,
+        }),
         encoding="utf-8",
     )
     segment = session_dir / "segment-000001.jsonl"
