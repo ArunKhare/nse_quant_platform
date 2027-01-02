@@ -196,6 +196,7 @@ def reconcile_capture_session(
     session_dir: Path,
     medallion_db: Path,
     acknowledgement_manifest_root: Path,
+    allow_interrupted_recovery: bool = False,
 ) -> dict[str, Any]:
     """Compare one immutable journal session with its committed Bronze receipts.
 
@@ -213,15 +214,27 @@ def reconcile_capture_session(
         raise ValueError("ACKNOWLEDGEMENT_MANIFEST_ROOT_UNSAFE")
 
     health = inspect_capture(source)
+    interrupted_recovery = False
     if not health.automatic_ingestion_allowed:
-        return {
-            "status": "CAPTURE_NOT_CLEAN",
-            "session_id": health.session_id,
-            "capture_health_status": health.status,
-            "capture_audit_state": health.audit_state,
-            "capture_issues": list(health.issues),
-            "decision_eligibility_asserted": False,
-        }
+        final_for_health = loads((source / "session_final.json").read_text(encoding="utf-8"))
+        allowed_recovery_issues = {"AUDIT_NOT_SUCCEEDED"}
+        interrupted_recovery = (
+            allow_interrupted_recovery
+            and isinstance(final_for_health, dict)
+            and final_for_health.get("status") == "INTERRUPTED"
+            and health.audit_state in {"SUCCEEDED", "FAILED", "CANCELLED"}
+            and bool(health.issues)
+            and set(health.issues).issubset(allowed_recovery_issues)
+        )
+        if not interrupted_recovery:
+            return {
+                "status": "CAPTURE_NOT_CLEAN",
+                "session_id": health.session_id,
+                "capture_health_status": health.status,
+                "capture_audit_state": health.audit_state,
+                "capture_issues": list(health.issues),
+                "decision_eligibility_asserted": False,
+            }
 
     start = loads((source / "session_start.json").read_text(encoding="utf-8"))
     source_contracts = {
