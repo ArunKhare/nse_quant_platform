@@ -213,15 +213,18 @@ def _load_bronze_lifecycle_evidence(plan_path: Path, journal_archive_root: Path)
     }
 
 
-def _read_database_evidence(db_path: Path) -> dict[str, Any]:
-    required = (
+def _read_database_evidence(db_path: Path, *, include_bronze_tables: bool = True) -> dict[str, Any]:
+    required = [
         ("medallion_audit", "capture_session_receipts"),
         ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
-        ("bronze", "ingest_batches"),
-        ("bronze", "input_artifacts"),
-        ("bronze", "event_variants"),
-    )
+    ]
+    if include_bronze_tables:
+        required.extend([
+            ("bronze", "ingest_batches"),
+            ("bronze", "input_artifacts"),
+            ("bronze", "event_variants"),
+        ])
     with duckdb.connect(str(db_path), read_only=True) as conn:
         missing = [f"{schema}.{table}" for schema, table in required if not _table_exists(conn, schema, table)]
         if missing:
@@ -382,9 +385,13 @@ def _validate_session(
     manifest_by_sha: dict[str, dict[str, Any]],
     receipts: dict[str, dict[str, Any]],
     jobs: list[dict[str, Any]],
-    parity_root: Path,
+    parity_root: Path | None,
+    bronze_evidence: dict[str, Any] | None = None,
+    reuse_bronze_evidence: bool = False,
 ) -> dict[str, Any]:
     reasons: list[str] = []
+    if reuse_bronze_evidence and bronze_evidence is None:
+        reasons.append("BRONZE_LIFECYCLE_NOT_DONE_OR_ARCHIVE_RECEIPT_INVALID")
     receipt = receipts.get(session_id)
     if receipt is None:
         reasons.append("DURABLE_SESSION_RECEIPT_MISSING")
@@ -458,6 +465,10 @@ def _validate_session(
         if len(child_matches) != 1 or child_matches[0]["state"] != "SUCCEEDED":
             reasons.append("SEGMENT_AUDIT_JOB_NOT_SUCCEEDED_OR_MISMATCHED")
             continue
+        if reuse_bronze_evidence:
+            if bronze_evidence is not None:
+                valid_segments.append(segment)
+            continue
         batch_reason = _batch_evidence(
             conn,
             session_id=session_id,
@@ -488,7 +499,15 @@ def _validate_session(
         if reason is not None:
             reasons.append(reason)
 
-    parity_report, parity_sha256, parity_reason = _load_parity_report(parity_root, session_id)
+    if reuse_bronze_evidence:
+        parity_report = None
+        parity_sha256 = bronze_evidence.get("parity_evidence_sha256") if bronze_evidence else None
+        parity_reason = None
+    else:
+        if parity_root is None:
+            parity_report, parity_sha256, parity_reason = None, None, "PARITY_REPORT_ROOT_MISSING"
+        else:
+            parity_report, parity_sha256, parity_reason = _load_parity_report(parity_root, session_id)
     if parity_reason is not None:
         reasons.append(parity_reason)
 
@@ -503,7 +522,13 @@ def _validate_session(
         "acknowledgement_count": len(acknowledgements),
         "record_count": total_records if len(valid_segments) == len(segments) else None,
         "parity_report_sha256": parity_sha256,
-        "parity_payload_format": parity_report.get("payload_format") if parity_report else None,
+        "parity_payload_format": (
+            bronze_evidence.get("parity_payload_format") if bronze_evidence else
+            (parity_report.get("payload_format") if parity_report else None)
+        ),
+        "bronze_plan_sha256": bronze_evidence.get("bronze_plan_sha256") if bronze_evidence else None,
+        "bronze_plan_generated_at_utc": bronze_evidence.get("bronze_plan_generated_at_utc") if bronze_evidence else None,
+        "journal_archive_manifest_sha256": bronze_evidence.get("journal_archive_manifest_sha256") if bronze_evidence else None,
         "referenced_manifest_sha256": sorted(set([plan_identity, *segment_manifest_hashes, *ack_manifest_hashes])),
     }
 
@@ -512,15 +537,27 @@ def plan_manifest_lifecycle(
     *,
     db_path: Path,
     manifest_root: Path,
-    parity_report_root: Path,
+    parity_report_root: Path | None = None,
     archive_root: Path | None = None,
     archive_verified: bool = False,
+    bronze_lifecycle_plan_path: Path | None = None,
+    journal_archive_root: Path | None = None,
 ) -> dict[str, Any]:
     """Build a read-only plan, optionally copying only receipt- and parity-verified manifests."""
     if not db_path.is_file() or _has_symlink_component(db_path):
         raise ManifestLifecycleError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{db_path}")
     resolved_manifest_root = _resolved_directory(manifest_root, must_exist=True)
-    resolved_parity_root = _resolved_directory(parity_report_root, must_exist=False)
+    resolved_parity_root = (
+        _resolved_directory(parity_report_root, must_exist=False)
+        if parity_report_root is not None else None
+    )
+    bronze_snapshot = None
+    if bronze_lifecycle_plan_path is not None:
+        if journal_archive_root is None:
+            raise ManifestLifecycleError("JOURNAL_ARCHIVE_ROOT_REQUIRED_WITH_BRONZE_PLAN")
+        bronze_snapshot = _load_bronze_lifecycle_evidence(bronze_lifecycle_plan_path, journal_archive_root)
+    elif parity_report_root is None:
+        raise ManifestLifecycleError("PARITY_REPORT_ROOT_REQUIRED_WITHOUT_BRONZE_PLAN")
     resolved_archive_root: Path | None = None
     if archive_verified:
         if archive_root is None:
@@ -534,9 +571,10 @@ def plan_manifest_lifecycle(
         ):
             raise ManifestLifecycleError("ARCHIVE_MUST_NOT_OVERLAP_MEDALLION_DATABASE")
 
-    _assert_disjoint(resolved_manifest_root, resolved_parity_root, label="manifest/parity")
-    if resolved_archive_root is not None:
-        _assert_disjoint(resolved_archive_root, resolved_parity_root, label="archive/parity")
+    if resolved_parity_root is not None:
+        _assert_disjoint(resolved_manifest_root, resolved_parity_root, label="manifest/parity")
+        if resolved_archive_root is not None:
+            _assert_disjoint(resolved_archive_root, resolved_parity_root, label="archive/parity")
 
     manifest_items: list[dict[str, Any]] = []
     for path in sorted(resolved_manifest_root.rglob("*")):
@@ -588,7 +626,7 @@ def plan_manifest_lifecycle(
             else:
                 by_sha[identity] = item
 
-    database_evidence = _read_database_evidence(db_path)
+    database_evidence = _read_database_evidence(db_path, include_bronze_tables=bronze_snapshot is None)
     sessions: list[dict[str, Any]] = []
     manifest_owners: dict[str, list[str]] = {}
     if not database_evidence["available"]:
@@ -621,6 +659,10 @@ def plan_manifest_lifecycle(
                     receipts=receipts,
                     jobs=jobs,
                     parity_root=resolved_parity_root,
+                    bronze_evidence=(
+                        bronze_snapshot["sessions"].get(session_id) if bronze_snapshot is not None else None
+                    ),
+                    reuse_bronze_evidence=bronze_snapshot is not None,
                 )
                 sessions.append(result)
                 for referenced_hash in result["referenced_manifest_sha256"]:
