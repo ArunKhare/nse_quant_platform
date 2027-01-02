@@ -617,6 +617,25 @@ def test_missing_session_receipt_still_uses_fully_verified_archive_for_segment_r
             cycle_token=object(),
         )
         assert source_table == qualified_bronze_name(conn, "event_variants_unified")
+
+        outcomes = consumer._consume_ready_sessions(
+            conn,
+            cast(Any, None),
+            cast(Any, None),
+            cast(Any, None),
+        )
+        assert outcomes == [
+            {
+                "status": "ARCHIVED_SESSION_RECEIPT_MISSING",
+                "session_id": "session-pruned",
+                "reason": "PINNED_PARENT_AND_SEGMENT_RECEIPTS_REQUIRE_EXPLICIT_RECONSTRUCTION",
+                "archive_source_verification": "ARCHIVE_READ_SOURCE_VERIFIED",
+                "decision_eligibility_asserted": False,
+            }
+        ]
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name='medallion.ingest_kite_session@1'"
+        ).fetchone() == (1,)
     finally:
         conn.close()
 
