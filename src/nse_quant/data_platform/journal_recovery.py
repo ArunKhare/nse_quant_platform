@@ -1147,33 +1147,37 @@ def plan_empty_directory_cleanup(
     if root.is_symlink() or not root.is_dir():
         raise JournalRecoveryError(f"JOURNAL_ROOT_MISSING_OR_UNSAFE:{root}")
     references: set[str] = set()
-    if medallion_db is not None:
-        if medallion_db.is_symlink() or not medallion_db.is_file():
-            raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{medallion_db}")
-        with duckdb.connect(str(medallion_db), read_only=True) as conn:
-            if ("medallion_audit", "capture_session_receipts") in {
-                (str(row[0]), str(row[1]))
-                for row in conn.execute(
-                    "SELECT table_schema,table_name FROM information_schema.tables"
-                ).fetchall()
-            }:
-                references.update(
-                    str(row[0])
-                    for row in conn.execute("SELECT capture_session_id FROM medallion_audit.capture_session_receipts").fetchall()
-                    if row[0] is not None
-                )
-            if ("bronze", "ingest_batches") in {
-                (str(row[0]), str(row[1]))
-                for row in conn.execute(
-                    "SELECT table_schema,table_name FROM information_schema.tables"
-                ).fetchall()
-            }:
-                for row in conn.execute("SELECT DISTINCT batch_key FROM bronze.ingest_batches").fetchall():
-                    key = str(row[0])
-                    parts = key.split(":")
-                    if len(parts) >= 3 and parts[0] == "kite":
-                        references.add(parts[1])
-    if manifest_root is not None and (_has_symlink_component(manifest_root) or not manifest_root.is_dir()):
+    if medallion_db is None:
+        raise JournalRecoveryError("MEDALLION_DATABASE_REQUIRED_FOR_JOURNAL_CLEANUP")
+    if medallion_db.is_symlink() or not medallion_db.is_file():
+        raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{medallion_db}")
+    with duckdb.connect(str(medallion_db), read_only=True) as conn:
+        present = {
+            (str(row[0]), str(row[1]))
+            for row in conn.execute(
+                "SELECT table_schema,table_name FROM information_schema.tables"
+            ).fetchall()
+        }
+        required = {
+            ("medallion_audit", "capture_session_receipts"),
+            ("bronze", "ingest_batches"),
+        }
+        missing = sorted(f"{schema}.{table}" for schema, table in required - present)
+        if missing:
+            raise JournalRecoveryError("CLEANUP_REFERENCE_SCHEMA_INCOMPLETE:" + ",".join(missing))
+        references.update(
+            str(row[0])
+            for row in conn.execute("SELECT capture_session_id FROM medallion_audit.capture_session_receipts").fetchall()
+            if row[0] is not None
+        )
+        for row in conn.execute("SELECT DISTINCT batch_key FROM bronze.ingest_batches").fetchall():
+            key = str(row[0])
+            parts = key.split(":")
+            if len(parts) >= 3 and parts[0] == "kite":
+                references.add(parts[1])
+    if manifest_root is None:
+        raise JournalRecoveryError("MANIFEST_ROOT_REQUIRED_FOR_JOURNAL_CLEANUP")
+    if _has_symlink_component(manifest_root) or not manifest_root.is_dir():
         raise JournalRecoveryError(f"MANIFEST_ROOT_MISSING_OR_UNSAFE:{manifest_root}")
     candidates: list[dict[str, Any]] = []
     for session_dir in sorted(root.iterdir(), key=lambda item: item.name):
