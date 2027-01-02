@@ -11,9 +11,10 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from uuid import uuid4
 
 import duckdb
@@ -820,18 +821,26 @@ def repair_failed_session(
     }
 
 
-def _probe_medallion_owner_lock(db_path: Path) -> str:
-    """Non-blocking check of the canonical Medallion owner advisory lock."""
+@contextmanager
+def _medallion_owner_lock_guard(db_path: Path) -> Iterator[None]:
+    """Hold the same advisory lock used by MedallionCaptureConsumer."""
     lock_path = db_path.parent / ".locks" / "medallion-store-owner.lock"
     if _has_symlink_component(lock_path):
         raise JournalRecoveryError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
-    if not lock_path.exists():
-        return "NOT_PRESENT"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if _has_symlink_component(lock_path):
+        raise JournalRecoveryError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
     try:
-        handle = lock_path.open("r+b")
+        handle = lock_path.open("a+b")
     except OSError as exc:
         raise JournalRecoveryError(f"MEDALLION_OWNER_LOCK_UNREADABLE:{type(exc).__name__}") from exc
+    lock_acquired = False
     try:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+            os.fsync(handle.fileno())
         handle.seek(0)
         try:
             if os.name == "nt":
@@ -841,6 +850,7 @@ def _probe_medallion_owner_lock(db_path: Path) -> str:
             else:
                 fcntl_module = __import__("fcntl")
                 fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_EX | fcntl_module.LOCK_NB)
+            lock_acquired = True
         except OSError as exc:
             if exc.errno in {
                 errno.EACCES,
@@ -848,21 +858,25 @@ def _probe_medallion_owner_lock(db_path: Path) -> str:
                 errno.EDEADLK,
                 getattr(errno, "EDEADLOCK", errno.EDEADLK),
             }:
-                return "HELD"
-            raise JournalRecoveryError(f"MEDALLION_OWNER_LOCK_PROBE_FAILED:{type(exc).__name__}") from exc
-        try:
-            handle.seek(0)
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_UN)
-        except OSError as exc:
-            raise JournalRecoveryError(f"MEDALLION_OWNER_LOCK_RELEASE_FAILED:{type(exc).__name__}") from exc
-        return "FREE"
+                raise JournalRecoveryError("MEDALLION_STORE_OWNER_LOCK_HELD") from exc
+            raise JournalRecoveryError(f"MEDALLION_OWNER_LOCK_ACQUIRE_FAILED:{type(exc).__name__}") from exc
+        yield
     finally:
-        handle.close()
+        if lock_acquired:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl_module = __import__("fcntl")
+                    fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_UN)
+            finally:
+                handle.close()
+        else:
+            handle.close()
+
 
 
 def inspect_medallion_orphan_attempts(
@@ -1034,77 +1048,107 @@ def repair_medallion_orphan_attempt(
     if not owner_stopped:
         raise JournalRecoveryError("OWNER_STOPPED_CONFIRMATION_REQUIRED")
     _validate_stale_after_minutes(stale_after_minutes)
-    lock_state = _probe_medallion_owner_lock(db_path)
-    if lock_state == "HELD":
-        raise JournalRecoveryError("MEDALLION_STORE_OWNER_LOCK_HELD")
-    plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=stale_after_minutes)
-    candidates = [row for row in plan["candidates"] if row["job_id"] == job_id]
-    if len(candidates) != 1 or candidates[0]["action"] != "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT":
-        raise JournalRecoveryError("JOB_NOT_A_SAFE_STALE_PARENT_ATTEMPT")
-    conn = duckdb.connect(str(db_path))
-    try:
-        conn.execute("BEGIN TRANSACTION")
+    if _has_symlink_component(db_path) or not db_path.is_file():
+        raise JournalRecoveryError(f"MEDALLION_DATABASE_MISSING_OR_UNSAFE:{db_path}")
+
+    # The lock is held across both the final re-plan and mutation so a normal
+    # Medallion owner cannot start between the safety check and the audit write.
+    with _medallion_owner_lock_guard(db_path):
+        plan = inspect_medallion_orphan_attempts(db_path, stale_after_minutes=stale_after_minutes)
+        candidates = [row for row in plan["candidates"] if row["job_id"] == job_id]
+        if len(candidates) != 1 or candidates[0]["action"] != "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT":
+            raise JournalRecoveryError("JOB_NOT_A_SAFE_STALE_PARENT_ATTEMPT")
+        candidate = candidates[0]
+        conn = duckdb.connect(str(db_path))
         try:
-            existing = conn.execute(
-                """
-                SELECT event_index, state, reason_code
-                FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
-                """,
-                [job_id],
-            ).fetchall()
-            if not (
-                len(existing) == 2
-                and (existing[0][0], existing[0][1], existing[0][2]) == (1, "PLANNED", None)
-                and (existing[1][0], existing[1][1], existing[1][2]) == (2, "RUNNING", None)
-            ):
-                raise JournalRecoveryError("CENTRAL_AUDIT_JOB_CHANGED_AFTER_PLAN")
-            current_max_recorded = conn.execute(
-                "SELECT max(recorded_at) FROM medallion_audit.job_events WHERE job_id=?",
-                [job_id],
-            ).fetchone()
-            latest_recorded = _aware(current_max_recorded[0]) if current_max_recorded else None
-            if latest_recorded is None or latest_recorded > datetime.now(UTC) - timedelta(minutes=stale_after_minutes):
-                raise JournalRecoveryError("CENTRAL_AUDIT_ATTEMPT_NO_LONGER_STALE")
-            receipt_count = int(
-                conn.execute(
-                    "SELECT count(*) FROM medallion_audit.capture_session_receipts WHERE ingestion_job_id=?",
-                    [job_id],
-                ).fetchone()[0]
-            )
-            if receipt_count:
-                raise JournalRecoveryError("SESSION_RECEIPT_APPEARED_AFTER_PLAN")
-            active_child_count = int(
-                conn.execute(
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                job_row = conn.execute(
                     """
-                    WITH latest AS (
-                        SELECT job_id, state,
-                               row_number() OVER (PARTITION BY job_id ORDER BY event_index DESC) AS rn
-                        FROM medallion_audit.job_events
-                    )
-                    SELECT count(*)
-                    FROM medallion_audit.jobs AS child
-                    LEFT JOIN latest ON latest.job_id=child.job_id AND latest.rn=1
-                    WHERE child.parent_job_id=?
-                      AND (latest.state IS NULL OR latest.state NOT IN ('SUCCEEDED','FAILED','CANCELLED'))
+                    SELECT command_name, parent_job_id, scope_ref
+                    FROM medallion_audit.jobs WHERE job_id=?
                     """,
                     [job_id],
-                ).fetchone()[0]
-            )
-            if active_child_count:
-                raise JournalRecoveryError("ACTIVE_CHILD_INGESTION_JOBS_REMAIN")
-            ledger = AuditLedger(conn)
-            ledger.transition(job_id, JobState.CANCELLED, reason_code="INTERRUPTED")
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-    finally:
-        conn.close()
+                ).fetchone()
+                if (
+                    job_row is None
+                    or job_row[0] != _SESSION_INGEST_COMMAND
+                    or job_row[1] is not None
+                    or job_row[2] != candidate["scope_ref"]
+                ):
+                    raise JournalRecoveryError("CENTRAL_AUDIT_JOB_IDENTITY_CHANGED_AFTER_PLAN")
+                existing = conn.execute(
+                    """
+                    SELECT event_index, state, recorded_at, reason_code
+                    FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
+                    """,
+                    [job_id],
+                ).fetchall()
+                if not (
+                    len(existing) == 2
+                    and (existing[0][0], existing[0][1], existing[0][3]) == (1, "PLANNED", None)
+                    and (existing[1][0], existing[1][1], existing[1][3]) == (2, "RUNNING", None)
+                    and _aware(existing[0][2]) is not None
+                    and _aware(existing[1][2]) is not None
+                    and _aware(existing[0][2]) <= _aware(existing[1][2])
+                ):
+                    raise JournalRecoveryError("CENTRAL_AUDIT_JOB_CHANGED_AFTER_PLAN")
+                latest_recorded = _aware(existing[-1][2])
+                if latest_recorded is None or latest_recorded > datetime.now(UTC) - timedelta(minutes=stale_after_minutes):
+                    raise JournalRecoveryError("CENTRAL_AUDIT_ATTEMPT_NO_LONGER_STALE")
+                receipt_count = int(
+                    conn.execute(
+                        "SELECT count(*) FROM medallion_audit.capture_session_receipts WHERE ingestion_job_id=?",
+                        [job_id],
+                    ).fetchone()[0]
+                )
+                if receipt_count:
+                    raise JournalRecoveryError("SESSION_RECEIPT_APPEARED_AFTER_PLAN")
+                same_scope_attempts = int(
+                    conn.execute(
+                        """
+                        SELECT count(*) FROM medallion_audit.jobs
+                        WHERE scope_ref=? AND job_id<>? AND command_name=?
+                        """,
+                        [candidate["scope_ref"], job_id, _SESSION_INGEST_COMMAND],
+                    ).fetchone()[0]
+                )
+                if same_scope_attempts:
+                    raise JournalRecoveryError("DUPLICATE_SCOPE_ATTEMPT_APPEARED_AFTER_PLAN")
+                active_child_count = int(
+                    conn.execute(
+                        """
+                        WITH latest AS (
+                            SELECT job_id, state,
+                                   row_number() OVER (PARTITION BY job_id ORDER BY event_index DESC) AS rn
+                            FROM medallion_audit.job_events
+                        )
+                        SELECT count(*)
+                        FROM medallion_audit.jobs AS child
+                        LEFT JOIN latest ON latest.job_id=child.job_id AND latest.rn=1
+                        WHERE child.parent_job_id=?
+                          AND (latest.state IS NULL OR latest.state NOT IN ('SUCCEEDED','FAILED','CANCELLED'))
+                        """,
+                        [job_id],
+                    ).fetchone()[0]
+                )
+                if active_child_count:
+                    raise JournalRecoveryError("ACTIVE_CHILD_INGESTION_JOBS_REMAIN")
+                ledger = AuditLedger(conn)
+                ledger.transition(job_id, JobState.CANCELLED, reason_code="INTERRUPTED")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+
     return {
         "status": "CENTRAL_AUDIT_ATTEMPT_CANCELLED",
         "job_id": job_id,
         "terminal_state": "CANCELLED",
         "reason_code": "INTERRUPTED",
+        "owner_lock_held_during_write": True,
         "decision_eligibility_asserted": False,
     }
 
