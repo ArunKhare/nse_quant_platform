@@ -802,7 +802,7 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
                 "audit.duckdb",
                 "session_start.json",
                 "session_final.json",
-                "ack-000001.json",
+                "ack-000000000001.json",
                 "part-0000.parquet",
                 "segments.tar.gz",
             ] * 2
