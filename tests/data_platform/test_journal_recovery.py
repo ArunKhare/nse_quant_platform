@@ -157,6 +157,21 @@ def test_corrupt_acknowledgement_blocks_recovery_and_is_not_rewritten(tmp_path: 
         )
 
 
+def test_missing_acknowledgement_manifest_root_blocks_recovery(tmp_path: Path) -> None:
+    session_dir, _, _ = _capture_fixture(tmp_path)
+    plan = assess_session(
+        session_dir,
+        manifest_root=tmp_path / "missing-manifest-root",
+    )
+    assert plan["action"] == "BLOCKED_ACKNOWLEDGEMENT_MANIFEST_ROOT"
+    with pytest.raises(JournalRecoveryError, match="SESSION_NOT_RECOVERABLE"):
+        repair_failed_session(
+            session_dir,
+            manifest_root=tmp_path / "missing-manifest-root",
+            owner_stopped=True,
+        )
+
+
 def test_unsealed_extra_segment_blocks_recovery(tmp_path: Path) -> None:
     session_dir, manifest_root, _ = _capture_fixture(tmp_path)
     (session_dir / "segment-000002.jsonl").write_bytes(b'{"incomplete":')
@@ -432,6 +447,27 @@ def test_stale_orphan_parent_attempt_requires_exact_history_and_is_cancelled(tmp
             [job_id],
         ).fetchone()[0]
     assert state == "CANCELLED"
+
+
+def test_orphan_parent_without_content_addressed_session_plan_is_blocked(tmp_path: Path) -> None:
+    db_path = tmp_path / "medallion.duckdb"
+    job_id = _make_orphan_job(db_path)
+    manifest_root = db_path.parent / "manifests" / "capture_ingestion"
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        scope_ref = conn.execute(
+            "SELECT scope_ref FROM medallion_audit.jobs WHERE job_id=?",
+            [job_id],
+        ).fetchone()[0]
+    (manifest_root / f"{str(scope_ref).removeprefix('sha256:')}.json").unlink()
+
+    plan = inspect_medallion_orphan_attempts(
+        db_path,
+        manifest_root=manifest_root,
+        stale_after_minutes=30,
+    )
+    [candidate] = [row for row in plan["candidates"] if row["job_id"] == job_id]
+    assert candidate["action"] == "BLOCKED_OR_NOT_AN_ORPHAN"
+    assert candidate["scope_plan_status"] == "SESSION_PLAN_MISSING_OR_UNSAFE"
 
 
 def test_active_child_job_blocks_orphan_parent_repair(tmp_path: Path) -> None:
