@@ -79,6 +79,8 @@ def _has_symlink_component(path: Path) -> bool:
 @contextmanager
 def medallion_store_owner_lock(db_path: Path) -> Iterator[None]:
     """Hold the same advisory lock used by MedallionCaptureConsumer."""
+    if _has_symlink_component(db_path):
+        raise RuntimeError("MEDALLION_DATABASE_PATH_CONTAINS_SYMLINK")
     lock_path = db_path.expanduser().absolute().parent / ".locks" / "medallion-store-owner.lock"
     if _has_symlink_component(lock_path):
         raise RuntimeError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
