@@ -51,6 +51,12 @@ uv run python scripts/utility-on-demand/journal-recovery.py inspect
 
 This checks the journal metadata, per-session audit history, sealed segment integrity, acknowledgement coverage, and the existence/shape of central Medallion receipts and batches. It writes a detailed report and summary by action.
 
+For a focused list of sessions that are not ready for ingestion:
+
+~~~powershell
+uv run python scripts/utility-on-demand/journal-recovery.py failed
+~~~
+
 For a full read-only journal → Bronze → Silver reconciliation:
 
 ~~~powershell
@@ -165,7 +171,7 @@ The legacy filenames remain for existing operational references, but each now de
 | Existing script | Canonical operation |
 |---|---|
 | audit-job.py | inspect |
-| find_failed.py | inspect |
+| find_failed.py | failed |
 | cleanup_empty_journals.py | cleanup |
 | reconcile_capture_bronze.py | reconcile |
 | recover_failed_sessions.py | recover |
