@@ -307,6 +307,7 @@ def _write_bronze_lifecycle_receipt(paths: dict[str, Any], *, action: str = "DON
     archive_dir = journal_archive_root / SESSION_ID
     archive_dir.mkdir(parents=True)
     verified_at = "2027-01-02T10:00:00+00:00"
+    pruned_at = "2027-01-02T10:00:30+00:00"
     unlinked_at = "2027-01-02T10:01:00+00:00"
     parity_evidence = {
         "session_id": SESSION_ID,
@@ -334,6 +335,7 @@ def _write_bronze_lifecycle_receipt(paths: dict[str, Any], *, action: str = "DON
         "archive_sha256": "a" * 64,
         "originals_deleted": True,
         "deleted_file_count": 2,
+        "bronze_pruned_at_utc": pruned_at,
         "last_unlink_at_utc": unlinked_at,
     }
     if include_parity:
