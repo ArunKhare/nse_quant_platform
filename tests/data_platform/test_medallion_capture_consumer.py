@@ -290,7 +290,15 @@ def _make_pruned_archive_conn(
 ) -> duckdb.DuckDBPyConnection:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA bronze")
-    conn.execute("CREATE TABLE bronze.event_variants (capture_session_id VARCHAR, first_batch_key VARCHAR, payload_format VARCHAR)")
+    conn.execute(
+        """
+        CREATE TABLE bronze.event_variants (
+            capture_session_id VARCHAR,
+            first_batch_key VARCHAR,
+            payload_format VARCHAR
+        )
+        """
+    )
     if bronze_rows:
         conn.executemany(
             "INSERT INTO bronze.event_variants (capture_session_id) VALUES (?)",
@@ -300,11 +308,49 @@ def _make_pruned_archive_conn(
     conn.execute("CREATE SCHEMA silver")
     conn.execute("CREATE TABLE silver.market_observations (capture_session_id VARCHAR)")
     conn.execute("INSERT INTO silver.market_observations VALUES (?)", [session_id])
-    conn.execute("CREATE TABLE silver.native_option_chain_session_receipts (capture_session_id VARCHAR, parent_job_id VARCHAR, publication_asserted BOOLEAN, decision_eligibility_asserted BOOLEAN)")
+    conn.execute(
+        """
+        CREATE TABLE silver.native_option_chain_session_receipts (
+            capture_session_id VARCHAR,
+            parent_job_id VARCHAR,
+            publication_asserted BOOLEAN,
+            decision_eligibility_asserted BOOLEAN
+        )
+        """
+    )
     conn.execute("CREATE SCHEMA medallion_audit")
-    conn.execute("CREATE TABLE medallion_audit.capture_session_receipts (capture_session_id VARCHAR, ingestion_job_id VARCHAR, manifest_sha256 VARCHAR, segment_count BIGINT, record_count BIGINT)")
-    conn.execute("CREATE TABLE medallion_audit.jobs (job_id VARCHAR, command_name VARCHAR, parent_job_id VARCHAR, scope_ref VARCHAR)")
-    conn.execute("CREATE TABLE medallion_audit.job_events (job_id VARCHAR, event_index BIGINT, state VARCHAR, recorded_at TIMESTAMPTZ, reason_code VARCHAR)")
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.capture_session_receipts (
+            capture_session_id VARCHAR,
+            ingestion_job_id VARCHAR,
+            manifest_sha256 VARCHAR,
+            segment_count BIGINT,
+            record_count BIGINT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.jobs (
+            job_id VARCHAR,
+            command_name VARCHAR,
+            parent_job_id VARCHAR,
+            scope_ref VARCHAR
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.job_events (
+            job_id VARCHAR,
+            event_index BIGINT,
+            state VARCHAR,
+            recorded_at TIMESTAMPTZ,
+            reason_code VARCHAR
+        )
+        """
+    )
     _add_pruned_session_receipt(conn, session_id)
     return conn
 
@@ -320,7 +366,12 @@ def _add_pruned_session_receipt(conn: duckdb.DuckDBPyConnection, session_id: str
         [job_id, "medallion.ingest_kite_session@1", "sha256:" + "a" * 64],
     )
     conn.execute(
-        "INSERT INTO medallion_audit.job_events VALUES (?, 1, 'PLANNED', now(), NULL), (?, 2, 'RUNNING', now(), NULL), (?, 3, 'SUCCEEDED', now(), NULL)",
+        """
+        INSERT INTO medallion_audit.job_events VALUES
+            (?, 1, 'PLANNED', now(), NULL),
+            (?, 2, 'RUNNING', now(), NULL),
+            (?, 3, 'SUCCEEDED', now(), NULL)
+        """,
         [job_id, job_id, job_id],
     )
     conn.execute(
