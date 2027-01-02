@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from pathlib import Path
 
 import duckdb
@@ -9,6 +10,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     archive_session_journals,
     delete_session_rows_by_sequence_chunks,
     is_session_sealed,
+    medallion_store_owner_lock,
     offload_closed_session,
     update_offload_prune_status,
     verify_offload_manifest,
@@ -72,8 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.db_path.is_file():
         raise FileNotFoundError(args.db_path)
     if args.refresh_only:
-        with duckdb.connect(str(args.db_path)) as conn:
-            routed = ensure_event_variants_union_view(conn, parquet_root=args.parquet_root)
+        with medallion_store_owner_lock(args.db_path):
+            with duckdb.connect(str(args.db_path)) as conn:
+                routed = ensure_event_variants_union_view(conn, parquet_root=args.parquet_root)
         print(dumps_pretty({"status": "VIEW_REFRESHED", "parquet_sessions": routed}))
         return 0
     if args.delete_archived_segments and not args.archive_journals:
@@ -84,104 +87,106 @@ def main(argv: list[str] | None = None) -> int:
         if not sealed or session_dir.is_symlink() or (session_dir / "session_final.json").is_symlink():
             raise RuntimeError(f"Refusing unsafe session: {reason}")
 
-    conn = duckdb.connect(str(args.db_path))
-    try:
-        result = offload_closed_session(
-            conn,
-            session_id=args.session_id,
-            session_dir=session_dir,
-            parquet_root=args.parquet_root,
-            source=args.source,
-            session_date=args.session_date,
-            dry_run=args.dry_run,
-            delete_from_duckdb=False,
-            active_session_id=args.active_session_id,
-        )
-
-        payload: dict[str, object] = {
-            "session_id": result.session_id,
-            "status": result.status,
-            "reason": result.reason,
-            "row_count": result.row_count,
-            "manifest_path": str(result.manifest_path) if result.manifest_path else None,
-        }
-
-        if args.prune and not args.dry_run:
-            manifest_verified, manifest_reason = verify_offload_manifest(
-                args.parquet_root,
-                args.session_id,
-                require_pruned=False,
-            )
-            if not manifest_verified:
-                raise RuntimeError(f"Refusing to prune session {args.session_id}: {manifest_reason}")
-            prune_gate = verify_session_for_offload_prune(
+    lock_scope = medallion_store_owner_lock(args.db_path) if not args.dry_run else nullcontext()
+    with lock_scope:
+        conn = duckdb.connect(str(args.db_path))
+        try:
+            result = offload_closed_session(
                 conn,
                 session_id=args.session_id,
                 session_dir=session_dir,
                 parquet_root=args.parquet_root,
-                manifest_root=args.parquet_root.parent / "manifests" / "capture_ingestion",
+                source=args.source,
+                session_date=args.session_date,
+                dry_run=args.dry_run,
+                delete_from_duckdb=False,
+                active_session_id=args.active_session_id,
             )
-            if prune_gate.get("status") != "PASS":
-                raise RuntimeError(
-                    f"Blocked unsafe compaction for {args.session_id}: {prune_gate.get('reason')}"
+    
+            payload: dict[str, object] = {
+                "session_id": result.session_id,
+                "status": result.status,
+                "reason": result.reason,
+                "row_count": result.row_count,
+                "manifest_path": str(result.manifest_path) if result.manifest_path else None,
+            }
+    
+            if args.prune and not args.dry_run:
+                manifest_verified, manifest_reason = verify_offload_manifest(
+                    args.parquet_root,
+                    args.session_id,
+                    require_pruned=False,
                 )
-            payload["prune_gate"] = prune_gate
-            payload["union_view_offloaded_session_count"] = len(
-                prune_gate.get("union_view_routed_sessions", [])
-            )
-            prune_stats = delete_session_rows_by_sequence_chunks(
-                conn,
-                session_id=args.session_id,
-                chunk_rows=args.chunk_rows,
-                checkpoint_every_chunks=args.checkpoint_every_chunks,
-                max_chunks=args.max_chunks,
-                require_manifest_verified=True,
-                manifest_verified=manifest_verified,
-            )
-            prune_payload: dict[str, object] = {
-                "chunks_executed": prune_stats.chunks_executed,
-                "rows_deleted": prune_stats.rows_deleted,
-                "checkpoints_executed": prune_stats.checkpoints_executed,
-                "last_deleted_sequence": prune_stats.last_deleted_sequence,
-            }
-            prune_payload["fully_pruned"] = update_offload_prune_status(
-                conn,
-                session_id=args.session_id,
-                parquet_root=args.parquet_root,
-            )
-            payload["prune"] = prune_payload
-
-        if args.create_union_view and not args.dry_run and not args.prune:
-            offloaded_ids = ensure_event_variants_union_view(conn, parquet_root=args.parquet_root)
-            payload["union_view_offloaded_session_count"] = len(offloaded_ids)
-
-        if args.archive_journals and not args.dry_run:
-            archive_root = args.archive_root or (args.parquet_root.parent / "archive" / "journals")
-            archive_stats = archive_session_journals(
-                session_id=args.session_id,
-                session_dir=session_dir,
-                archive_root=archive_root,
-                parquet_root=args.parquet_root,
-                conn=conn,
-                delete_originals=args.delete_archived_segments,
-            )
-            if archive_stats.status == "SKIPPED":
-                raise RuntimeError(f"Could not archive session {args.session_id}: {archive_stats.reason}")
-            payload["archive"] = {
-                "status": archive_stats.status,
-                "reason": archive_stats.reason,
-                "archive_path": str(archive_stats.archive_path) if archive_stats.archive_path else None,
-                "manifest_path": str(archive_stats.manifest_path) if archive_stats.manifest_path else None,
-                "file_count": archive_stats.file_count,
-                "original_bytes": archive_stats.original_bytes,
-                "archive_bytes": archive_stats.archive_bytes,
-                "deleted_source_files": archive_stats.deleted_source_files,
-            }
-
-        print(dumps_pretty(payload, sort_keys=True, indent=2))
-        return 0
-    finally:
-        conn.close()
+                if not manifest_verified:
+                    raise RuntimeError(f"Refusing to prune session {args.session_id}: {manifest_reason}")
+                prune_gate = verify_session_for_offload_prune(
+                    conn,
+                    session_id=args.session_id,
+                    session_dir=session_dir,
+                    parquet_root=args.parquet_root,
+                    manifest_root=args.parquet_root.parent / "manifests" / "capture_ingestion",
+                )
+                if prune_gate.get("status") != "PASS":
+                    raise RuntimeError(
+                        f"Blocked unsafe compaction for {args.session_id}: {prune_gate.get('reason')}"
+                    )
+                payload["prune_gate"] = prune_gate
+                payload["union_view_offloaded_session_count"] = len(
+                    prune_gate.get("union_view_routed_sessions", [])
+                )
+                prune_stats = delete_session_rows_by_sequence_chunks(
+                    conn,
+                    session_id=args.session_id,
+                    chunk_rows=args.chunk_rows,
+                    checkpoint_every_chunks=args.checkpoint_every_chunks,
+                    max_chunks=args.max_chunks,
+                    require_manifest_verified=True,
+                    manifest_verified=manifest_verified,
+                )
+                prune_payload: dict[str, object] = {
+                    "chunks_executed": prune_stats.chunks_executed,
+                    "rows_deleted": prune_stats.rows_deleted,
+                    "checkpoints_executed": prune_stats.checkpoints_executed,
+                    "last_deleted_sequence": prune_stats.last_deleted_sequence,
+                }
+                prune_payload["fully_pruned"] = update_offload_prune_status(
+                    conn,
+                    session_id=args.session_id,
+                    parquet_root=args.parquet_root,
+                )
+                payload["prune"] = prune_payload
+    
+            if args.create_union_view and not args.dry_run and not args.prune:
+                offloaded_ids = ensure_event_variants_union_view(conn, parquet_root=args.parquet_root)
+                payload["union_view_offloaded_session_count"] = len(offloaded_ids)
+    
+            if args.archive_journals and not args.dry_run:
+                archive_root = args.archive_root or (args.parquet_root.parent / "archive" / "journals")
+                archive_stats = archive_session_journals(
+                    session_id=args.session_id,
+                    session_dir=session_dir,
+                    archive_root=archive_root,
+                    parquet_root=args.parquet_root,
+                    conn=conn,
+                    delete_originals=args.delete_archived_segments,
+                )
+                if archive_stats.status == "SKIPPED":
+                    raise RuntimeError(f"Could not archive session {args.session_id}: {archive_stats.reason}")
+                payload["archive"] = {
+                    "status": archive_stats.status,
+                    "reason": archive_stats.reason,
+                    "archive_path": str(archive_stats.archive_path) if archive_stats.archive_path else None,
+                    "manifest_path": str(archive_stats.manifest_path) if archive_stats.manifest_path else None,
+                    "file_count": archive_stats.file_count,
+                    "original_bytes": archive_stats.original_bytes,
+                    "archive_bytes": archive_stats.archive_bytes,
+                    "deleted_source_files": archive_stats.deleted_source_files,
+                }
+    
+            print(dumps_pretty(payload, sort_keys=True, indent=2))
+            return 0
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":
