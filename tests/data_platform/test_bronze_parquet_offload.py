@@ -301,10 +301,16 @@ def _stage_pruned_session(
         capture_ledger.transition(capture_job, JobState.RUNNING)
         captured_at = datetime.now(UTC)
         for index in range(3):
+            token = 256265 + index
+            tick = {
+                "instrument_token": token,
+                "last_price": 25_000.0 + index,
+            }
             journal.append(
-                f"raw-frame-{index}".encode("utf-8"),
+                orjson.dumps(tick, option=orjson.OPT_SORT_KEYS),
                 received_at=captured_at + timedelta(microseconds=index),
-                payload_format="kite_ws_binary_payload",
+                payload_format="kite_decoded_tick_json@1",
+                instrument_ref=f"NSE:NIFTY:SPOT:{token}",
             )
         journal.close(clean=True, audit_job_id=capture_job)
         capture_ledger.transition(capture_job, JobState.SUCCEEDED)
