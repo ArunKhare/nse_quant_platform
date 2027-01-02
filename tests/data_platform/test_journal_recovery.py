@@ -488,10 +488,21 @@ def test_empty_directory_cleanup_requires_reference_sources_and_keeps_referenced
     root.mkdir()
     empty = root / "empty-unreferenced"
     referenced = root / "referenced"
+    offload_referenced = root / "offload-referenced"
+    archive_referenced = root / "archive-referenced"
     empty.mkdir()
     referenced.mkdir()
+    offload_referenced.mkdir()
+    archive_referenced.mkdir()
     manifest_root = tmp_path / "manifests"
     manifest_root.mkdir()
+    offload_root = db_path.parent / "bronze_parquet" / "event_variants" / "session_id=offload-referenced"
+    offload_root.mkdir(parents=True)
+    (offload_root / "_offload_manifest.json").write_text(
+        json.dumps({"session_id": "offload-referenced"}),
+        encoding="utf-8",
+    )
+    (db_path.parent / "archive" / "journals" / "archive-referenced").mkdir(parents=True)
 
     with _central_medallion_db(db_path) as conn:
         conn.execute(
@@ -507,6 +518,8 @@ def test_empty_directory_cleanup_requires_reference_sources_and_keeps_referenced
     actions = {row["session_id"]: row["action"] for row in plan["candidates"]}
     assert actions["empty-unreferenced"] == "READY_TO_REMOVE_EMPTY_DIRECTORY"
     assert actions["referenced"] == "KEEP"
+    assert actions["offload-referenced"] == "KEEP"
+    assert actions["archive-referenced"] == "KEEP"
 
     result = apply_empty_directory_cleanup(
         root,
