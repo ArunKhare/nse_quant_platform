@@ -166,6 +166,8 @@ def _load_bronze_lifecycle_evidence(plan_path: Path, journal_archive_root: Path)
         if not isinstance(row, dict) or not isinstance(row.get("session_id"), str):
             raise ManifestLifecycleError("BRONZE_LIFECYCLE_SESSION_ROW_INVALID")
         sid = row["session_id"]
+        if _SESSION_ID.fullmatch(sid) is None:
+            raise ManifestLifecycleError("BRONZE_LIFECYCLE_SESSION_ID_INVALID")
         if sid in by_session:
             raise ManifestLifecycleError(f"BRONZE_LIFECYCLE_DUPLICATE_SESSION:{sid}")
         by_session[sid] = None
