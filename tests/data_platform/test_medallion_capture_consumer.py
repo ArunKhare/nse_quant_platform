@@ -20,6 +20,7 @@ from nse_quant.data_platform import medallion_capture_consumer as consumer_modul
 from nse_quant.data_platform import native_kite_capture as capture_module
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.json_codec import dumps_pretty, sha256_hex
 from nse_quant.data_platform.bronze import (
     BronzeEvent,
     BronzeEventStore,
@@ -190,11 +191,31 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
     parquet_partition.mkdir(parents=True, exist_ok=True)
     parquet_file = parquet_partition / "part-0000.parquet"
     parquet_file.write_bytes(b"verified parquet bytes")
+    parity_evidence = {
+        "session_id": session_id,
+        "verified_at_utc": "2027-01-01T10:00:00+00:00",
+        "report": {
+            "session_id": session_id,
+            "payload_format": "kite_decoded_tick_json@1",
+            "parity_ok": True,
+            "duplicate_free": True,
+            "source_identity_preserved": True,
+            "compaction_safe": True,
+            "diff": {
+                "missing_in_silver_distinct_events": 0,
+                "extra_in_silver_distinct_events": 0,
+            },
+        },
+    }
+    parity_digest = sha256_hex(dumps_pretty(parity_evidence, sort_keys=True, indent=2).encode("utf-8"))
     (parquet_partition / "_offload_manifest.json").write_text(
         json.dumps(
             {
                 "session_id": session_id,
                 "duckdb_pruned": True,
+                "parity_evidence": parity_evidence,
+                "parity_evidence_sha256": parity_digest,
+                "pruned_at_utc": "2027-01-01T10:01:00+00:00",
                 "parquet_files": [
                     {
                         "name": parquet_file.name,
@@ -223,6 +244,14 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
                 "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
                 "file_count": 2,
                 "members": [segment.name, seal.name],
+                "segment_count": 1,
+                "seal_count": 1,
+                "originals_deleted": True,
+                "deleted_file_count": 2,
+                "parity_evidence": parity_evidence,
+                "parity_evidence_sha256": parity_digest,
+                "bronze_pruned_at_utc": "2027-01-01T10:01:00+00:00",
+                "last_unlink_at_utc": "2027-01-01T10:02:00+00:00",
             }
         ),
         encoding="utf-8",
@@ -246,7 +275,33 @@ def _make_pruned_archive_conn(
     conn.execute("CREATE SCHEMA silver")
     conn.execute("CREATE TABLE silver.market_observations (capture_session_id VARCHAR)")
     conn.execute("INSERT INTO silver.market_observations VALUES (?)", [session_id])
+    conn.execute("CREATE TABLE silver.native_option_chain_session_receipts (capture_session_id VARCHAR, parent_job_id VARCHAR, publication_asserted BOOLEAN, decision_eligibility_asserted BOOLEAN)")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute("CREATE TABLE medallion_audit.capture_session_receipts (capture_session_id VARCHAR, ingestion_job_id VARCHAR, manifest_sha256 VARCHAR, segment_count BIGINT, record_count BIGINT)")
+    conn.execute("CREATE TABLE medallion_audit.jobs (job_id VARCHAR, command_name VARCHAR, parent_job_id VARCHAR, scope_ref VARCHAR)")
+    conn.execute("CREATE TABLE medallion_audit.job_events (job_id VARCHAR, event_index BIGINT, state VARCHAR, recorded_at TIMESTAMPTZ, reason_code VARCHAR)")
+    _add_pruned_session_receipt(conn, session_id)
     return conn
+
+
+def _add_pruned_session_receipt(conn: duckdb.DuckDBPyConnection, session_id: str) -> None:
+    job_id = f"ingestion-{session_id}"
+    conn.execute(
+        "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, 1, 1)",
+        [session_id, job_id, "a" * 64],
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.jobs VALUES (?, ?, NULL, ?)",
+        [job_id, "medallion.ingest_kite_session@1", "sha256:" + "a" * 64],
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.job_events VALUES (?, 1, 'PLANNED', now(), NULL), (?, 2, 'RUNNING', now(), NULL), (?, 3, 'SUCCEEDED', now(), NULL)",
+        [job_id, job_id, job_id],
+    )
+    conn.execute(
+        "INSERT INTO silver.native_option_chain_session_receipts VALUES (?, ?, FALSE, FALSE)",
+        [session_id, job_id],
+    )
 
 
 def test_segment_prepare_worker_count_is_applied_to_consumer(tmp_path: Path) -> None:
@@ -404,6 +459,7 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
         _write_pruned_archive(consumer, session_id)
     raw_conn = _make_pruned_archive_conn(session_id="session-a")
     raw_conn.execute("INSERT INTO silver.market_observations VALUES ('session-b')")
+    _add_pruned_session_receipt(raw_conn, "session-b")
     raw_conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
     conn = _CountingConnection(raw_conn)
     walks = _count_manifest_walks(monkeypatch)
@@ -500,10 +556,6 @@ def test_consumer_skips_fully_pruned_archived_large_session_before_seal_scan(tmp
     consumer = _consumer(tmp_path, journal_root)
     _write_pruned_archive(consumer, session_id)
     conn = _make_pruned_archive_conn(session_id=session_id)
-    conn.execute("CREATE SCHEMA medallion_audit")
-    conn.execute(
-        "CREATE TABLE medallion_audit.capture_session_receipts (capture_session_id VARCHAR, ingestion_job_id VARCHAR)"
-    )
     try:
         outcomes = consumer._consume_ready_sessions(
             conn,
