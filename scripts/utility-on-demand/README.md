@@ -65,7 +65,39 @@ uv run python scripts/utility-on-demand/journal-recovery.py inspect --deep
 
 Deep reconciliation is intentionally more expensive. It uses the existing strict reconcile_capture_session path, including the session plan manifest, per-segment receipt and artifact checks, Bronze row/source/duplicate checks, and the configured Silver projection checks.
 
-### 2. Recover a failed but fully sealed session (dry-run first)
+### 2. Restore missing journal segments from a verified cold archive
+
+The normal Medallion consumer skips a session when it determines that the session
+is already pruned and archived. If the journal segment/seal files have been
+removed but ingestion is incomplete, first reconstruct the missing source files
+from the existing journal archive. This operation does not rewrite
+session_final.json, ACKs, capture audit history, or any existing source file.
+
+Dry-run one session:
+
+~~~powershell
+uv run python scripts/utility-on-demand/journal-recovery.py rehydrate --session <SESSION_ID>
+~~~
+
+Review the verified TAR digest, archive manifest digest, member inventory and
+missing files. Then stop the relevant owners and apply:
+
+~~~powershell
+uv run python scripts/utility-on-demand/journal-recovery.py rehydrate --session <SESSION_ID> --apply --owner-stopped
+~~~
+
+After restoration, use the ordinary recovery and owner ingestion path. A FAILED
+session may still need promotion to INTERRUPTED; an INTERRUPTED/CLOSED session
+can be replayed directly by the Medallion owner. Restoration alone is not an
+ingestion receipt or Silver parity result.
+
+The operation requires a valid per-session archive_manifest.json, a verified
+segments.tar.gz, matching member inventory, intact session_start/session_final
+metadata, original ACK files and their content-addressed manifest copies. A
+conflicting existing segment or seal blocks the complete restore; it is never
+overwritten.
+
+### 3. Recover a failed but fully sealed session (dry-run first)
 
 ~~~powershell
 uv run python scripts/utility-on-demand/journal-recovery.py recover --session <SESSION_ID>
@@ -87,7 +119,7 @@ uv run python scripts/utility-on-demand/journal-recovery.py recover --session <S
 
 The only audit transition performed by that path is PLANNED/RUNNING → CANCELLED (INTERRUPTED). The capture audit is never rewritten to SUCCEEDED. The journal final status becomes INTERRUPTED, not CLOSED. The normal Medallion owner can then discover and ingest the interrupted session using its existing interrupted-session contract.
 
-### 3. Reconcile after ingestion
+### 4. Reconcile after ingestion
 
 For one session:
 
@@ -109,7 +141,7 @@ uv run python scripts/utility-on-demand/journal-recovery.py reconcile --all
 
 The result is read-only. A missing central session receipt or partially committed segment set is not repaired by inventing a receipt. Restart the normal MedallionCaptureConsumer owner so it can replay the deterministic segment batch identities, re-use valid committed segment receipts, complete remaining Bronze ingestion and publish the session receipt. Run reconciliation again after the owner reports completion.
 
-### 4. Inspect orphaned Medallion parent attempts
+### 5. Inspect orphaned Medallion parent attempts
 
 ~~~powershell
 uv run python scripts/utility-on-demand/journal-recovery.py audit
@@ -125,7 +157,7 @@ uv run python scripts/utility-on-demand/journal-recovery.py repair-audit --job-i
 
 The command probes the canonical Medallion owner advisory lock and blocks while it is held. It rechecks the job history, stale timestamp, receipt absence and child-job states inside the write transaction before appending CANCELLED (INTERRUPTED). It does not update Bronze rows or session receipts.
 
-### 5. Clean only empty, unreferenced session directories
+### 6. Clean only empty, unreferenced session directories
 
 ~~~powershell
 uv run python scripts/utility-on-demand/journal-recovery.py cleanup
@@ -141,7 +173,7 @@ uv run python scripts/utility-on-demand/journal-recovery.py cleanup --session <E
 
 No file is ever deleted by this cleanup operation.
 
-### 6. Progress summary
+### 7. Progress summary
 
 ~~~powershell
 uv run python scripts/utility-on-demand/journal-recovery.py progress
@@ -174,6 +206,7 @@ The legacy filenames remain for existing operational references, but each now de
 | find_failed.py | failed |
 | cleanup_empty_journals.py | cleanup |
 | reconcile_capture_bronze.py | reconcile |
+| rehydrate_archived_segments.py | rehydrate |
 | recover_failed_sessions.py | recover |
 | repair_orphaned_session_attempts.py | repair-audit |
 | session_progress.py | progress |
