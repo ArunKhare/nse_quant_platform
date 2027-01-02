@@ -645,6 +645,112 @@ def update_offload_prune_status(
     return fully_pruned
 
 
+def _verify_journal_archive_source(
+    session_dir: Path,
+    archive_path: Path,
+    expected_names: set[str],
+    manifest_payload: dict[str, object],
+) -> tuple[bool, str, dict[str, object]]:
+    """Round-trip the cold archive with preserved controls and re-run capture health."""
+    required_controls = {"session_start.json", "session_final.json", "audit.duckdb"}
+    controls = sorted(
+        path
+        for path in session_dir.iterdir()
+        if path.name in required_controls
+        or path.name == "instrument_manifest.json"
+        or path.name.startswith("ack-")
+    )
+    found = {path.name for path in controls}
+    if not required_controls.issubset(found):
+        return False, "SESSION_CONTROL_OR_AUDIT_FILES_MISSING", {}
+    if any(path.is_symlink() or not path.is_file() for path in controls):
+        return False, "SESSION_CONTROL_OR_AUDIT_FILE_UNSAFE", {}
+
+    existing_journal_files = {
+        path.name
+        for path in session_dir.iterdir()
+        if path.is_file() and _SEGMENT_ARCHIVE_RE.fullmatch(path.name)
+    }
+    if not existing_journal_files.issubset(expected_names):
+        return False, "SESSION_FILES_NOT_COVERED_BY_ARCHIVE", {}
+
+    try:
+        with tempfile.TemporaryDirectory(prefix=f"journal-archive-verify-{session_dir.name}-") as temporary:
+            scratch = Path(temporary) / session_dir.name
+            scratch.mkdir()
+            for control in controls:
+                shutil.copyfile(control, scratch / control.name)
+
+            with tarfile.open(archive_path, mode="r:gz") as archive:
+                members = archive.getmembers()
+                if len(members) != len(expected_names) or len(members) > 8192:
+                    return False, "ARCHIVE_MEMBER_COUNT_INVALID", {}
+                names: set[str] = set()
+                total_bytes = 0
+                for member in members:
+                    name = member.name
+                    limit = 1_048_576 if name.endswith(".seal.json") else 8_388_608
+                    if (
+                        not member.isfile()
+                        or Path(name).name != name
+                        or _SEGMENT_ARCHIVE_RE.fullmatch(name) is None
+                        or name in names
+                        or type(member.size) is not int
+                        or member.size < 0
+                        or member.size > limit
+                    ):
+                        return False, "ARCHIVE_MEMBER_UNSAFE_OR_OVERSIZE", {}
+                    total_bytes += member.size
+                    if total_bytes > 1_073_741_824:
+                        return False, "ARCHIVE_UNCOMPRESSED_SIZE_LIMIT", {}
+                    names.add(name)
+                    source = archive.extractfile(member)
+                    if source is None:
+                        return False, f"ARCHIVE_MEMBER_UNREADABLE:{name}", {}
+                    with source, (scratch / name).open("xb") as output:
+                        shutil.copyfileobj(source, output, length=1024 * 1024)
+                if names != expected_names:
+                    return False, "ARCHIVE_MEMBER_SET_MISMATCH", {}
+
+            # If an original segment/seal is still present, it must match the
+            # immutable archive bytes. Missing originals are allowed only
+            # because the complete verified archive is the restoration source.
+            for name in existing_journal_files:
+                current = session_dir / name
+                archived = scratch / name
+                if _sha256_file(current) != _sha256_file(archived):
+                    return False, f"ORIGINAL_ARCHIVE_CONFLICT:{name}", {}
+
+            from nse_quant.data_platform.capture_health import inspect_capture
+
+            health = inspect_capture(scratch)
+            if not health.automatic_ingestion_allowed:
+                return False, "ARCHIVED_CAPTURE_NOT_CLEAN:" + ",".join(health.issues), {}
+            acknowledgements = {
+                path.name: _sha256_file(path)
+                for path in sorted(scratch.glob("ack-*.json"))
+            }
+            pins: dict[str, object] = {
+                "capture_source_fingerprint": health.source_fingerprint,
+                "capture_audit_job_id": health.audit_job_id,
+                "capture_audit_sha256": _sha256_file(scratch / "audit.duckdb"),
+                "session_start_sha256": _sha256_file(scratch / "session_start.json"),
+                "session_final_sha256": _sha256_file(scratch / "session_final.json"),
+                "acknowledgement_sha256s": acknowledgements,
+            }
+            for key, value in pins.items():
+                previous = manifest_payload.get(key)
+                if previous is not None and previous != value:
+                    return False, f"ARCHIVE_CONTROL_IDENTITY_MISMATCH:{key}", {}
+            return True, "ARCHIVED_CAPTURE_VERIFIED", pins
+    except (OSError, ValueError, tarfile.TarError, EOFError) as exc:
+        return False, f"ARCHIVED_CAPTURE_VERIFICATION_ERROR:{type(exc).__name__}", {}
+
+
+def _sha256_file(path: Path) -> str:
+    return sha256_file(path)
+
+
 def archive_session_journals(
     *,
     session_id: str,
@@ -856,6 +962,24 @@ def archive_session_journals(
         if type(manifest_original_bytes) is not int or manifest_original_bytes < 0:
             raise RuntimeError(f"Archive manifest has invalid original_bytes for {session_id}")
         original_bytes = manifest_original_bytes
+
+    journal_ok, journal_reason, journal_pins = _verify_journal_archive_source(
+        session_dir,
+        archive_path,
+        expected_names,
+        manifest_payload,
+    )
+    if not journal_ok:
+        return ArchiveStats(
+            session_id=session_id,
+            status="SKIPPED",
+            reason=journal_reason,
+            archive_path=archive_path,
+            manifest_path=manifest_path,
+        )
+    manifest_payload.update(journal_pins)
+    _set_manifest_sha256(manifest_payload)
+    _atomic_write_json(manifest_path, manifest_payload)
 
     deleted_count = 0
     failed_unlinks: list[str] = []
