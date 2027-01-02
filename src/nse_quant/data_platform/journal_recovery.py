@@ -1588,6 +1588,31 @@ def plan_empty_directory_cleanup(
         raise JournalRecoveryError("MANIFEST_ROOT_REQUIRED_FOR_JOURNAL_CLEANUP")
     if _has_symlink_component(manifest_root) or not manifest_root.is_dir():
         raise JournalRecoveryError(f"MANIFEST_ROOT_MISSING_OR_UNSAFE:{manifest_root}")
+
+    medallion_root = medallion_db.parent
+    archive_root = medallion_root / "archive" / "journals"
+    offload_root = medallion_root / "bronze_parquet" / "event_variants"
+    offload_references: set[str] = set()
+    if _has_symlink_component(archive_root):
+        raise JournalRecoveryError(f"COLD_ARCHIVE_ROOT_UNSAFE:{archive_root}")
+    if _has_symlink_component(offload_root):
+        raise JournalRecoveryError(f"BRONZE_PARQUET_OFFLOAD_ROOT_UNSAFE:{offload_root}")
+    if offload_root.exists():
+        if not offload_root.is_dir():
+            raise JournalRecoveryError(f"BRONZE_PARQUET_OFFLOAD_ROOT_NOT_DIRECTORY:{offload_root}")
+        for manifest_path in sorted(offload_root.rglob("_offload_manifest.json")):
+            if _has_symlink_component(manifest_path) or not manifest_path.is_file():
+                raise JournalRecoveryError(f"OFFLOAD_MANIFEST_UNSAFE:{manifest_path}")
+            payload, manifest_error = _read_object(manifest_path, max_bytes=4_194_304)
+            if manifest_error or payload is None:
+                raise JournalRecoveryError(
+                    f"OFFLOAD_MANIFEST_UNREADABLE:{manifest_path}:{manifest_error}"
+                )
+            offload_session_id = payload.get("session_id")
+            if not isinstance(offload_session_id, str) or _SESSION_ID_RE.fullmatch(offload_session_id) is None:
+                raise JournalRecoveryError(f"OFFLOAD_MANIFEST_SESSION_ID_INVALID:{manifest_path}")
+            offload_references.add(offload_session_id)
+
     candidates: list[dict[str, Any]] = []
     for session_dir in sorted(root.iterdir(), key=lambda item: item.name):
         if session_dir.is_symlink() or not session_dir.is_dir():
@@ -1606,6 +1631,11 @@ def plan_empty_directory_cleanup(
             reasons.append("MEDALLION_RECEIPT_OR_BATCH_REFERENCE")
         if manifest_root is not None and _manifest_references_session(manifest_root, session_dir.name):
             reasons.append("CONTENT_ADDRESSED_MANIFEST_REFERENCE")
+        archive_session_dir = archive_root / session_dir.name
+        if archive_session_dir.exists() or archive_session_dir.is_symlink():
+            reasons.append("COLD_JOURNAL_ARCHIVE_REFERENCE")
+        if session_dir.name in offload_references:
+            reasons.append("BRONZE_PARQUET_OFFLOAD_REFERENCE")
         candidates.append(
             {
                 "session_id": session_dir.name,
