@@ -1275,6 +1275,13 @@ def main(argv: list[str] | None = None) -> int:
     inspect_parser.add_argument("--deep", action="store_true", help="Also run journal-to-Bronze/Silver full reconciliation")
     inspect_parser.add_argument("--stale-after-minutes", type=int, default=30)
 
+    failed_parser = sub.add_parser(
+        "failed",
+        parents=[common],
+        help="Read-only list of incomplete, failed, recoverable and blocked sessions",
+    )
+    failed_parser.add_argument("--deep", action="store_true")
+
     reconcile_parser = sub.add_parser(
         "reconcile",
         parents=[common],
@@ -1323,6 +1330,32 @@ def main(argv: list[str] | None = None) -> int:
             output = args.report or Path("reports/medallion/journal-recovery/inspect.json")
             report_path = _write_report(report, output)
             print_progress(report)
+            print(f"Report written: {report_path}")
+            return 0
+
+        if args.command == "failed":
+            report = inspect_journal_root(
+                args.journals_dir,
+                medallion_db=args.medallion_db,
+                manifest_root=args.manifest_root,
+                deep=args.deep,
+            )
+            failures = [
+                row for row in report["sessions"]
+                if row.get("action") != "READY_FOR_INGESTION"
+            ]
+            filtered = {
+                **report,
+                "filtered_view": "NOT_READY_FOR_INGESTION",
+                "failed_or_blocked_count": len(failures),
+                "sessions": failures,
+            }
+            report_path = _write_report(
+                filtered,
+                args.report or Path("reports/medallion/journal-recovery/failed.json"),
+            )
+            print_progress(filtered)
+            print(f"Failed / incomplete sessions: {len(failures)}")
             print(f"Report written: {report_path}")
             return 0
 
