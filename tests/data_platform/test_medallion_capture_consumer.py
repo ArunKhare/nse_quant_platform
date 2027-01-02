@@ -213,7 +213,7 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
     parquet_file.write_bytes(b"verified parquet bytes")
     parity_evidence = {
         "session_id": session_id,
-        "verified_at_utc": "2027-01-01T10:00:00+00:00",
+        "verified_at_utc": "2027-01-01T10:01:30+00:00",
         "report": {
             "session_id": session_id,
             "payload_format": "kite_decoded_tick_json@1",
@@ -257,25 +257,27 @@ def _write_pruned_archive(consumer: MedallionCaptureConsumer, session_id: str) -
         archive.add(segment, arcname=segment.name, recursive=False)
         archive.add(seal, arcname=seal.name, recursive=False)
     archive_bytes = archive_path.read_bytes()
+    archive_manifest = {
+        "capture_session_id": session_id,
+        "archive_file": str(archive_path),
+        "archive_bytes": len(archive_bytes),
+        "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
+        "file_count": 2,
+        "members": [segment.name, seal.name],
+        "segment_count": 1,
+        "seal_count": 1,
+        "originals_deleted": True,
+        "deleted_file_count": 2,
+        "parity_evidence": parity_evidence,
+        "parity_evidence_sha256": parity_digest,
+        "bronze_pruned_at_utc": "2027-01-01T10:01:00+00:00",
+        "last_unlink_at_utc": "2027-01-01T10:02:00+00:00",
+    }
+    archive_manifest["manifest_sha256"] = sha256_hex(
+        dumps_pretty(archive_manifest, sort_keys=True, indent=2).encode("utf-8")
+    )
     (archive_dir / "archive_manifest.json").write_text(
-        json.dumps(
-            {
-                "capture_session_id": session_id,
-                "archive_file": str(archive_path),
-                "archive_bytes": len(archive_bytes),
-                "archive_sha256": hashlib.sha256(archive_bytes).hexdigest(),
-                "file_count": 2,
-                "members": [segment.name, seal.name],
-                "segment_count": 1,
-                "seal_count": 1,
-                "originals_deleted": True,
-                "deleted_file_count": 2,
-                "parity_evidence": parity_evidence,
-                "parity_evidence_sha256": parity_digest,
-                "bronze_pruned_at_utc": "2027-01-01T10:01:00+00:00",
-                "last_unlink_at_utc": "2027-01-01T10:02:00+00:00",
-            }
-        ),
+        json.dumps(archive_manifest),
         encoding="utf-8",
     )
     return archive_path
@@ -288,12 +290,13 @@ def _make_pruned_archive_conn(
 ) -> duckdb.DuckDBPyConnection:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA bronze")
-    conn.execute("CREATE TABLE bronze.event_variants (capture_session_id VARCHAR, first_batch_key VARCHAR)")
+    conn.execute("CREATE TABLE bronze.event_variants (capture_session_id VARCHAR, first_batch_key VARCHAR, payload_format VARCHAR)")
     if bronze_rows:
         conn.executemany(
             "INSERT INTO bronze.event_variants (capture_session_id) VALUES (?)",
             [(session_id,)] * bronze_rows,
         )
+    conn.execute("CREATE VIEW bronze.event_variants_unified AS SELECT * FROM bronze.event_variants")
     conn.execute("CREATE SCHEMA silver")
     conn.execute("CREATE TABLE silver.market_observations (capture_session_id VARCHAR)")
     conn.execute("INSERT INTO silver.market_observations VALUES (?)", [session_id])
