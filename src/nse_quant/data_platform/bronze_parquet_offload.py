@@ -813,11 +813,26 @@ def archive_session_journals(
             except OSError:
                 failed_unlinks.append(p.name)
 
-        manifest_payload["originals_deleted"] = len(failed_unlinks) == 0 and deleted_count == len(files)
-        deleted_file_count = manifest_payload.get("deleted_file_count", 0)
-        if type(deleted_file_count) is not int or deleted_file_count < 0:
-            raise RuntimeError(f"Archive manifest has invalid deleted_file_count for {session_id}")
-        manifest_payload["deleted_file_count"] = deleted_file_count + deleted_count
+        previous_deleted_count = manifest_payload.get("deleted_file_count", 0)
+        file_count = manifest_payload.get("file_count")
+        if (
+            type(previous_deleted_count) is not int or previous_deleted_count < 0
+            or type(file_count) is not int or file_count <= 0
+            or previous_deleted_count + deleted_count > file_count
+        ):
+            raise RuntimeError(f"Archive manifest has invalid deletion counts for {session_id}")
+        cumulative_deleted_count = previous_deleted_count + deleted_count
+        remaining_segments = [
+            path for path in session_dir.iterdir()
+            if _SEGMENT_ARCHIVE_RE.match(path.name)
+        ]
+        originals_deleted = (
+            not failed_unlinks
+            and not remaining_segments
+            and cumulative_deleted_count == file_count
+        )
+        manifest_payload["originals_deleted"] = originals_deleted
+        manifest_payload["deleted_file_count"] = cumulative_deleted_count
         manifest_payload["last_unlink_at_utc"] = datetime.now(UTC).isoformat()
         if failed_unlinks:
             manifest_payload["failed_unlink_sample"] = failed_unlinks[:20]
@@ -825,6 +840,18 @@ def archive_session_journals(
 
         if failed_unlinks:
             raise OSError(f"Failed to unlink {len(failed_unlinks)} archived segments for {session_id}")
+        if not originals_deleted:
+            return ArchiveStats(
+                session_id=session_id,
+                status="SKIPPED",
+                reason="UNLINK_COMPLETION_NOT_VERIFIED",
+                archive_path=archive_path,
+                manifest_path=manifest_path,
+                file_count=len(expected_names),
+                original_bytes=original_bytes,
+                archive_bytes=archive_bytes,
+                deleted_source_files=deleted_count,
+            )
 
     return ArchiveStats(
         session_id=session_id,
