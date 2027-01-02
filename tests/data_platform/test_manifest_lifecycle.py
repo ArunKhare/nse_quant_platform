@@ -397,6 +397,26 @@ def test_bronze_receipt_reuse_skips_bronze_tables_and_individual_parity_scans(tm
     assert report["summary"]["ready_to_archive_count"] == 3
 
 
+def test_changed_journal_archive_manifest_after_bronze_plan_blocks_reuse(tmp_path: Path) -> None:
+    paths = _build_fixture(tmp_path)
+    bronze_plan, journal_archive_root = _write_bronze_lifecycle_receipt(paths)
+    archive_manifest_path = journal_archive_root / SESSION_ID / "archive_manifest.json"
+    changed = json.loads(archive_manifest_path.read_text(encoding="utf-8"))
+    changed["archive_bytes"] = 99
+    archive_manifest_path.write_text(json.dumps(changed), encoding="utf-8")
+    with duckdb.connect(str(paths["db_path"])) as conn:
+        conn.execute("DROP SCHEMA bronze CASCADE")
+
+    report = plan_manifest_lifecycle(
+        db_path=paths["db_path"],
+        manifest_root=paths["manifest_root"],
+        bronze_lifecycle_plan_path=bronze_plan,
+        journal_archive_root=journal_archive_root,
+    )
+
+    assert report["sessions"][0]["status"] == "BLOCKED"
+    assert report["summary"]["ready_to_archive_count"] == 0
+
 def test_bronze_ready_to_prune_or_missing_archive_parity_blocks_manifest_archive(tmp_path: Path) -> None:
     paths = _build_fixture(tmp_path)
     bronze_plan, journal_archive_root = _write_bronze_lifecycle_receipt(
