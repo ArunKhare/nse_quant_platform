@@ -861,6 +861,34 @@ class MedallionCaptureConsumer:
         )
         if not isinstance(archive_manifest_sha, str) or actual_archive_manifest_sha != archive_manifest_sha:
             return False, "ARCHIVE_MANIFEST_HASH_MISMATCH"
+
+        capture_audit_path = session_dir / "audit.duckdb"
+        session_start_path = session_dir / "session_start.json"
+        if (
+            capture_audit_path.is_symlink()
+            or not capture_audit_path.is_file()
+            or session_start_path.is_symlink()
+            or not session_start_path.is_file()
+        ):
+            return False, "ARCHIVE_CAPTURE_CONTROL_FILES_MISSING_OR_UNSAFE"
+        if (
+            archive_manifest.get("capture_audit_job_id") != audit_job_id
+            or archive_manifest.get("capture_audit_sha256") != sha256_file(capture_audit_path)
+            or archive_manifest.get("session_start_sha256") != sha256_file(session_start_path)
+            or archive_manifest.get("session_final_sha256") != sha256_file(final_path)
+        ):
+            return False, "ARCHIVE_CAPTURE_CONTROL_IDENTITY_MISMATCH"
+        observed_ack_hashes = {
+            path.name: sha256_file(path)
+            for path in sorted(session_dir.glob("ack-*.json"))
+            if path.is_file() and not path.is_symlink()
+        }
+        if (
+            archive_manifest.get("acknowledgement_sha256s") != observed_ack_hashes
+            or not observed_ack_hashes
+        ):
+            return False, "ARCHIVE_ACKNOWLEDGEMENT_IDENTITY_MISMATCH"
+
         parity_evidence = archive_manifest.get("parity_evidence")
         parity_digest = archive_manifest.get("parity_evidence_sha256")
         if not isinstance(parity_evidence, dict) or not isinstance(parity_digest, str) or len(parity_digest) != 64:
@@ -1035,6 +1063,58 @@ class MedallionCaptureConsumer:
                 or len(session_manifest_sha256) != 64
             ):
                 return _memoize((False, "DURABLE_SESSION_RECEIPT_INVALID"))
+            if (
+                archive_manifest.get("ingestion_job_id") != ingestion_job_id
+                or archive_manifest.get("session_manifest_sha256") != session_manifest_sha256
+            ):
+                return _memoize((False, "ARCHIVE_INGESTION_RECEIPT_IDENTITY_MISMATCH"))
+            manifest_path = self.manifest_root / f"{session_manifest_sha256}.json"
+            if manifest_path.is_symlink() or not manifest_path.is_file():
+                return _memoize((False, "SESSION_PLAN_MANIFEST_MISSING_OR_UNSAFE"))
+            manifest_bytes = manifest_path.read_bytes()
+            if sha256_hex(manifest_bytes) != session_manifest_sha256:
+                return _memoize((False, "SESSION_PLAN_MANIFEST_HASH_MISMATCH"))
+            try:
+                session_plan = orjson.loads(manifest_bytes)
+            except (orjson.JSONDecodeError, TypeError):
+                return _memoize((False, "SESSION_PLAN_MANIFEST_INVALID"))
+            archived_segments = archive_manifest.get("verified_segments")
+            archived_segment_count = archive_manifest.get("verified_segment_count")
+            archived_record_count = archive_manifest.get("verified_record_count")
+            if (
+                not isinstance(session_plan, dict)
+                or session_plan.get("command") != "medallion.ingest_kite_session@1"
+                or session_plan.get("session_id") != session_id
+                or session_plan.get("segments") != archived_segments
+                or type(archived_segment_count) is not int
+                or archived_segment_count <= 0
+                or archived_segment_count != archive_manifest.get("ingestion_receipt_segment_count")
+                or type(archived_record_count) is not int
+                or archived_record_count <= 0
+                or archived_record_count != archive_manifest.get("ingestion_receipt_record_count")
+                or len(archived_segments) != archived_segment_count
+                or sum(
+                    int(item.get("records", 0))
+                    for item in archived_segments
+                    if isinstance(item, dict)
+                ) != archived_record_count
+            ):
+                return _memoize((False, "ARCHIVE_SESSION_PLAN_SEGMENT_IDENTITY_MISMATCH"))
+            expected_ack_hashes = {
+                str(item.get("file")): item.get("manifest_sha256")
+                for item in session_plan.get("acknowledgements", [])
+                if isinstance(item, dict)
+            }
+            if expected_ack_hashes != observed_ack_hashes:
+                return _memoize((False, "ARCHIVE_SESSION_PLAN_ACKNOWLEDGEMENT_MISMATCH"))
+            segment_names = {
+                str(item["file"])
+                for item in archived_segments
+                if isinstance(item, dict) and isinstance(item.get("file"), str)
+            }
+            seal_names = {f"{name}.seal.json" for name in segment_names}
+            if segment_names | seal_names != set(member_list):
+                return _memoize((False, "ARCHIVE_MEMBER_SET_NOT_PINNED_TO_SESSION_PLAN"))
             parent_audit = conn.execute(
                 """
                 SELECT j.command_name,
