@@ -813,7 +813,7 @@ def test_cycle_token_indexes_offload_manifests_once_and_reuses_verdicts(
         # A new cycle re-verifies and holds only what that cycle touched.
         consumer._session_receipt_variants_table(cast(Any, conn), session_id="session-a", cycle_token=object())
         assert len(walks) == 2
-        assert len(hashed) == 6
+        assert len(hashed) == 6 * (len(sessions) + 1)
         assert set(consumer._receipt_variants_table_cache) == {"session-a"}
         assert set(consumer._pruned_archive_cache) == {"session-a"}
         assert set(consumer._offload_manifest_cache) == {"session-a"}
