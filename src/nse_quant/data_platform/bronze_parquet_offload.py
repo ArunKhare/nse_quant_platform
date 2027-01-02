@@ -650,6 +650,7 @@ def _verify_journal_archive_source(
     archive_path: Path,
     expected_names: set[str],
     manifest_payload: dict[str, object],
+    acknowledgement_manifest_root: Path,
 ) -> tuple[bool, str, dict[str, object]]:
     """Round-trip the cold archive with preserved controls and re-run capture health."""
     required_controls = {"session_start.json", "session_final.json", "audit.duckdb"}
@@ -722,10 +723,15 @@ def _verify_journal_archive_source(
                     return False, f"ORIGINAL_ARCHIVE_CONFLICT:{name}", {}
 
             from nse_quant.data_platform.capture_health import inspect_capture
+            from nse_quant.data_platform.native_kite_capture import verify_sealed_session
 
             health = inspect_capture(scratch)
             if not health.automatic_ingestion_allowed:
                 return False, "ARCHIVED_CAPTURE_NOT_CLEAN:" + ",".join(health.issues), {}
+            verified_segments = verify_sealed_session(
+                scratch,
+                acknowledgement_manifest_root=acknowledgement_manifest_root,
+            )
             acknowledgements = {
                 path.name: _sha256_file(path)
                 for path in sorted(scratch.glob("ack-*.json"))
@@ -737,6 +743,12 @@ def _verify_journal_archive_source(
                 "session_start_sha256": _sha256_file(scratch / "session_start.json"),
                 "session_final_sha256": _sha256_file(scratch / "session_final.json"),
                 "acknowledgement_sha256s": acknowledgements,
+                "verified_segments": [
+                    {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+                    for item in verified_segments
+                ],
+                "verified_segment_count": len(verified_segments),
+                "verified_record_count": sum(item.records for item in verified_segments),
             }
             for key, value in pins.items():
                 previous = manifest_payload.get(key)
@@ -749,6 +761,140 @@ def _verify_journal_archive_source(
 
 def _sha256_file(path: Path) -> str:
     return sha256_file(path)
+
+
+def _verify_durable_session_receipt(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    session_id: str,
+    manifest_root: Path,
+    journal_pins: dict[str, object],
+) -> tuple[bool, str, dict[str, object]]:
+    if manifest_root.is_symlink() or not manifest_root.is_dir():
+        return False, "CAPTURE_MANIFEST_ROOT_MISSING_OR_UNSAFE", {}
+    tables = {
+        (str(row[0]), str(row[1]))
+        for row in conn.execute(
+            """
+            SELECT table_schema, table_name
+            FROM information_schema.tables
+            WHERE table_schema='medallion_audit'
+            """
+        ).fetchall()
+    }
+    required = {
+        ("medallion_audit", "capture_session_receipts"),
+        ("medallion_audit", "jobs"),
+        ("medallion_audit", "job_events"),
+    }
+    if not required.issubset(tables):
+        return False, "MEDALLION_SESSION_RECEIPT_SCHEMA_MISSING", {}
+    receipts = conn.execute(
+        """
+        SELECT ingestion_job_id, manifest_sha256, segment_count, record_count
+        FROM medallion_audit.capture_session_receipts
+        WHERE capture_session_id=?
+        """,
+        [session_id],
+    ).fetchall()
+    if len(receipts) != 1:
+        return False, "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE", {}
+    ingestion_job_id, manifest_sha256, segment_count, record_count = receipts[0]
+    if (
+        not isinstance(ingestion_job_id, str)
+        or not ingestion_job_id
+        or not isinstance(manifest_sha256, str)
+        or len(manifest_sha256) != 64
+        or type(segment_count) is not int
+        or type(record_count) is not int
+    ):
+        return False, "DURABLE_SESSION_RECEIPT_INVALID", {}
+    manifest_path = manifest_root / f"{manifest_sha256}.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return False, "SESSION_PLAN_MANIFEST_MISSING_OR_UNSAFE", {}
+    manifest_bytes = manifest_path.read_bytes()
+    if sha256_hex(manifest_bytes) != manifest_sha256:
+        return False, "SESSION_PLAN_MANIFEST_HASH_MISMATCH", {}
+    try:
+        session_manifest = loads(manifest_bytes)
+    except ValueError:
+        return False, "SESSION_PLAN_MANIFEST_INVALID", {}
+    expected_segments = journal_pins.get("verified_segments")
+    if (
+        not isinstance(session_manifest, dict)
+        or session_manifest.get("command") != "medallion.ingest_kite_session@1"
+        or session_manifest.get("session_id") != session_id
+        or session_manifest.get("segments") != expected_segments
+        or segment_count != journal_pins.get("verified_segment_count")
+        or record_count != journal_pins.get("verified_record_count")
+    ):
+        return False, "SESSION_PLAN_MANIFEST_JOURNAL_IDENTITY_MISMATCH", {}
+
+    expected_acknowledgements = session_manifest.get("acknowledgements")
+    observed_acknowledgements = journal_pins.get("acknowledgement_sha256s")
+    if not isinstance(expected_acknowledgements, list) or not isinstance(observed_acknowledgements, dict):
+        return False, "SESSION_PLAN_ACKNOWLEDGEMENTS_INVALID", {}
+    expected_ack_hashes = {
+        str(item.get("file")): item.get("manifest_sha256")
+        for item in expected_acknowledgements
+        if isinstance(item, dict)
+    }
+    if expected_ack_hashes != observed_acknowledgements:
+        return False, "SESSION_PLAN_ACKNOWLEDGEMENT_IDENTITY_MISMATCH", {}
+
+    parent_audit = conn.execute(
+        """
+        SELECT j.command_name,
+               (SELECT e.state FROM medallion_audit.job_events AS e
+                WHERE e.job_id=j.job_id
+                ORDER BY e.event_index DESC LIMIT 1)
+        FROM medallion_audit.jobs AS j
+        WHERE j.job_id=?
+        """,
+        [ingestion_job_id],
+    ).fetchone()
+    if parent_audit != ("medallion.ingest_kite_session@1", "SUCCEEDED"):
+        return False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED", {}
+
+    native_option_chain_rows = int(
+        conn.execute(
+            """
+            SELECT count(*)
+            FROM bronze.event_variants_unified
+            WHERE capture_session_id=?
+              AND payload_format='native-option-chain-snapshot@1'
+            """,
+            [session_id],
+        ).fetchone()[0]
+    )
+    native_silver_receipt = False
+    if native_option_chain_rows:
+        if ("silver", "native_option_chain_session_receipts") not in {
+            (str(row[0]), str(row[1]))
+            for row in conn.execute(
+                "SELECT table_schema, table_name FROM information_schema.tables"
+            ).fetchall()
+        }:
+            return False, "NATIVE_OPTION_SILVER_RECEIPT_TABLE_MISSING", {}
+        receipt = conn.execute(
+            """
+            SELECT parent_job_id, publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_chain_session_receipts
+            WHERE capture_session_id=?
+            """,
+            [session_id],
+        ).fetchone()
+        if receipt != (ingestion_job_id, False, False):
+            return False, "NATIVE_OPTION_SILVER_RECEIPT_MISSING_OR_CONFLICT", {}
+        native_silver_receipt = True
+
+    return True, "INGESTION_RECEIPT_VERIFIED", {
+        "ingestion_job_id": ingestion_job_id,
+        "session_manifest_sha256": manifest_sha256,
+        "ingestion_receipt_segment_count": segment_count,
+        "ingestion_receipt_record_count": record_count,
+        "native_option_chain_session_receipt": native_silver_receipt,
+    }
 
 
 def archive_session_journals(
@@ -963,11 +1109,13 @@ def archive_session_journals(
             raise RuntimeError(f"Archive manifest has invalid original_bytes for {session_id}")
         original_bytes = manifest_original_bytes
 
+    manifest_root = parquet_root.parent / "manifests" / "capture_ingestion"
     journal_ok, journal_reason, journal_pins = _verify_journal_archive_source(
         session_dir,
         archive_path,
         expected_names,
         manifest_payload,
+        manifest_root,
     )
     if not journal_ok:
         return ArchiveStats(
@@ -978,6 +1126,22 @@ def archive_session_journals(
             manifest_path=manifest_path,
         )
     manifest_payload.update(journal_pins)
+    if delete_originals:
+        receipt_ok, receipt_reason, receipt_pins = _verify_durable_session_receipt(
+            conn,
+            session_id=session_id,
+            manifest_root=manifest_root,
+            journal_pins=journal_pins,
+        )
+        if not receipt_ok:
+            return ArchiveStats(
+                session_id=session_id,
+                status="SKIPPED",
+                reason=receipt_reason,
+                archive_path=archive_path,
+                manifest_path=manifest_path,
+            )
+        manifest_payload.update(receipt_pins)
     _set_manifest_sha256(manifest_payload)
     _atomic_write_json(manifest_path, manifest_payload)
 
