@@ -1771,34 +1771,45 @@ def main(argv: list[str] | None = None) -> int:
             for session_id in args.session:
                 if _SESSION_ID_RE.fullmatch(session_id) is None:
                     raise JournalRecoveryError("INVALID_SESSION_ID")
-            if not args.apply:
-                rows = [
-                    assess_session(
-                        _safe_session_child(args.journals_dir, session_id),
-                        medallion_db=args.medallion_db,
-                        manifest_root=args.manifest_root,
-                        stale_after_minutes=args.stale_after_minutes,
-                    )
-                    for session_id in args.session
-                ]
-                report = {"schema_version": _REPORT_VERSION, "mode": "DRY_RUN", "sessions": rows}
-            else:
-                if not args.owner_stopped:
-                    raise JournalRecoveryError("--apply requires --owner-stopped")
-                rows = [
-                    repair_failed_session(
-                        _safe_session_child(args.journals_dir, session_id),
-                        manifest_root=args.manifest_root,
-                        owner_stopped=args.owner_stopped,
-                        terminalize_stale_audit=args.terminalize_stale_audit,
-                        stale_after_minutes=args.stale_after_minutes,
-                    )
-                    for session_id in args.session
-                ]
-                report = {"schema_version": _REPORT_VERSION, "mode": "APPLY", "sessions": rows}
+            if args.apply and not args.owner_stopped:
+                raise JournalRecoveryError("--apply requires --owner-stopped")
+            rows: list[dict[str, Any]] = []
+            for session_id in args.session:
+                try:
+                    session_dir = _safe_session_child(args.journals_dir, session_id)
+                    if args.apply:
+                        row = repair_failed_session(
+                            session_dir,
+                            manifest_root=args.manifest_root,
+                            owner_stopped=args.owner_stopped,
+                            terminalize_stale_audit=args.terminalize_stale_audit,
+                            stale_after_minutes=args.stale_after_minutes,
+                        )
+                    else:
+                        row = assess_session(
+                            session_dir,
+                            medallion_db=args.medallion_db,
+                            manifest_root=args.manifest_root,
+                            stale_after_minutes=args.stale_after_minutes,
+                        )
+                except (JournalRecoveryError, OSError, duckdb.Error, ValueError) as exc:
+                    row = {
+                        "session_id": session_id,
+                        "status": "BLOCKED",
+                        "action": "BLOCKED_RECOVERY_ERROR",
+                        "error_type": type(exc).__name__,
+                        "reason": str(exc)[:512],
+                        "decision_eligibility_asserted": False,
+                    }
+                rows.append(row)
+            report = {
+                "schema_version": _REPORT_VERSION,
+                "mode": "APPLY" if args.apply else "DRY_RUN",
+                "sessions": rows,
+            }
             output = args.report or Path("reports/medallion/journal-recovery/recover.json")
             report_path = _write_report(report, output)
-            for row in report["sessions"]:
+            for row in rows:
                 print(f"{row.get('session_id','-')}: {row.get('action') or row.get('status')}")
             print(f"Report written: {report_path}")
             all_recovered = all(
