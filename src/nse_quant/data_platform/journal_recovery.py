@@ -670,7 +670,7 @@ def _write_report(report: dict[str, Any], path: Path) -> Path:
     return target
 
 
-_ARCHIVED_SEGMENT_RE = re.compile(r"^segment-[0-9]{6}\\.jsonl(?:\\.seal\\.json)?$")
+_ARCHIVED_SEGMENT_RE = re.compile(r"^segment-[0-9]{6}\.jsonl(?:\.seal\.json)?$")
 
 
 def rehydrate_archived_segments(
