@@ -316,3 +316,24 @@ def test_unrecognized_terminal_status_is_preserved(tmp_path: Path) -> None:
     result = _row(build_plan(root, _evidence("unknown-status-1")), "unknown-status-1")
     assert result["action"] == "KEEP_ACTIVE"
     assert result["reason"] == "STATUS_NOT_TERMINAL_SUCCESS"
+
+
+def test_nested_manifest_reference_prevents_archival(tmp_path: Path) -> None:
+    root = tmp_path / "manifests"
+    _write_manifest(root, "child.json", {
+        "manifest_id": "nested-child-1",
+        "manifest_type": "temporary_export",
+        "status": "SUCCEEDED",
+        "temporary": True,
+    })
+    _write_manifest(root, "parent.json", {
+        "manifest_id": "parent-publication-1",
+        "manifest_type": "gold_publication",
+        "status": "PUBLISHED",
+        "inputs": [{"manifest_id": "nested-child-1"}],
+    })
+
+    result = _row(build_plan(root, _evidence("nested-child-1")), "nested-child-1")
+    assert result["action"] == "KEEP_CANONICAL"
+    assert result["reason"] == "REFERENCED_BY_OTHER_MANIFEST"
+    assert result["referenced_by"] == ["parent-publication-1"]
