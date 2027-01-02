@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import errno
 import os
-import orjson
 import re
 import shutil
 import tarfile
@@ -12,6 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
+
+import orjson
 
 from nse_quant.data_platform.json_codec import dumps_pretty, loads, sha256_file, sha256_hex
 
