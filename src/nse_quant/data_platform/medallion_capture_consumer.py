@@ -2115,6 +2115,119 @@ class MedallionCaptureConsumer:
                 type(exc).__name__,
             )
 
+    def _core_silver_replay_required(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        session_dir: Path,
+        session_id: str,
+        cycle_token: object,
+    ) -> bool:
+        """Compare supported Bronze source-event counts with current core Silver counts."""
+        start_path = session_dir / "session_start.json"
+        if start_path.is_symlink() or not start_path.is_file():
+            raise CaptureFailure("CAPTURE_SILVER_REPLAY_SESSION_START_MISSING")
+        start = orjson.loads(start_path.read_bytes())
+        if not isinstance(start, dict) or start.get("capture_session_id") != session_id:
+            raise CaptureFailure("CAPTURE_SILVER_REPLAY_SESSION_IDENTITY_INVALID")
+        source = start.get("source", "kite_websocket")
+        source_table = self._session_receipt_variants_table(
+            conn,
+            session_id=session_id,
+            cycle_token=cycle_token,
+        )
+        if source == "kite_websocket":
+            expected = int(
+                conn.execute(
+                    f"""
+                    SELECT count(DISTINCT capture_event_id)
+                    FROM {source_table}
+                    WHERE capture_session_id=?
+                      AND source IN ('kite_websocket','kite')
+                      AND payload_format='kite_decoded_tick_json@1'
+                    """,
+                    [session_id],
+                ).fetchone()[0]
+                or 0
+            )
+            silver_exists = conn.execute(
+                """
+                SELECT count(*) FROM information_schema.tables
+                WHERE table_schema='silver' AND table_name='market_observations'
+                """
+            ).fetchone()
+            actual = (
+                int(
+                    conn.execute(
+                        """
+                        SELECT count(DISTINCT capture_event_id)
+                        FROM silver.market_observations
+                        WHERE capture_session_id=?
+                        """,
+                        [session_id],
+                    ).fetchone()[0]
+                    or 0
+                )
+                if silver_exists is not None and int(silver_exists[0]) > 0
+                else 0
+            )
+            if actual > expected:
+                raise CaptureFailure("CORE_SILVER_EVENT_COUNT_EXCEEDS_BRONZE_SOURCE")
+            return expected > actual
+        if source == "kite_rest_historical":
+            expected_by_interval = {
+                str(row[0]): int(row[1] or 0)
+                for row in conn.execute(
+                    f"""
+                    SELECT json_extract_string(decode(payload), '$.interval'),
+                           count(DISTINCT capture_event_id)
+                    FROM {source_table}
+                    WHERE capture_session_id=?
+                      AND source='kite_rest_historical'
+                      AND payload_format='kite_historical_candle_json@1'
+                    GROUP BY 1
+                    """,
+                    [session_id],
+                ).fetchall()
+                if row[0] is not None
+            }
+            table_by_interval = {
+                "1m": "market_candles_1m",
+                "day": "market_candles_1d",
+            }
+            for interval, expected in expected_by_interval.items():
+                table_name = table_by_interval.get(interval)
+                if table_name is None:
+                    raise CaptureFailure("CORE_SILVER_HISTORICAL_INTERVAL_UNSUPPORTED")
+                table_exists = conn.execute(
+                    """
+                    SELECT count(*) FROM information_schema.tables
+                    WHERE table_schema='silver' AND table_name=?
+                    """,
+                    [table_name],
+                ).fetchone()
+                actual = (
+                    int(
+                        conn.execute(
+                            f"""
+                            SELECT count(DISTINCT capture_event_id)
+                            FROM silver."{table_name}"
+                            WHERE capture_session_id=?
+                            """,
+                            [session_id],
+                        ).fetchone()[0]
+                        or 0
+                    )
+                    if table_exists is not None and int(table_exists[0]) > 0
+                    else 0
+                )
+                if actual > expected:
+                    raise CaptureFailure("CORE_SILVER_CANDLE_COUNT_EXCEEDS_BRONZE_SOURCE")
+                if expected > actual:
+                    return True
+            return False
+        raise CaptureFailure("CAPTURE_SILVER_REPLAY_SOURCE_UNSUPPORTED")
+
     def _normalize_core_capture_silver(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -2192,25 +2305,34 @@ class MedallionCaptureConsumer:
                 ).fetchall()
                 if row[0] is not None
             }
-            if intervals == {"day"}:
-                return normalize_historical_daily_candle_session(
-                    conn,
-                    capture_session_id=session_id,
-                    parent_job_id=parent_job_id,
-                    actor_id=self.actor,
-                    code_revision=self.code_revision,
-                    allow_unified_fallback=True,
+            results: list[dict[str, object]] = []
+            if "1m" in intervals:
+                results.append(
+                    normalize_historical_candle_session(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=parent_job_id,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                        allow_unified_fallback=True,
+                    )
                 )
-            if intervals == {"1m"}:
-                return normalize_historical_candle_session(
-                    conn,
-                    capture_session_id=session_id,
-                    parent_job_id=parent_job_id,
-                    actor_id=self.actor,
-                    code_revision=self.code_revision,
-                    allow_unified_fallback=True,
+            if "day" in intervals:
+                results.append(
+                    normalize_historical_daily_candle_session(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=parent_job_id,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                        allow_unified_fallback=True,
+                    )
                 )
-            raise CaptureFailure("CAPTURE_SILVER_REPLAY_HISTORICAL_INTERVAL_MISSING_OR_MIXED")
+            if not results or intervals - {"1m", "day"}:
+                raise CaptureFailure("CAPTURE_SILVER_REPLAY_HISTORICAL_INTERVAL_MISSING_OR_UNSUPPORTED")
+            if any(result.get("status") == "FAILED" for result in results):
+                return {"status": "FAILED", "datasets": results}
+            return {"status": "NORMALIZED", "datasets": results}
         raise CaptureFailure("CAPTURE_SILVER_REPLAY_SOURCE_UNSUPPORTED")
 
     def _consume_ready_sessions(
