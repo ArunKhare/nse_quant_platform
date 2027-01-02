@@ -184,7 +184,9 @@ The hand-off is built from these existing source contracts:
 1. `plan_bronze_lifecycle.py` performs the full live/offload/archive assessment
    once and emits the final versioned session status.
 2. The prune operation performs the current strict parity check and stores its
-   content-hashed receipt in the Parquet `_offload_manifest.json`.
+   content-hashed receipt in the Parquet `_offload_manifest.json` **before the
+   first destructive delete chunk**. An interrupted prune retains that receipt,
+   so a retry can reuse it without recalculating parity.
 3. `archive_session_journals` reuses that receipt when unlinking journal
    segments, then copies the parity receipt and digest into
    `archive_manifest.json`.
