@@ -670,11 +670,55 @@ def archive_session_journals(
     if remaining is None or int(remaining[0] or 0) != 0:
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="DUCKDB_NOT_FULLY_PRUNED")
 
-    if delete_originals:
-        from nse_quant.data_platform.bronze_parity import check_session_parity
+    offload_matches: list[tuple[Path, dict[str, object]]] = []
+    for candidate in sorted((parquet_root / "event_variants").rglob("_offload_manifest.json")):
+        if candidate.is_symlink():
+            continue
+        try:
+            candidate_payload = loads(candidate.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(candidate_payload, dict) and candidate_payload.get("session_id") == session_id:
+            offload_matches.append((candidate, candidate_payload))
+    if len(offload_matches) != 1:
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="OFFLOAD_MANIFEST_MISSING_OR_AMBIGUOUS")
+    offload_manifest_path, offload_payload = offload_matches[0]
+    if not _manifest_hash_valid(offload_payload):
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="OFFLOAD_MANIFEST_HASH_MISMATCH")
 
-        if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
-            return ArchiveStats(session_id=session_id, status="SKIPPED", reason="UNSAFE_COMPACTION")
+    # Re-check the complete unified Bronze/Parquet event set against Silver
+    # after DuckDB pruning and before any source journal unlink.
+    from nse_quant.data_platform.bronze_parity import check_session_parity
+
+    try:
+        parity_report = check_session_parity(conn, session_id, parquet_root)
+        parity_evidence, parity_evidence_sha256 = _build_parity_evidence(session_id, parity_report)
+    except (duckdb.Error, OSError, RuntimeError, ValueError) as exc:
+        return ArchiveStats(
+            session_id=session_id,
+            status="SKIPPED",
+            reason=f"UNSAFE_COMPACTION:{type(exc).__name__}",
+        )
+
+    pruned_at_utc = offload_payload.get("pruned_at_utc")
+    if offload_payload.get("duckdb_pruned") is not True or not isinstance(pruned_at_utc, str):
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="OFFLOAD_PRUNE_RECEIPT_MISSING")
+    try:
+        pruned_at = datetime.fromisoformat(pruned_at_utc.replace("Z", "+00:00"))
+        parity_at = datetime.fromisoformat(str(parity_evidence["verified_at_utc"]).replace("Z", "+00:00"))
+    except ValueError:
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="OFFLOAD_PRUNE_CLOCK_INVALID")
+    if (
+        pruned_at.tzinfo is None
+        or parity_at.tzinfo is None
+        or parity_at < pruned_at
+    ):
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="OFFLOAD_PRUNE_CLOCK_ORDER_INVALID")
+
+    offload_payload["parity_evidence"] = parity_evidence
+    offload_payload["parity_evidence_sha256"] = parity_evidence_sha256
+    _set_manifest_sha256(offload_payload)
+    _atomic_write_json(offload_manifest_path, offload_payload)
 
     if session_dir.is_symlink() or not session_dir.is_dir():
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_DIR")
@@ -752,7 +796,7 @@ def archive_session_journals(
             "archive_file": str(archive_path),
             "archive_bytes": archive_bytes,
             "archive_sha256": archive_digest,
-            "file_count": len(files),
+            "file_count": len(expected_names),
             "members": sorted(expected_names),
             "segment_count": segment_count,
             "seal_count": seal_count,
@@ -760,7 +804,11 @@ def archive_session_journals(
             "compression_ratio": round(original_bytes / archive_bytes, 2) if archive_bytes else None,
             "originals_deleted": False,
             "deleted_file_count": 0,
+            "bronze_pruned_at_utc": pruned_at_utc,
+            "parity_evidence": parity_evidence,
+            "parity_evidence_sha256": parity_evidence_sha256,
         }
+        _set_manifest_sha256(manifest_payload)
         _atomic_write_json(manifest_path, manifest_payload)
 
         built_ok, built_reason = _verify_archive_against_manifest(archive_path, manifest_path, expected_names)
@@ -771,6 +819,9 @@ def archive_session_journals(
         if not isinstance(existing_manifest, dict):
             raise RuntimeError(f"Archive manifest changed during verification for {session_id}")
         manifest_payload = existing_manifest
+        manifest_payload["bronze_pruned_at_utc"] = pruned_at_utc
+        manifest_payload["parity_evidence"] = parity_evidence
+        manifest_payload["parity_evidence_sha256"] = parity_evidence_sha256
         archive_bytes = archive_path.stat().st_size
         manifest_original_bytes = manifest_payload.get("original_bytes")
         if type(manifest_original_bytes) is not int or manifest_original_bytes < 0:
@@ -787,18 +838,27 @@ def archive_session_journals(
             except OSError:
                 failed_unlinks.append(p.name)
 
-        manifest_payload["originals_deleted"] = len(failed_unlinks) == 0 and deleted_count == len(files)
-        deleted_file_count = manifest_payload.get("deleted_file_count", 0)
-        if type(deleted_file_count) is not int or deleted_file_count < 0:
-            raise RuntimeError(f"Archive manifest has invalid deleted_file_count for {session_id}")
-        manifest_payload["deleted_file_count"] = deleted_file_count + deleted_count
+        remaining_members = [
+            name
+            for name in expected_names
+            if (session_dir / name).exists()
+        ]
+        manifest_payload["originals_deleted"] = not failed_unlinks and not remaining_members
+        manifest_payload["deleted_file_count"] = len(expected_names) - len(remaining_members)
         manifest_payload["last_unlink_at_utc"] = datetime.now(UTC).isoformat()
         if failed_unlinks:
             manifest_payload["failed_unlink_sample"] = failed_unlinks[:20]
+        else:
+            manifest_payload.pop("failed_unlink_sample", None)
+        _set_manifest_sha256(manifest_payload)
         _atomic_write_json(manifest_path, manifest_payload)
 
         if failed_unlinks:
             raise OSError(f"Failed to unlink {len(failed_unlinks)} archived segments for {session_id}")
+
+    if not delete_originals:
+        _set_manifest_sha256(manifest_payload)
+        _atomic_write_json(manifest_path, manifest_payload)
 
     return ArchiveStats(
         session_id=session_id,
