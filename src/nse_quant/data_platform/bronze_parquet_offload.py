@@ -830,7 +830,7 @@ def _verify_durable_session_receipt(
             """
             SELECT table_schema, table_name
             FROM information_schema.tables
-            WHERE table_schema='medallion_audit'
+            WHERE table_schema IN ('medallion_audit', 'bronze')
             """
         ).fetchall()
     }
