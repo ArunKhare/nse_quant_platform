@@ -133,8 +133,14 @@ def _verified_archive_parity(
     ):
         return None, None
     verified_at = _aware_datetime(evidence.get("verified_at_utc"))
+    pruned_at = _aware_datetime(manifest.get("bronze_pruned_at_utc"))
     unlinked_at = _aware_datetime(manifest.get("last_unlink_at_utc"))
-    if verified_at is None or unlinked_at is None or verified_at > unlinked_at:
+    if (
+        verified_at is None
+        or pruned_at is None
+        or unlinked_at is None
+        or not (verified_at <= pruned_at <= unlinked_at)
+    ):
         return None, None
     return evidence, expected
 
