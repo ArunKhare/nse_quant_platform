@@ -209,6 +209,7 @@ def normalize_candle_session(
     parent_job_id: str,
     actor_id: str,
     code_revision: str,
+    allow_unified_fallback: bool = False,
 ) -> dict[str, object]:
     """Normalize a sealed Kite candle session into Silver with Arrow bulk staging."""
     started = time.perf_counter()
@@ -253,6 +254,16 @@ def normalize_candle_session(
         "ORDER BY ingest_sequence LIMIT ?",
         [capture_session_id, spec.source, spec.payload_format, spec.max_rows + 1],
     ).fetchall()
+    if not selected and allow_unified_fallback:
+        selected = conn.execute(
+            "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
+            "source_record_id, received_at, exchange_ts, payload_format, "
+            "envelope_json, source, origin_kind "
+            'FROM "bronze"."event_variants_unified" '
+            "WHERE capture_session_id=? AND source=? AND payload_format=? "
+            "ORDER BY ingest_sequence LIMIT ?",
+            [capture_session_id, spec.source, spec.payload_format, spec.max_rows + 1],
+        ).fetchall()
     if len(selected) > spec.max_rows:
         raise spec.error_cls(f"{spec.err_prefix}SESSION_ROW_BOUND")
     fetch_ms = (time.perf_counter() - fetch_started) * 1000.0
