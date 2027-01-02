@@ -341,7 +341,8 @@ def _write_bronze_lifecycle_receipt(paths: dict[str, Any], *, action: str = "DON
         archive_manifest["parity_evidence_sha256"] = sha256_hex(
             dumps_pretty(parity_evidence, sort_keys=True, indent=2).encode("utf-8")
         )
-    (archive_dir / "archive_manifest.json").write_text(json.dumps(archive_manifest), encoding="utf-8")
+    archive_manifest_path = archive_dir / "archive_manifest.json"
+    archive_manifest_path.write_text(json.dumps(archive_manifest), encoding="utf-8")
     bronze_plan = paths["db_path"].parent / "bronze_lifecycle_plan.json"
     bronze_plan.write_text(
         json.dumps(
@@ -360,6 +361,11 @@ def _write_bronze_lifecycle_receipt(paths: dict[str, Any], *, action: str = "DON
                         "offload_pruned": action == "DONE",
                         "segment_files": 0 if action == "DONE" else 2,
                         "archived": action == "DONE",
+                        "journal_archive_manifest_path": str(archive_manifest_path),
+                        "journal_archive_manifest_sha256": hashlib.sha256(
+                            archive_manifest_path.read_bytes()
+                        ).hexdigest(),
+                        "journal_archive_tar_sha256": archive_manifest["archive_sha256"],
                     }
                 ],
             }
