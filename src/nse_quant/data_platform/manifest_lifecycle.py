@@ -16,8 +16,7 @@ from typing import Any
 import duckdb
 import orjson
 
-from nse_quant.data_platform.json_codec import loads_strict_object
-from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform.json_codec import dumps_pretty, loads_strict_object, sha256_hex
 
 SESSION_COMMAND = "medallion.ingest_kite_session@1"
 SEGMENT_COMMAND = "medallion.ingest_kite_segment@1"
@@ -95,6 +94,123 @@ def _table_exists(conn: duckdb.DuckDBPyConnection, schema: str, table: str) -> b
         [schema, table],
     ).fetchone()
     return row is not None and int(row[0]) == 1
+
+def _aware_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _verified_archive_parity(manifest: dict[str, Any], session_id: str) -> tuple[dict[str, Any] | None, str | None]:
+    evidence = manifest.get("parity_evidence")
+    expected = manifest.get("parity_evidence_sha256")
+    if not isinstance(evidence, dict) or not isinstance(expected, str) or _SHA256.fullmatch(expected) is None:
+        return None, None
+    actual = sha256_hex(dumps_pretty(evidence, sort_keys=True, indent=2).encode("utf-8"))
+    if actual != expected or evidence.get("session_id") != session_id:
+        return None, None
+    report = evidence.get("report")
+    if not isinstance(report, dict) or report.get("session_id") != session_id:
+        return None, None
+    if any(report.get(flag) is not True for flag in _PARITY_FLAGS):
+        return None, None
+    diff = report.get("diff")
+    if (
+        report.get("payload_format") != "kite_decoded_tick_json@1"
+        or not isinstance(diff, dict)
+        or diff.get("missing_in_silver_distinct_events") != 0
+        or diff.get("extra_in_silver_distinct_events") != 0
+    ):
+        return None, None
+    verified_at = _aware_datetime(evidence.get("verified_at_utc"))
+    unlinked_at = _aware_datetime(manifest.get("last_unlink_at_utc"))
+    if verified_at is None or unlinked_at is None or verified_at > unlinked_at:
+        return None, None
+    return evidence, expected
+
+
+def _load_bronze_lifecycle_evidence(plan_path: Path, journal_archive_root: Path) -> dict[str, Any]:
+    if _has_symlink_component(plan_path) or not plan_path.is_file():
+        raise ManifestLifecycleError(f"BRONZE_LIFECYCLE_PLAN_MISSING_OR_UNSAFE:{plan_path}")
+    if _has_symlink_component(journal_archive_root) or not journal_archive_root.is_dir():
+        raise ManifestLifecycleError(f"JOURNAL_ARCHIVE_ROOT_MISSING_OR_UNSAFE:{journal_archive_root}")
+    raw = plan_path.read_bytes()
+    plan = _load_object(raw, label=str(plan_path))
+    if plan.get("schema_version") != "bronze-lifecycle-plan@2" or plan.get("evidence_contract") != "bronze-prune-parity-archive@1":
+        raise ManifestLifecycleError("BRONZE_LIFECYCLE_PLAN_SCHEMA_UNSUPPORTED")
+    generated_at = _aware_datetime(plan.get("generated_at_utc"))
+    sessions = plan.get("sessions")
+    if generated_at is None or not isinstance(sessions, list):
+        raise ManifestLifecycleError("BRONZE_LIFECYCLE_PLAN_INVALID")
+    by_session: dict[str, dict[str, Any] | None] = {}
+    for row in sessions:
+        if not isinstance(row, dict) or not isinstance(row.get("session_id"), str):
+            raise ManifestLifecycleError("BRONZE_LIFECYCLE_SESSION_ROW_INVALID")
+        sid = row["session_id"]
+        if sid in by_session:
+            raise ManifestLifecycleError(f"BRONZE_LIFECYCLE_DUPLICATE_SESSION:{sid}")
+        by_session[sid] = None
+        if row.get("action") != "DONE":
+            continue
+        if (
+            row.get("sealed") is not True
+            or row.get("bronze_rows") != 0
+            or type(row.get("silver_rows")) is not int
+            or row["silver_rows"] <= 0
+            or row.get("offload_pruned") is not True
+            or row.get("segment_files") != 0
+            or row.get("archived") is not True
+            or row.get("reason") != "VERIFIED_ARCHIVE_NO_ORIGINALS"
+        ):
+            continue
+        archive_manifest_path = journal_archive_root / sid / "archive_manifest.json"
+        if _has_symlink_component(archive_manifest_path) or not archive_manifest_path.is_file():
+            continue
+        archive_raw = archive_manifest_path.read_bytes()
+        try:
+            archive_manifest = _load_object(archive_raw, label=str(archive_manifest_path))
+        except ValueError:
+            continue
+        file_count = archive_manifest.get("file_count")
+        segment_count = archive_manifest.get("segment_count")
+        seal_count = archive_manifest.get("seal_count")
+        deleted_count = archive_manifest.get("deleted_file_count")
+        archive_bytes = archive_manifest.get("archive_bytes")
+        archive_digest = archive_manifest.get("archive_sha256")
+        if (
+            archive_manifest.get("capture_session_id") != sid
+            or archive_manifest.get("originals_deleted") is not True
+            or type(file_count) is not int or file_count <= 0
+            or type(segment_count) is not int or type(seal_count) is not int
+            or segment_count + seal_count != file_count
+            or type(deleted_count) is not int or deleted_count != file_count
+            or type(archive_bytes) is not int or archive_bytes <= 0
+            or not isinstance(archive_digest, str) or _SHA256.fullmatch(archive_digest) is None
+        ):
+            continue
+        parity_evidence, parity_digest = _verified_archive_parity(archive_manifest, sid)
+        last_unlink = _aware_datetime(archive_manifest.get("last_unlink_at_utc"))
+        if parity_evidence is None or parity_digest is None or last_unlink is None or generated_at < last_unlink:
+            continue
+        by_session[sid] = {
+            "status": "DONE",
+            "bronze_plan_sha256": hashlib.sha256(raw).hexdigest(),
+            "bronze_plan_generated_at_utc": generated_at.isoformat(),
+            "journal_archive_manifest_sha256": hashlib.sha256(archive_raw).hexdigest(),
+            "journal_archive_manifest_path": str(archive_manifest_path),
+            "parity_evidence_sha256": parity_digest,
+            "parity_payload_format": parity_evidence["report"]["payload_format"],
+        }
+    return {
+        "path": str(plan_path.resolve()),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "generated_at_utc": generated_at.isoformat(),
+        "sessions": by_session,
+    }
 
 
 def _read_database_evidence(db_path: Path) -> dict[str, Any]:
