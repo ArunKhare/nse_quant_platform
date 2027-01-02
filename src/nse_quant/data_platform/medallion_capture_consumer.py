@@ -936,6 +936,7 @@ class MedallionCaptureConsumer:
             or type(archive_manifest.get("deleted_file_count")) is not int
             or archive_manifest["file_count"] <= 0
             or archive_manifest["deleted_file_count"] != archive_manifest["file_count"]
+            or any((session_dir / name).exists() for name in member_list)
         ):
             return False, "ARCHIVE_UNLINK_COMPLETION_NOT_VERIFIED"
 
