@@ -36,6 +36,7 @@ from scripts.offloads import plan_bronze_lifecycle as planner
         ("no_view", "BLOCKED_VERIFY_SILVER_PARITY"),
         ("verified", "READY_TO_UNLINK_SEGMENTS"),
         ("done", "DONE"),
+        ("parity_after_unlink", "BLOCKED_VERIFY_SILVER_PARITY"),
     ],
 )
 def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, expected: str) -> None:
@@ -106,7 +107,7 @@ def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case:
             "seal_count": 0,
             "originals_deleted": case in {"done", "deleted_with_files"},
         }
-        if case == "done":
+        if case in {"done", "parity_after_unlink"}:
             parity_report = {
                 "session_id": "demo",
                 "payload_format": "kite_decoded_tick_json@1",
@@ -121,7 +122,11 @@ def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case:
             }
             parity_evidence = {
                 "session_id": "demo",
-                "verified_at_utc": "2027-01-01T00:00:00+00:00",
+                "verified_at_utc": (
+                    "2027-01-01T00:02:00+00:00"
+                    if case == "parity_after_unlink"
+                    else "2027-01-01T00:00:00+00:00"
+                ),
                 "report": parity_report,
             }
             archive_manifest.update(
@@ -135,7 +140,7 @@ def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case:
                 }
             )
         (archive / "archive_manifest.json").write_text(json.dumps(archive_manifest))
-    if case == "done":
+    if case in {"done", "parity_after_unlink"}:
         segment.unlink()
     argv = [
         "planner",
@@ -158,4 +163,4 @@ def test_lifecycle_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case:
     assert row["reason"]
     if expected == "BLOCKED_INVALID_ARCHIVE":
         assert row["archived"] is False
-    assert segment.exists() == (case != "done")
+    assert segment.exists() == (case not in {"done", "parity_after_unlink"})
