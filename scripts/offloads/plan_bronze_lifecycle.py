@@ -14,7 +14,7 @@ from nse_quant.data_platform.bronze_parquet_offload import (
     verify_archive_manifest,
     verify_offload_manifest,
 )
-from nse_quant.data_platform.json_codec import dumps_pretty, loads
+from nse_quant.data_platform.json_codec import dumps_pretty, loads, sha256_hex
 
 _SEG_RE = re.compile(r"^segment-[0-9]{6}\.jsonl(?:\.seal\.json)?$")
 
@@ -27,6 +27,51 @@ def _load_json(path: Path) -> dict[str, object] | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _archive_parity_evidence_valid(manifest: dict[str, object], session_id: str) -> bool:
+    evidence = manifest.get("parity_evidence")
+    digest = manifest.get("parity_evidence_sha256")
+    if not isinstance(evidence, dict) or not isinstance(digest, str) or len(digest) != 64:
+        return False
+    actual = sha256_hex(dumps_pretty(evidence, sort_keys=True, indent=2).encode("utf-8"))
+    if actual != digest or evidence.get("session_id") != session_id:
+        return False
+    report = evidence.get("report")
+    if not isinstance(report, dict) or report.get("session_id") != session_id:
+        return False
+    if report.get("payload_format") != DEFAULT_PAYLOAD_FORMAT:
+        return False
+    if any(
+        report.get(flag) is not True
+        for flag in ("parity_ok", "duplicate_free", "source_identity_preserved", "compaction_safe")
+    ):
+        return False
+    diff = report.get("diff")
+    if (
+        not isinstance(diff, dict)
+        or diff.get("missing_in_silver_distinct_events") != 0
+        or diff.get("extra_in_silver_distinct_events") != 0
+    ):
+        return False
+    file_count = manifest.get("file_count")
+    deleted_count = manifest.get("deleted_file_count")
+    if (
+        manifest.get("originals_deleted") is not True
+        or type(file_count) is not int or file_count <= 0
+        or type(deleted_count) is not int or deleted_count != file_count
+    ):
+        return False
+    try:
+        verified_at = datetime.fromisoformat(str(evidence.get("verified_at_utc")))
+        unlinked_at = datetime.fromisoformat(str(manifest.get("last_unlink_at_utc")))
+    except ValueError:
+        return False
+    return (
+        verified_at.tzinfo is not None
+        and unlinked_at.tzinfo is not None
+        and verified_at <= unlinked_at
+    )
 
 
 def _parity_block(args: argparse.Namespace, sid: str, silver_rows: int) -> str | None:
@@ -103,6 +148,8 @@ def _recommend(
     if manifest.get("originals_deleted") is not originals_absent:
         return "BLOCKED_ARCHIVE_STATE_MISMATCH", "ORIGINALS_MARKER_MISMATCH", True
     if not segment_names:
+        if not _archive_parity_evidence_valid(manifest, sid):
+            return "BLOCKED_VERIFY_SILVER_PARITY", "MISSING_OR_INVALID_ARCHIVE_PARITY_RECEIPT", True
         return "DONE", "VERIFIED_ARCHIVE_NO_ORIGINALS", True
     if not args.allow_unlink_archived:
         return "ARCHIVED_SEGMENTS_RETAINED", "UNLINK_NOT_REQUESTED", True
@@ -227,7 +274,12 @@ def main() -> int:
 
     tmp_path = output_dir / f".{plan_path.name}.tmp"
     report_text = dumps_pretty(
-        {"generated_at_utc": now_utc.isoformat(), "sessions": plan},
+        {
+            "schema_version": "bronze-lifecycle-plan@2",
+            "evidence_contract": "bronze-prune-parity-archive@1",
+            "generated_at_utc": now_utc.isoformat(),
+            "sessions": plan,
+        },
         sort_keys=True,
         indent=2,
     )
