@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,7 @@ import duckdb
 import orjson
 import pytest
 
+from nse_quant.data_platform.json_codec import dumps_pretty, sha256_hex
 from nse_quant.data_platform.manifest_lifecycle import plan_manifest_lifecycle
 
 
@@ -296,8 +298,115 @@ def test_archive_mode_verifies_copy_and_never_removes_canonical_files(tmp_path: 
     assert sorted(item.name for item in paths["manifest_root"].glob("*.json")) == sorted(source_bytes)
     for name, raw in source_bytes.items():
         assert (paths["manifest_root"] / name).read_bytes() == raw
-        assert (paths["archive_root"] / name).read_bytes() == raw
+        archive_path = paths["archive_root"] / f"{Path(name).stem}.json.gz"
+        assert gzip.decompress(archive_path.read_bytes()) == raw
 
+
+def _write_bronze_lifecycle_receipt(paths: dict[str, Any], *, action: str = "DONE", include_parity: bool = True) -> tuple[Path, Path]:
+    journal_archive_root = paths["archive_root"].parent.parent / "journals"
+    archive_dir = journal_archive_root / SESSION_ID
+    archive_dir.mkdir(parents=True)
+    verified_at = "2027-01-02T10:00:00+00:00"
+    unlinked_at = "2027-01-02T10:01:00+00:00"
+    parity_evidence = {
+        "session_id": SESSION_ID,
+        "verified_at_utc": verified_at,
+        "report": {
+            "session_id": SESSION_ID,
+            "payload_format": "kite_decoded_tick_json@1",
+            "parity_ok": True,
+            "duplicate_free": True,
+            "source_identity_preserved": True,
+            "compaction_safe": True,
+            "diff": {
+                "missing_in_silver_distinct_events": 0,
+                "extra_in_silver_distinct_events": 0,
+            },
+        },
+    }
+    archive_manifest: dict[str, Any] = {
+        "capture_session_id": SESSION_ID,
+        "file_count": 2,
+        "segment_count": 1,
+        "seal_count": 1,
+        "original_bytes": 128,
+        "archive_bytes": 32,
+        "archive_sha256": "a" * 64,
+        "originals_deleted": True,
+        "deleted_file_count": 2,
+        "last_unlink_at_utc": unlinked_at,
+    }
+    if include_parity:
+        archive_manifest["parity_evidence"] = parity_evidence
+        archive_manifest["parity_evidence_sha256"] = sha256_hex(
+            dumps_pretty(parity_evidence, sort_keys=True, indent=2).encode("utf-8")
+        )
+    (archive_dir / "archive_manifest.json").write_text(json.dumps(archive_manifest), encoding="utf-8")
+    bronze_plan = paths["db_path"].parent / "bronze_lifecycle_plan.json"
+    bronze_plan.write_text(
+        json.dumps(
+            {
+                "schema_version": "bronze-lifecycle-plan@2",
+                "evidence_contract": "bronze-prune-parity-archive@1",
+                "generated_at_utc": "2027-01-02T10:02:00+00:00",
+                "sessions": [
+                    {
+                        "session_id": SESSION_ID,
+                        "action": action,
+                        "reason": "VERIFIED_ARCHIVE_NO_ORIGINALS" if action == "DONE" else "OFFLOAD_VERIFIED",
+                        "sealed": True,
+                        "bronze_rows": 0 if action == "DONE" else 100,
+                        "silver_rows": 2,
+                        "offload_pruned": action == "DONE",
+                        "segment_files": 0 if action == "DONE" else 2,
+                        "archived": action == "DONE",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return bronze_plan, journal_archive_root
+
+
+def test_bronze_receipt_reuse_skips_bronze_tables_and_individual_parity_scans(tmp_path: Path) -> None:
+    paths = _build_fixture(tmp_path)
+    bronze_plan, journal_archive_root = _write_bronze_lifecycle_receipt(paths)
+    with duckdb.connect(str(paths["db_path"])) as conn:
+        conn.execute("DROP SCHEMA bronze CASCADE")
+
+    report = plan_manifest_lifecycle(
+        db_path=paths["db_path"],
+        manifest_root=paths["manifest_root"],
+        bronze_lifecycle_plan_path=bronze_plan,
+        journal_archive_root=journal_archive_root,
+    )
+
+    assert report["database_evidence_available"] is True
+    assert report["bronze_lifecycle_plan"] == str(bronze_plan.resolve())
+    assert report["sessions"][0]["status"] == "READY_TO_ARCHIVE"
+    assert report["sessions"][0]["parity_payload_format"] == "kite_decoded_tick_json@1"
+    assert report["summary"]["ready_to_archive_count"] == 3
+
+
+def test_bronze_ready_to_prune_or_missing_archive_parity_blocks_manifest_archive(tmp_path: Path) -> None:
+    paths = _build_fixture(tmp_path)
+    bronze_plan, journal_archive_root = _write_bronze_lifecycle_receipt(
+        paths, action="READY_TO_PRUNE", include_parity=False
+    )
+    with duckdb.connect(str(paths["db_path"])) as conn:
+        conn.execute("DROP SCHEMA bronze CASCADE")
+
+    report = plan_manifest_lifecycle(
+        db_path=paths["db_path"],
+        manifest_root=paths["manifest_root"],
+        bronze_lifecycle_plan_path=bronze_plan,
+        journal_archive_root=journal_archive_root,
+    )
+
+    assert report["sessions"][0]["status"] == "BLOCKED"
+    assert "BRONZE_LIFECYCLE_NOT_DONE_OR_ARCHIVE_RECEIPT_INVALID" in report["sessions"][0]["reason_codes"]
+    assert report["summary"]["ready_to_archive_count"] == 0
 
 def test_content_address_mismatch_is_blocked(tmp_path: Path) -> None:
     paths = _build_fixture(tmp_path)
