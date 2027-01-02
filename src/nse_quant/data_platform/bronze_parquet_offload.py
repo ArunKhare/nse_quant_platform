@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
 
 from nse_quant.data_platform.json_codec import dumps_pretty, loads, sha256_file, sha256_hex
 
@@ -62,6 +64,74 @@ class ArchiveStats:
     original_bytes: int = 0
     archive_bytes: int = 0
     deleted_source_files: int = 0
+
+
+def _has_symlink_component(path: Path) -> bool:
+    current = path.expanduser().absolute()
+    while True:
+        if current.is_symlink():
+            return True
+        if current.parent == current:
+            return False
+        current = current.parent
+
+
+@contextmanager
+def medallion_store_owner_lock(db_path: Path) -> Iterator[None]:
+    """Hold the same advisory lock used by MedallionCaptureConsumer."""
+    lock_path = db_path.expanduser().absolute().parent / ".locks" / "medallion-store-owner.lock"
+    if _has_symlink_component(lock_path):
+        raise RuntimeError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if _has_symlink_component(lock_path):
+        raise RuntimeError("MEDALLION_OWNER_LOCK_PATH_UNSAFE")
+    try:
+        handle = lock_path.open("a+b")
+    except OSError as exc:
+        raise RuntimeError(f"MEDALLION_OWNER_LOCK_UNREADABLE:{type(exc).__name__}") from exc
+    acquired = False
+    fcntl_module = None
+    try:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+            os.fsync(handle.fileno())
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl_module = __import__("fcntl")
+                fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_EX | fcntl_module.LOCK_NB)
+            acquired = True
+        except OSError as exc:
+            if exc.errno in {
+                errno.EACCES,
+                errno.EAGAIN,
+                errno.EDEADLK,
+                getattr(errno, "EDEADLOCK", errno.EDEADLK),
+            }:
+                raise RuntimeError("MEDALLION_STORE_OWNER_LOCK_HELD") from exc
+            raise RuntimeError(f"MEDALLION_OWNER_LOCK_ACQUIRE_FAILED:{type(exc).__name__}") from exc
+        yield
+    finally:
+        if acquired:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    assert fcntl_module is not None
+                    fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_UN)
+            finally:
+                handle.close()
+        else:
+            handle.close()
 
 
 def _sql_quote(value: str) -> str:
