@@ -119,7 +119,7 @@ def _make_duckdb_with_bronze(tmp_path: Path) -> duckdb.DuckDBPyConnection:
     )
     conn.execute(
         """
-        CREATE TABLE bronze.event_variants_unified AS
+        CREATE VIEW bronze.event_variants_unified AS
         SELECT * FROM bronze.event_variants
         """
     )
@@ -371,8 +371,55 @@ def _stage_pruned_session(
         code_revision="offload-test-revision",
         config_hash="b" * 64,
     )
-    with ledger.execution(ingestion_job):
-        pass
+    ledger.transition(ingestion_job, JobState.RUNNING)
+    conn.execute(
+        "DELETE FROM bronze.event_variants WHERE capture_session_id=?",
+        [session_id],
+    )
+    conn.execute(
+        "DELETE FROM silver.market_observations WHERE capture_session_id=?",
+        [session_id],
+    )
+    store = BronzeEventStore(conn)
+    for segment in segments:
+        raw = segment.path.read_bytes()
+        events = parse_events(raw)
+        segment_plan = {
+            "session_id": session_id,
+            "segment": segment.path.name,
+            "sha256": segment.sha256,
+        }
+        segment_plan_bytes = orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
+        segment_job = ledger.plan_job(
+            command_name="medallion.ingest_kite_segment@1",
+            actor_id="medallion_store_owner",
+            scope_ref="sha256:" + sha256_hex(segment_plan_bytes),
+            code_revision="offload-test-revision",
+            parent_job_id=ingestion_job,
+            config_hash="b" * 64,
+        )
+        batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+        with ledger.execution(segment_job):
+            store.append_batch(
+                events,
+                batch_key=batch_key,
+                input_artifact=raw,
+                job_id=segment_job,
+            )
+        for index, event in enumerate(events, start=1):
+            conn.execute(
+                """
+                UPDATE bronze.event_variants
+                SET event_id=?
+                WHERE capture_event_id=? AND capture_session_id=?
+                """,
+                [f"ev_{index}", event.capture_event_id, session_id],
+            )
+            conn.execute(
+                "INSERT INTO silver.market_observations VALUES (?, ?)",
+                [session_id, event.capture_event_id],
+            )
+    ledger.transition(ingestion_job, JobState.SUCCEEDED)
     conn.execute(
         """
         INSERT INTO medallion_audit.capture_session_receipts
