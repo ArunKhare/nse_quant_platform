@@ -9,9 +9,7 @@ after the complete sealed-segment and acknowledgement contract passes.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
-import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,7 +31,16 @@ _CAPTURE_COMMANDS = {
 _SESSION_INGEST_COMMAND = "medallion.ingest_kite_session@1"
 _TERMINAL_AUDIT_STATES = {"SUCCEEDED", "FAILED", "CANCELLED"}
 _NONTERMINAL_AUDIT_STATES = {"PLANNED", "RUNNING"}
-_SHA256_LENGTH = 64
+_AUDIT_TRANSITIONS = {
+    "PLANNED": {"RUNNING", "CANCELLED", "FAILED"},
+    "RUNNING": {"STAGED", "SUCCEEDED", "CANCELLED", "FAILED"},
+    "STAGED": {"VALIDATED", "CANCELLED", "FAILED"},
+    "VALIDATED": {"PUBLISHED", "CANCELLED", "FAILED"},
+    "PUBLISHED": {"SUCCEEDED", "FAILED"},
+    "SUCCEEDED": set(),
+    "FAILED": set(),
+    "CANCELLED": set(),
+}
 _METADATA_LIMIT = 1_048_576
 _REPORT_VERSION = "journal-recovery-report@1"
 
@@ -78,28 +85,48 @@ def _sha256_path(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _has_symlink_component(path: Path) -> bool:
+    current = path.expanduser().absolute()
+    while True:
+        if current.is_symlink():
+            return True
+        if current.parent == current:
+            return False
+        current = current.parent
+
+
+def _fsync_directory(path: Path) -> None:
+    try:
+        directory_fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        # Windows may not allow directory handles to be fsynced.
+        pass
+
+
 def _atomic_write(path: Path, raw: bytes, *, replace: bool) -> None:
-    if path.is_symlink():
-        raise JournalRecoveryError(f"OUTPUT_SYMLINK:{path}")
+    path = path.expanduser().absolute()
+    if _has_symlink_component(path):
+        raise JournalRecoveryError(f"OUTPUT_PATH_CONTAINS_SYMLINK:{path}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if _has_symlink_component(path.parent):
+        raise JournalRecoveryError(f"OUTPUT_PARENT_CONTAINS_SYMLINK:{path.parent}")
     temporary = path.parent / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
     try:
         with temporary.open("xb") as handle:
             handle.write(raw)
             handle.flush()
             os.fsync(handle.fileno())
-        if not replace and path.exists():
-            raise FileExistsError(path)
-        os.replace(temporary, path)
-        try:
-            directory_fd = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        except OSError:
-            # Windows does not support fsync on directory handles.
-            pass
+        if replace:
+            os.replace(temporary, path)
+        else:
+            # A same-directory hard-link publishes the name atomically without
+            # replacing a concurrently-created recovery receipt/backup.
+            os.link(temporary, path)
+        _fsync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -209,17 +236,35 @@ def _audit_database_snapshot(audit_path: Path, job_id: str | None) -> dict[str, 
     state_history = [row["state"] for row in event_rows]
     contiguous = event_indices == list(range(1, len(event_indices) + 1))
     timestamp_values = [_aware(row[2]) for row in events]
-    timestamps_ordered = all(
-        before is not None and after is not None and before <= after
-        for before, after in zip(timestamp_values, timestamp_values[1:])
+    timestamps_ordered = (
+        bool(timestamp_values)
+        and all(value is not None for value in timestamp_values)
+        and all(
+            before is not None and after is not None and before <= after
+            for before, after in zip(timestamp_values, timestamp_values[1:])
+        )
+    )
+    transitions_valid = bool(state_history) and state_history[0] == "PLANNED"
+    for previous, current in zip(state_history, state_history[1:]):
+        if current not in _AUDIT_TRANSITIONS.get(previous, set()):
+            transitions_valid = False
+            break
+    valid_reason_codes = all(
+        row["reason_code"] is None
+        or (
+            isinstance(row["reason_code"], str)
+            and 0 < len(row["reason_code"]) <= 64
+            and all(character in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for character in row["reason_code"])
+        )
+        for row in event_rows
     )
     valid_history = (
         command_name in _CAPTURE_COMMANDS
         and bool(event_rows)
         and contiguous
         and timestamps_ordered
-        and state_history[0] == "PLANNED"
-        and all(state in {"PLANNED", "RUNNING", "STAGED", "VALIDATED", "PUBLISHED", "SUCCEEDED", "FAILED", "CANCELLED"} for state in state_history)
+        and transitions_valid
+        and valid_reason_codes
     )
     return {
         "status": "VALID" if valid_history else "INVALID_HISTORY_OR_COMMAND",
@@ -241,13 +286,21 @@ def _session_audit(session_dir: Path, final: dict[str, Any] | None) -> dict[str,
     job_id = job_id_value if isinstance(job_id_value, str) and job_id_value.strip() else None
     current = _audit_database_snapshot(session_dir / "audit.duckdb", job_id)
     backup_path = session_dir / "audit.failed.bak.duckdb"
-    backup = _audit_database_snapshot(backup_path, job_id) if backup_path.exists() else None
-    if backup and backup.get("history_valid"):
-        backup_state = backup.get("latest_state")
-        current_state = current.get("latest_state")
-        if backup_state != current_state:
-            current["legacy_backup_state"] = backup_state
+    if backup_path.is_symlink():
+        current["legacy_audit_backup_mismatch"] = True
+        current["legacy_backup_status"] = "SYMLINK"
+    elif backup_path.exists():
+        backup = _audit_database_snapshot(backup_path, job_id)
+        if backup.get("status") != "VALID":
             current["legacy_audit_backup_mismatch"] = True
+            current["legacy_backup_status"] = backup.get("status")
+        elif (
+            current.get("status") != "VALID"
+            or backup.get("command_name") != current.get("command_name")
+            or backup.get("events") != current.get("events")
+        ):
+            current["legacy_audit_backup_mismatch"] = True
+            current["legacy_backup_state"] = backup.get("latest_state")
     current["legacy_audit_backup_mismatch"] = bool(current.get("legacy_audit_backup_mismatch", False))
     return current
 
