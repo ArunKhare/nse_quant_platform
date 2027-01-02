@@ -796,6 +796,58 @@ class MedallionCaptureConsumer:
             return False, "INVALID_ARCHIVE_MANIFEST"
         if not isinstance(archive_manifest, dict) or archive_manifest.get("capture_session_id") != session_id:
             return False, "INVALID_ARCHIVE_MANIFEST"
+        # A verified TAR is not proof that ingestion was published. Require
+        # the pre-prune parity receipt and the completed Bronze/Silver owner
+        # receipts before allowing this early-skip path.
+        parity_evidence = archive_manifest.get("parity_evidence")
+        parity_digest = archive_manifest.get("parity_evidence_sha256")
+        if not isinstance(parity_evidence, dict) or not isinstance(parity_digest, str) or len(parity_digest) != 64:
+            return False, "MISSING_ARCHIVE_PARITY_RECEIPT"
+        from nse_quant.data_platform.json_codec import dumps_pretty
+
+        actual_parity_digest = sha256_hex(
+            dumps_pretty(parity_evidence, sort_keys=True, indent=2).encode("utf-8")
+        )
+        parity_report = parity_evidence.get("report")
+        if (
+            actual_parity_digest != parity_digest
+            or parity_evidence.get("session_id") != session_id
+            or not isinstance(parity_report, dict)
+            or parity_report.get("session_id") != session_id
+            or any(
+                parity_report.get(flag) is not True
+                for flag in ("parity_ok", "duplicate_free", "source_identity_preserved", "compaction_safe")
+            )
+        ):
+            return False, "INVALID_ARCHIVE_PARITY_RECEIPT"
+        diff = parity_report.get("diff")
+        if (
+            not isinstance(diff, dict)
+            or diff.get("missing_in_silver_distinct_events") != 0
+            or diff.get("extra_in_silver_distinct_events") != 0
+        ):
+            return False, "ARCHIVE_PARITY_EVENT_DIFF_NONZERO"
+        try:
+            verified_at = datetime.fromisoformat(str(parity_evidence.get("verified_at_utc")).replace("Z", "+00:00"))
+            pruned_at = datetime.fromisoformat(str(archive_manifest.get("bronze_pruned_at_utc")).replace("Z", "+00:00"))
+            unlinked_at = datetime.fromisoformat(str(archive_manifest.get("last_unlink_at_utc")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return False, "ARCHIVE_PARITY_CLOCK_INVALID"
+        if (
+            verified_at.tzinfo is None
+            or pruned_at.tzinfo is None
+            or unlinked_at.tzinfo is None
+            or not (verified_at <= pruned_at <= unlinked_at)
+        ):
+            return False, "ARCHIVE_PARITY_CLOCK_ORDER_INVALID"
+        if (
+            archive_manifest.get("originals_deleted") is not True
+            or type(archive_manifest.get("file_count")) is not int
+            or type(archive_manifest.get("deleted_file_count")) is not int
+            or archive_manifest["file_count"] <= 0
+            or archive_manifest["deleted_file_count"] != archive_manifest["file_count"]
+        ):
+            return False, "ARCHIVE_UNLINK_COMPLETION_NOT_VERIFIED"
 
         archive_path = archive_dir / "segments.tar.gz"
         configured_archive_path = archive_manifest.get("archive_file")
@@ -871,6 +923,37 @@ class MedallionCaptureConsumer:
             return _memoize((False, offload_verdict[1]))
 
         try:
+            receipt_rows = conn.execute(
+                """
+                SELECT ingestion_job_id, manifest_sha256
+                FROM medallion_audit.capture_session_receipts
+                WHERE capture_session_id=?
+                """,
+                [session_id],
+            ).fetchall()
+            if len(receipt_rows) != 1:
+                return _memoize((False, "DURABLE_SESSION_RECEIPT_MISSING_OR_DUPLICATE"))
+            ingestion_job_id, session_manifest_sha256 = receipt_rows[0]
+            if (
+                not isinstance(ingestion_job_id, str)
+                or not ingestion_job_id
+                or not isinstance(session_manifest_sha256, str)
+                or len(session_manifest_sha256) != 64
+            ):
+                return _memoize((False, "DURABLE_SESSION_RECEIPT_INVALID"))
+            parent_audit = conn.execute(
+                """
+                SELECT j.command_name,
+                       (SELECT e.state FROM medallion_audit.job_events AS e
+                        WHERE e.job_id=j.job_id
+                        ORDER BY e.event_index DESC LIMIT 1)
+                FROM medallion_audit.jobs AS j
+                WHERE j.job_id=?
+                """,
+                [ingestion_job_id],
+            ).fetchone()
+            if parent_audit != ("medallion.ingest_kite_session@1", "SUCCEEDED"):
+                return _memoize((False, "SESSION_INGESTION_AUDIT_NOT_SUCCEEDED"))
             remaining_bronze = conn.execute(
                 'SELECT COUNT(*) FROM "bronze"."event_variants" WHERE capture_session_id = ?',
                 [session_id],
@@ -879,12 +962,21 @@ class MedallionCaptureConsumer:
                 'SELECT COUNT(*) FROM "silver"."market_observations" WHERE capture_session_id = ?',
                 [session_id],
             ).fetchone()
+            native_silver_normalized = medallion_native_option_chain_silver.native_option_chain_session_normalized(
+                conn,
+                capture_session_id=session_id,
+                parent_job_id=ingestion_job_id,
+            )
         except duckdb.Error:
             return _memoize((False, "MEDALLION_TABLES_UNAVAILABLE"))
+        except ValueError:
+            return _memoize((False, "NATIVE_SILVER_SESSION_RECEIPT_CONFLICT"))
         if remaining_bronze is None or int(remaining_bronze[0] or 0) != 0:
             verdict = (False, "BRONZE_ROWS_REMAIN")
         elif silver_rows is None or int(silver_rows[0] or 0) <= 0:
             verdict = (False, "SILVER_ROWS_MISSING")
+        elif not native_silver_normalized:
+            verdict = (False, "NATIVE_SILVER_SESSION_RECEIPT_MISSING")
         else:
             verdict = (True, "PRUNED_AND_ARCHIVED")
         return _memoize(verdict)
