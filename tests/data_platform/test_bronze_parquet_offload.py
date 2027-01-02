@@ -234,6 +234,12 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
     session_dir, parquet_root = _stage_pruned_session(conn, tmp_path, session_id)
     conn.execute("DELETE FROM bronze.event_variants WHERE capture_session_id = ?", [session_id])
     assert update_offload_prune_status(conn, session_id=session_id, parquet_root=parquet_root)
+    offload_manifest_path = next((parquet_root / "event_variants").rglob("_offload_manifest.json"))
+    offload_manifest = json.loads(offload_manifest_path.read_text(encoding="utf-8"))
+    assert offload_manifest["duckdb_pruned"] is True
+    assert offload_manifest["parity_evidence"]["report"]["compaction_safe"] is True
+    assert offload_manifest["parity_evidence"]["report"]["diff"]["missing_in_silver_distinct_events"] == 0
+    assert len(offload_manifest["manifest_sha256"]) == 64
     archive_root = tmp_path / "archive" / "journals"
 
     archived = archive_session_journals(
@@ -246,6 +252,11 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
     assert archived.status == "ARCHIVED"
     assert archived.file_count == 2
     assert archived.archive_path is not None
+    archived_manifest = json.loads(archived.manifest_path.read_text(encoding="utf-8"))
+    assert archived_manifest["parity_evidence"] == offload_manifest["parity_evidence"]
+    assert archived_manifest["originals_deleted"] is False
+    assert archived_manifest["deleted_file_count"] == 0
+    assert len(archived_manifest["manifest_sha256"]) == 64
     assert (session_dir / "segment-000001.jsonl").exists()
     assert (session_dir / ".owner_verify_pin.json").exists()
     with tarfile.open(archived.archive_path, mode="r:gz") as archive:
@@ -284,6 +295,10 @@ def test_archive_keeps_control_files_and_only_unlinks_after_verified_archive(tmp
     )
     assert deleted.file_count == 2
     assert deleted.deleted_source_files == 1
+    deleted_manifest = json.loads(deleted.manifest_path.read_text(encoding="utf-8"))
+    assert deleted_manifest["originals_deleted"] is True
+    assert deleted_manifest["deleted_file_count"] == 2
+    assert deleted_manifest["last_unlink_at_utc"]
     assert not (session_dir / "segment-000001.jsonl").exists()
     assert not (session_dir / "segment-000001.jsonl.seal.json").exists()
     assert (session_dir / "session_final.json").exists()
