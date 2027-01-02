@@ -818,6 +818,14 @@ class MedallionCaptureConsumer:
         # A verified TAR is not proof that ingestion was published. Require
         # the pre-prune parity receipt and the completed Bronze/Silver owner
         # receipts before allowing this early-skip path.
+        archive_manifest_sha = archive_manifest.get("manifest_sha256")
+        unsigned_archive_manifest = dict(archive_manifest)
+        unsigned_archive_manifest.pop("manifest_sha256", None)
+        actual_archive_manifest_sha = sha256_hex(
+            dumps_pretty(unsigned_archive_manifest, sort_keys=True, indent=2).encode("utf-8")
+        )
+        if not isinstance(archive_manifest_sha, str) or actual_archive_manifest_sha != archive_manifest_sha:
+            return False, "ARCHIVE_MANIFEST_HASH_MISMATCH"
         parity_evidence = archive_manifest.get("parity_evidence")
         parity_digest = archive_manifest.get("parity_evidence_sha256")
         if not isinstance(parity_evidence, dict) or not isinstance(parity_digest, str) or len(parity_digest) != 64:
@@ -856,7 +864,7 @@ class MedallionCaptureConsumer:
             verified_at.tzinfo is None
             or pruned_at.tzinfo is None
             or unlinked_at.tzinfo is None
-            or not (verified_at <= pruned_at <= unlinked_at)
+            or not (pruned_at <= verified_at <= unlinked_at)
         ):
             return False, "ARCHIVE_PARITY_CLOCK_ORDER_INVALID"
         if (
@@ -1013,10 +1021,25 @@ class MedallionCaptureConsumer:
                 'SELECT COUNT(*) FROM "silver"."market_observations" WHERE capture_session_id = ?',
                 [session_id],
             ).fetchone()
-            native_silver_normalized = medallion_native_option_chain_silver.native_option_chain_session_normalized(
-                conn,
-                capture_session_id=session_id,
-                parent_job_id=ingestion_job_id,
+            native_option_chain_rows = int(
+                conn.execute(
+                    """
+                    SELECT count(*)
+                    FROM "bronze"."event_variants_unified"
+                    WHERE capture_session_id=?
+                      AND payload_format='native-option-chain-snapshot@1'
+                    """,
+                    [session_id],
+                ).fetchone()[0]
+            )
+            native_silver_normalized = (
+                medallion_native_option_chain_silver.native_option_chain_session_normalized(
+                    conn,
+                    capture_session_id=session_id,
+                    parent_job_id=ingestion_job_id,
+                )
+                if native_option_chain_rows > 0
+                else True
             )
         except duckdb.Error:
             return _memoize((False, "MEDALLION_TABLES_UNAVAILABLE"))
