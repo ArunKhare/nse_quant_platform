@@ -88,6 +88,61 @@ def _set_manifest_sha256(payload: dict[str, object]) -> None:
     payload["manifest_sha256"] = sha256_hex(dumps_pretty(unsigned, sort_keys=True, indent=2).encode("utf-8"))
 
 
+def _build_parity_evidence(
+    session_id: str,
+    report: dict[str, object],
+) -> tuple[dict[str, object], str] | None:
+    """Create a content-pinned receipt only from the current strict parity contract."""
+    if report.get("session_id") != session_id:
+        return None
+    if any(report.get(flag) is not True for flag in (
+        "parity_ok", "duplicate_free", "source_identity_preserved", "compaction_safe"
+    )):
+        return None
+    payload_format = report.get("payload_format")
+    diff = report.get("diff")
+    if not isinstance(payload_format, str) or not payload_format.strip() or not isinstance(diff, dict):
+        return None
+    if diff.get("missing_in_silver_distinct_events") != 0 or diff.get("extra_in_silver_distinct_events") != 0:
+        return None
+    evidence: dict[str, object] = {
+        "session_id": session_id,
+        "verified_at_utc": datetime.now(UTC).isoformat(),
+        "report": report,
+    }
+    digest = sha256_hex(dumps_pretty(evidence, sort_keys=True, indent=2).encode("utf-8"))
+    return evidence, digest
+
+
+def _read_parity_evidence(
+    payload: dict[str, object],
+    session_id: str,
+) -> tuple[dict[str, object] | None, str | None]:
+    evidence = payload.get("parity_evidence")
+    expected = payload.get("parity_evidence_sha256")
+    if not isinstance(evidence, dict) or not isinstance(expected, str) or len(expected) != 64:
+        return None, None
+    actual = sha256_hex(dumps_pretty(evidence, sort_keys=True, indent=2).encode("utf-8"))
+    if actual != expected or evidence.get("session_id") != session_id:
+        return None, None
+    report = evidence.get("report")
+    if not isinstance(report, dict) or report.get("session_id") != session_id:
+        return None, None
+    if any(report.get(flag) is not True for flag in (
+        "parity_ok", "duplicate_free", "source_identity_preserved", "compaction_safe"
+    )):
+        return None, None
+    diff = report.get("diff")
+    if (
+        not isinstance(report.get("payload_format"), str)
+        or not isinstance(diff, dict)
+        or diff.get("missing_in_silver_distinct_events") != 0
+        or diff.get("extra_in_silver_distinct_events") != 0
+    ):
+        return None, None
+    return evidence, expected
+
+
 def is_session_sealed(session_dir: Path, *, active_session_id: str | None = None) -> tuple[bool, str]:
     session_id = session_dir.name
     if active_session_id and session_id == active_session_id:
@@ -534,8 +589,9 @@ def update_offload_prune_status(
     *,
     session_id: str,
     parquet_root: Path,
+    parity_report: dict[str, object] | None = None,
 ) -> bool:
-    """Record full-prune status only when the verified offload has no live rows."""
+    """Record full-prune status and the parity receipt used to authorize pruning."""
     manifest_paths = sorted((parquet_root / "event_variants").rglob("_offload_manifest.json"))
     matches: list[tuple[Path, dict[str, object]]] = []
     for path in manifest_paths:
@@ -563,6 +619,11 @@ def update_offload_prune_status(
         return False
     remaining_count = remaining[0]
     fully_pruned = remaining_count == 0
+    if fully_pruned and parity_report is not None:
+        evidence = _build_parity_evidence(session_id, parity_report)
+        if evidence is None:
+            return False
+        payload["parity_evidence"], payload["parity_evidence_sha256"] = evidence
     payload["duckdb_pruned"] = fully_pruned
     payload["pruned_rows"] = row_count - remaining_count
     payload["pruned_at_utc"] = datetime.now(UTC).isoformat() if fully_pruned else None
@@ -611,11 +672,31 @@ def archive_session_journals(
     if remaining is None or int(remaining[0] or 0) != 0:
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="DUCKDB_NOT_FULLY_PRUNED")
 
-    if delete_originals:
+    offload_matches: list[tuple[Path, dict[str, object]]] = []
+    for candidate in sorted((parquet_root / "event_variants").rglob("_offload_manifest.json")):
+        try:
+            candidate_payload = loads(candidate.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(candidate_payload, dict) and candidate_payload.get("session_id") == session_id:
+            offload_matches.append((candidate, candidate_payload))
+    if len(offload_matches) != 1:
+        return ArchiveStats(session_id=session_id, status="SKIPPED", reason="AMBIGUOUS_OR_MISSING_OFFLOAD_MANIFEST")
+    offload_path, offload_payload = offload_matches[0]
+    parity_evidence, parity_evidence_sha256 = _read_parity_evidence(offload_payload, session_id)
+
+    if delete_originals and parity_evidence is None:
         from nse_quant.data_platform.bronze_parity import check_session_parity
 
-        if check_session_parity(conn, session_id, parquet_root)["compaction_safe"] is not True:
+        parity_report = check_session_parity(conn, session_id, parquet_root)
+        built = _build_parity_evidence(session_id, parity_report)
+        if built is None:
             return ArchiveStats(session_id=session_id, status="SKIPPED", reason="UNSAFE_COMPACTION")
+        parity_evidence, parity_evidence_sha256 = built
+        offload_payload["parity_evidence"] = parity_evidence
+        offload_payload["parity_evidence_sha256"] = parity_evidence_sha256
+        _set_manifest_sha256(offload_payload)
+        _atomic_write_json(offload_path, offload_payload)
 
     if session_dir.is_symlink() or not session_dir.is_dir():
         return ArchiveStats(session_id=session_id, status="SKIPPED", reason="INVALID_SESSION_DIR")
@@ -721,6 +802,10 @@ def archive_session_journals(
     deleted_count = 0
     failed_unlinks: list[str] = []
     if delete_originals:
+        if parity_evidence is None or parity_evidence_sha256 is None:
+            return ArchiveStats(session_id=session_id, status="SKIPPED", reason="PARITY_EVIDENCE_UNAVAILABLE")
+        manifest_payload["parity_evidence"] = parity_evidence
+        manifest_payload["parity_evidence_sha256"] = parity_evidence_sha256
         for p in files:
             try:
                 p.unlink()
