@@ -22,11 +22,11 @@ from uuid import uuid4
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
 from nse_quant.data_platform.bronze_parquet_offload import (
     medallion_store_owner_lock,
     verify_archive_manifest,
 )
+from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
 from nse_quant.data_platform.capture_health import CaptureHealth, inspect_capture
 from nse_quant.data_platform.json_codec import canonical_hash_bytes, dumps_pretty, loads, sha256_hex
 from nse_quant.data_platform.native_kite_capture import CaptureFailure, VerifiedSegment, verify_sealed_session
