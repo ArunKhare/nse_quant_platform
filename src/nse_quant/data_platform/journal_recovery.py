@@ -1412,7 +1412,9 @@ def repair_medallion_orphan_attempt(
     # The lock is held across both the final re-plan and mutation so a normal
     # Medallion owner cannot start between the safety check and the audit write.
     with medallion_store_owner_lock(db_path):
-        plan = inspect_medallion_orphan_attempts(\n            db_path, manifest_root=manifest_root, stale_after_minutes=stale_after_minutes\n        )
+        plan = inspect_medallion_orphan_attempts(
+            db_path, manifest_root=manifest_root, stale_after_minutes=stale_after_minutes
+        )
         candidates = [row for row in plan["candidates"] if row["job_id"] == job_id]
         if len(candidates) != 1 or candidates[0]["action"] != "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT":
             raise JournalRecoveryError("JOB_NOT_A_SAFE_STALE_PARENT_ATTEMPT")
@@ -1964,7 +1966,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if all_recovered else 2
 
         if args.command == "audit":
-            report = inspect_medallion_orphan_attempts(\n                args.db_path, manifest_root=args.manifest_root, stale_after_minutes=args.stale_after_minutes\n            )
+            report = inspect_medallion_orphan_attempts(
+                args.db_path, manifest_root=args.manifest_root, stale_after_minutes=args.stale_after_minutes
+            )
             output = Path("reports/medallion/journal-recovery/audit.json")
             report_path = _write_report(report, output)
             targets = [row for row in report["candidates"] if row["action"] == "SAFE_TO_CANCEL_STALE_PARENT_ATTEMPT"]
@@ -1974,7 +1978,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "repair-audit":
             if not args.apply:
-                report = inspect_medallion_orphan_attempts(\n                    args.db_path, manifest_root=args.manifest_root, stale_after_minutes=args.stale_after_minutes\n                )
+                report = inspect_medallion_orphan_attempts(
+                    args.db_path, manifest_root=args.manifest_root, stale_after_minutes=args.stale_after_minutes
+                )
                 selected = [row for row in report["candidates"] if row["job_id"] == args.job_id]
                 output = {"mode": "DRY_RUN", "selected": selected}
             else:
