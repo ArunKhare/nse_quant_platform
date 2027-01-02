@@ -634,8 +634,36 @@ class MedallionCaptureConsumer:
         tmp_path.write_bytes(orjson.dumps(payload))
         os.replace(tmp_path, pin_path)
 
+    @staticmethod
+    def _rejection_source_fingerprint(session_dir: Path) -> str | None:
+        """Fingerprint every source file that can change the sealed-session verdict."""
+        try:
+            rows: list[dict[str, object]] = []
+            candidates = sorted(
+                path
+                for path in session_dir.iterdir()
+                if (
+                    path.name in {"session_start.json", "session_final.json", "instrument_manifest.json"}
+                    or path.name.startswith("segment-")
+                    or path.name.startswith("ack-")
+                )
+            )
+            for path in candidates:
+                if path.is_symlink() or not path.is_file():
+                    return None
+                rows.append(
+                    {
+                        "name": path.name,
+                        "bytes": path.stat().st_size,
+                        "sha256": sha256_file(path),
+                    }
+                )
+            return sha256_hex(orjson.dumps(rows, option=orjson.OPT_SORT_KEYS))
+        except OSError:
+            return None
+
     def _load_rejection_memo(self, session_dir: Path, *, final_sha256: str) -> dict[str, object] | None:
-        """Return a terminal rejection verdict for an unchanged session under this code revision."""
+        """Return a rejection verdict only while all original source bytes remain unchanged."""
         memo_path = session_dir / self._REJECTION_MEMO_NAME
         if memo_path.is_symlink() or not memo_path.is_file():
             return None
@@ -643,10 +671,13 @@ class MedallionCaptureConsumer:
             memo = orjson.loads(memo_path.read_bytes())
         except (OSError, ValueError):
             return None
+        source_fingerprint = self._rejection_source_fingerprint(session_dir)
         if (
             not isinstance(memo, dict)
-            or memo.get("version") != 1
+            or memo.get("version") != 2
             or memo.get("session_final_sha256") != final_sha256
+            or memo.get("source_fingerprint") != source_fingerprint
+            or source_fingerprint is None
             or memo.get("code_revision") != self.code_revision
             or not isinstance(memo.get("reason"), str)
         ):
@@ -657,10 +688,14 @@ class MedallionCaptureConsumer:
         memo_path = session_dir / self._REJECTION_MEMO_NAME
         if memo_path.is_symlink():
             return
+        source_fingerprint = self._rejection_source_fingerprint(session_dir)
+        if source_fingerprint is None:
+            return
         payload = {
-            "version": 1,
+            "version": 2,
             "session_dir": session_dir.name,
             "session_final_sha256": final_sha256,
+            "source_fingerprint": source_fingerprint,
             "code_revision": self.code_revision,
             "reason": f"{error_type}: {reason[:240]}",
             "recorded_at": datetime.now(UTC).isoformat(),
